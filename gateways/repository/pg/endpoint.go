@@ -1,0 +1,241 @@
+package pg
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mailvault/mailvault/domain/endpoint"
+)
+
+// EndpointRepository implements endpoint.Repository over Postgres.
+//
+// Every method that takes a userID enforces ownership in SQL, the same way
+// RoutingRepository does, and reports a mismatch as endpoint.ErrNotFound —
+// including for a caller-supplied id that is not a UUID at all, which
+// Postgres refuses to parse (22P02) before any WHERE clause runs.
+type EndpointRepository struct{ pool *pgxpool.Pool }
+
+// Compile-time proof that the gateway satisfies the domain's interface.
+var _ endpoint.Repository = (*EndpointRepository)(nil)
+
+// NewEndpointRepository builds the repository.
+func NewEndpointRepository(pool *pgxpool.Pool) *EndpointRepository {
+	return &EndpointRepository{pool: pool}
+}
+
+// endpointColumns is the single column list every read shares, so a new
+// column cannot be added to one query and forgotten in another. Every column
+// is qualified against the alias "e", which every query using this list must
+// therefore declare: an unqualified list works only until the first query
+// joins a table sharing a column name with endpoints (created_at, say), and
+// one shared list is worth more than the two characters.
+const endpointColumns = `e.id::text, e.user_id::text, e.name, e.url, coalesce(e.age_recipient, ''), e.encrypt,
+	e.format::text, e.state::text, e.verify_token, e.verified_at,
+	e.consecutive_failures, e.last_success_at, e.last_failure_at, coalesce(e.last_error, ''),
+	e.created_at, e.updated_at`
+
+func scanEndpoint(row pgx.Row) (endpoint.Endpoint, error) {
+	var e endpoint.Endpoint
+	err := row.Scan(&e.ID, &e.UserID, &e.Name, &e.URL, &e.AgeRecipient, &e.Encrypt,
+		&e.Format, &e.State, &e.VerifyToken, &e.VerifiedAt,
+		&e.ConsecutiveFailures, &e.LastSuccessAt, &e.LastFailureAt, &e.LastError,
+		&e.CreatedAt, &e.UpdatedAt)
+	return e, err
+}
+
+// nullableString turns "" into a NULL, which is what age_recipient stores
+// when encryption is off — the endpoints_key_present CHECK distinguishes
+// NULL from empty, so an empty string must not silently become one.
+func nullableString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+const createEndpointSQL = `
+INSERT INTO endpoints AS e (user_id, name, url, age_recipient, encrypt, format, state, verify_token)
+VALUES ($1, $2, $3, $4, $5, $6::endpoint_format, $7::endpoint_state, $8)
+RETURNING ` + endpointColumns
+
+// Create inserts a new endpoint for e.UserID. It maps a violation of
+// endpoints_user_id_name_key to endpoint.ErrNameTaken.
+func (r *EndpointRepository) Create(ctx context.Context, e endpoint.Endpoint) (endpoint.Endpoint, error) {
+	out, err := scanEndpoint(r.pool.QueryRow(ctx, createEndpointSQL,
+		e.UserID, e.Name, e.URL, nullableString(e.AgeRecipient), e.Encrypt, e.Format, e.State, e.VerifyToken))
+	switch {
+	case isUniqueViolation(err, "endpoints_user_id_name_key"):
+		return endpoint.Endpoint{}, endpoint.ErrNameTaken
+	case err != nil:
+		return endpoint.Endpoint{}, fmt.Errorf("creating endpoint: %w", err)
+	}
+	return out, nil
+}
+
+const listEndpointsSQL = `
+SELECT ` + endpointColumns + `
+FROM endpoints e
+WHERE e.user_id = $1
+ORDER BY e.name`
+
+// List returns userID's endpoints.
+func (r *EndpointRepository) List(ctx context.Context, userID string) ([]endpoint.Endpoint, error) {
+	rows, err := r.pool.Query(ctx, listEndpointsSQL, userID)
+	if err != nil {
+		return nil, fmt.Errorf("listing endpoints: %w", err)
+	}
+	defer rows.Close()
+
+	var out []endpoint.Endpoint
+	for rows.Next() {
+		e, err := scanEndpoint(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scanning endpoint: %w", err)
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("listing endpoints: %w", err)
+	}
+	return out, nil
+}
+
+const getEndpointSQL = `
+SELECT ` + endpointColumns + `
+FROM endpoints e
+WHERE e.user_id = $1 AND e.id = $2`
+
+// Get returns a single endpoint owned by userID, or ErrNotFound.
+func (r *EndpointRepository) Get(ctx context.Context, userID, id string) (endpoint.Endpoint, error) {
+	return r.getOne(ctx, getEndpointSQL, userID, id)
+}
+
+const getEndpointByNameSQL = `
+SELECT ` + endpointColumns + `
+FROM endpoints e
+WHERE e.user_id = $1 AND e.name = $2`
+
+// GetByName returns a single endpoint owned by userID, or ErrNotFound.
+func (r *EndpointRepository) GetByName(ctx context.Context, userID, name string) (endpoint.Endpoint, error) {
+	return r.getOne(ctx, getEndpointByNameSQL, userID, name)
+}
+
+func (r *EndpointRepository) getOne(ctx context.Context, q, userID, key string) (endpoint.Endpoint, error) {
+	e, err := scanEndpoint(r.pool.QueryRow(ctx, q, userID, key))
+	switch {
+	case errors.Is(err, pgx.ErrNoRows), isInvalidTextRepresentation(err):
+		return endpoint.Endpoint{}, endpoint.ErrNotFound
+	case err != nil:
+		return endpoint.Endpoint{}, fmt.Errorf("reading endpoint: %w", err)
+	}
+	return e, nil
+}
+
+const updateEndpointSQL = `
+UPDATE endpoints AS e
+SET url = $3, age_recipient = $4, encrypt = $5, format = $6::endpoint_format,
+    state = $7::endpoint_state, verify_token = $8,
+    verified_at = CASE WHEN $7::endpoint_state = 'pending' THEN NULL ELSE e.verified_at END,
+    updated_at = now()
+WHERE e.user_id = $1 AND e.id = $2
+RETURNING ` + endpointColumns
+
+// Update replaces id's mutable configuration, provided it is owned by
+// userID, or reports ErrNotFound.
+func (r *EndpointRepository) Update(ctx context.Context, userID, id string, e endpoint.Endpoint) (endpoint.Endpoint, error) {
+	out, err := scanEndpoint(r.pool.QueryRow(ctx, updateEndpointSQL, userID, id,
+		e.URL, nullableString(e.AgeRecipient), e.Encrypt, e.Format, e.State, e.VerifyToken))
+	switch {
+	case errors.Is(err, pgx.ErrNoRows), isInvalidTextRepresentation(err):
+		return endpoint.Endpoint{}, endpoint.ErrNotFound
+	case err != nil:
+		return endpoint.Endpoint{}, fmt.Errorf("updating endpoint: %w", err)
+	}
+	return out, nil
+}
+
+const deleteEndpointSQL = `DELETE FROM endpoints WHERE user_id = $1 AND id = $2`
+
+// Delete removes id, provided it is owned by userID, or reports ErrNotFound.
+func (r *EndpointRepository) Delete(ctx context.Context, userID, id string) error {
+	tag, err := r.pool.Exec(ctx, deleteEndpointSQL, userID, id)
+	switch {
+	case isInvalidTextRepresentation(err):
+		return endpoint.ErrNotFound
+	case err != nil:
+		return fmt.Errorf("deleting endpoint: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return endpoint.ErrNotFound
+	}
+	return nil
+}
+
+const setEndpointStateSQL = `
+UPDATE endpoints SET state = $2::endpoint_state, verified_at = $3, updated_at = now()
+WHERE id = $1`
+
+// SetState moves id to state. It takes no userID: it is called from the
+// verification path once the caller already resolved the endpoint via Get.
+func (r *EndpointRepository) SetState(ctx context.Context, id, state string, verifiedAt *time.Time) error {
+	tag, err := r.pool.Exec(ctx, setEndpointStateSQL, id, state, verifiedAt)
+	switch {
+	case isInvalidTextRepresentation(err):
+		return endpoint.ErrNotFound
+	case err != nil:
+		return fmt.Errorf("setting endpoint state: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return endpoint.ErrNotFound
+	}
+	return nil
+}
+
+const recordEndpointOutcomeSQL = `
+UPDATE endpoints SET
+    consecutive_failures = CASE WHEN $2 THEN 0 ELSE consecutive_failures + 1 END,
+    last_success_at      = CASE WHEN $2 THEN $4 ELSE last_success_at END,
+    last_failure_at      = CASE WHEN $2 THEN last_failure_at ELSE $4 END,
+    last_error           = CASE WHEN $2 THEN NULL ELSE left($3, 200) END,
+    updated_at           = now()
+WHERE id = $1`
+
+// RecordOutcome writes only the health columns. A success resets the
+// failure counter and clears last_error, so health describes now rather
+// than history. reason must never be a response body — see the migration
+// comment on last_error.
+func (r *EndpointRepository) RecordOutcome(ctx context.Context, id string, ok bool, reason string, at time.Time) error {
+	tag, err := r.pool.Exec(ctx, recordEndpointOutcomeSQL, id, ok, reason, at)
+	switch {
+	case isInvalidTextRepresentation(err):
+		return endpoint.ErrNotFound
+	case err != nil:
+		return fmt.Errorf("recording endpoint outcome: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return endpoint.ErrNotFound
+	}
+	return nil
+}
+
+// EndpointHealth adapts EndpointRepository's RecordOutcome to the narrower,
+// clockless Recorder gateways/poster/http's delivery path uses, supplying
+// the timestamp itself. EndpointRepository keeps the explicit `at
+// time.Time` parameter so tests can pin it (see RecordOutcome above); the
+// poster is on the SMTP hot path and should not have to care about clocks
+// at all.
+type EndpointHealth struct{ repo *EndpointRepository }
+
+// NewEndpointHealth builds the adapter over repo.
+func NewEndpointHealth(repo *EndpointRepository) *EndpointHealth {
+	return &EndpointHealth{repo: repo}
+}
+
+// RecordOutcome reports one delivery outcome, stamped with the current time.
+func (h *EndpointHealth) RecordOutcome(ctx context.Context, endpointID string, ok bool, reason string) error {
+	return h.repo.RecordOutcome(ctx, endpointID, ok, reason, time.Now().UTC())
+}

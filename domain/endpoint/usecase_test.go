@@ -1,0 +1,351 @@
+package endpoint_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mailvault/mailvault/domain/endpoint"
+	"github.com/mailvault/mailvault/internal/agecrypt"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const testRecipient = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
+
+func TestMain(m *testing.M) {
+	endpoint.ValidateRecipient = func(s string) error {
+		_, err := agecrypt.ParseRecipient(s)
+		return err
+	}
+	os.Exit(m.Run())
+}
+
+// --- fakes -----------------------------------------------------------------
+
+type fakeRepo struct {
+	mu     sync.Mutex
+	items  map[string]endpoint.Endpoint
+	nextID int
+}
+
+func newFakeRepo() *fakeRepo { return &fakeRepo{items: map[string]endpoint.Endpoint{}} }
+
+func (f *fakeRepo) Create(_ context.Context, e endpoint.Endpoint) (endpoint.Endpoint, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, x := range f.items {
+		if x.UserID == e.UserID && x.Name == e.Name {
+			return endpoint.Endpoint{}, endpoint.ErrNameTaken
+		}
+	}
+	f.nextID++
+	e.ID = fmt.Sprintf("ep-%d", f.nextID)
+	e.CreatedAt, e.UpdatedAt = time.Unix(0, 0), time.Unix(0, 0)
+	f.items[e.ID] = e
+	return e, nil
+}
+
+func (f *fakeRepo) List(_ context.Context, userID string) ([]endpoint.Endpoint, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []endpoint.Endpoint{}
+	for _, e := range f.items {
+		if e.UserID == userID {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) Get(_ context.Context, userID, id string) (endpoint.Endpoint, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e, ok := f.items[id]
+	if !ok || e.UserID != userID {
+		return endpoint.Endpoint{}, endpoint.ErrNotFound
+	}
+	return e, nil
+}
+
+func (f *fakeRepo) GetByName(_ context.Context, userID, name string) (endpoint.Endpoint, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, e := range f.items {
+		if e.UserID == userID && e.Name == name {
+			return e, nil
+		}
+	}
+	return endpoint.Endpoint{}, endpoint.ErrNotFound
+}
+
+func (f *fakeRepo) Update(_ context.Context, userID, id string, in endpoint.Endpoint) (endpoint.Endpoint, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e, ok := f.items[id]
+	if !ok || e.UserID != userID {
+		return endpoint.Endpoint{}, endpoint.ErrNotFound
+	}
+	e.URL, e.AgeRecipient, e.Encrypt = in.URL, in.AgeRecipient, in.Encrypt
+	e.Format, e.State, e.VerifyToken = in.Format, in.State, in.VerifyToken
+	if in.State == endpoint.StatePending {
+		e.VerifiedAt = nil
+	}
+	f.items[id] = e
+	return e, nil
+}
+
+func (f *fakeRepo) Delete(_ context.Context, userID, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e, ok := f.items[id]
+	if !ok || e.UserID != userID {
+		return endpoint.ErrNotFound
+	}
+	delete(f.items, id)
+	return nil
+}
+
+func (f *fakeRepo) SetState(_ context.Context, id, state string, at *time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e, ok := f.items[id]
+	if !ok {
+		return endpoint.ErrNotFound
+	}
+	e.State, e.VerifiedAt = state, at
+	f.items[id] = e
+	return nil
+}
+
+func (f *fakeRepo) RecordOutcome(_ context.Context, id string, ok bool, reason string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e, found := f.items[id]
+	if !found {
+		return endpoint.ErrNotFound
+	}
+	if ok {
+		e.ConsecutiveFailures, e.LastError, e.LastSuccessAt = 0, "", &at
+	} else {
+		e.ConsecutiveFailures++
+		e.LastError, e.LastFailureAt = reason, &at
+	}
+	f.items[id] = e
+	return nil
+}
+
+type fakeChallenger struct {
+	mu                 sync.Mutex
+	err                error
+	calls              int
+	lastURL, lastToken string
+}
+
+func (f *fakeChallenger) Challenge(_ context.Context, url, token, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	f.lastURL, f.lastToken = url, token
+	return f.err
+}
+
+type fakeURLChecker struct{ err error }
+
+func (f fakeURLChecker) CheckURL(context.Context, string) error { return f.err }
+
+func newUseCase(t *testing.T) (*endpoint.UseCase, *fakeRepo, *fakeChallenger) {
+	t.Helper()
+	repo, ch := newFakeRepo(), &fakeChallenger{}
+	uc := endpoint.New(repo, ch, fakeURLChecker{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return uc, repo, ch
+}
+
+func validInput() endpoint.Input {
+	return endpoint.Input{
+		Name:         "prod",
+		URL:          "https://hooks.example.test/mail",
+		AgeRecipient: testRecipient,
+		Encrypt:      true,
+		Format:       endpoint.FormatJSON,
+	}
+}
+
+// --- tests -----------------------------------------------------------------
+
+func TestAdd_VerifiesImmediatelyWhenTheEndpointAnswers(t *testing.T) {
+	uc, _, ch := newUseCase(t)
+
+	got, err := uc.Add(context.Background(), "user-1", validInput())
+	require.NoError(t, err)
+
+	assert.Equal(t, endpoint.StateVerified, got.State)
+	require.NotNil(t, got.VerifiedAt)
+	assert.Equal(t, 1, ch.calls)
+	assert.Equal(t, "https://hooks.example.test/mail", ch.lastURL)
+	assert.Len(t, ch.lastToken, 64, "token is hex of 32 random bytes")
+}
+
+func TestAdd_LeavesTheEndpointPendingWhenTheChallengeFails(t *testing.T) {
+	uc, _, ch := newUseCase(t)
+	ch.err = errors.New("connection refused")
+
+	// A failed challenge is not a failed Add: the endpoint exists, it simply
+	// has not proved itself yet, and `endpoint verify` can retry it. Refusing
+	// to create it would make a transient outage look like a typo.
+	got, err := uc.Add(context.Background(), "user-1", validInput())
+	require.NoError(t, err)
+	assert.Equal(t, endpoint.StatePending, got.State)
+	assert.Nil(t, got.VerifiedAt)
+}
+
+func TestAdd_MintsADistinctTokenEachTime(t *testing.T) {
+	uc, _, ch := newUseCase(t)
+	_, err := uc.Add(context.Background(), "user-1", validInput())
+	require.NoError(t, err)
+	first := ch.lastToken
+
+	in := validInput()
+	in.Name = "staging"
+	_, err = uc.Add(context.Background(), "user-1", in)
+	require.NoError(t, err)
+
+	assert.NotEqual(t, first, ch.lastToken)
+}
+
+func TestAdd_RejectsBadInput(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*endpoint.Input)
+		want   error
+	}{
+		{"empty name", func(i *endpoint.Input) { i.Name = "" }, endpoint.ErrInvalidName},
+		{"name with a space", func(i *endpoint.Input) { i.Name = "my endpoint" }, endpoint.ErrInvalidName},
+		{"name too long", func(i *endpoint.Input) { i.Name = string(make([]byte, 65)) }, endpoint.ErrInvalidName},
+		{"bad format", func(i *endpoint.Input) { i.Format = "xml" }, endpoint.ErrInvalidFormat},
+		{"bad age recipient", func(i *endpoint.Input) { i.AgeRecipient = "not-a-key" }, endpoint.ErrInvalidRecipient},
+		{"encrypt with no key", func(i *endpoint.Input) { i.AgeRecipient = "" }, endpoint.ErrKeyRequired},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			uc, _, _ := newUseCase(t)
+			in := validInput()
+			tc.mutate(&in)
+			_, err := uc.Add(context.Background(), "user-1", in)
+			assert.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
+func TestAdd_RejectsAURLTheEgressGuardRefuses(t *testing.T) {
+	repo, ch := newFakeRepo(), &fakeChallenger{}
+	uc := endpoint.New(repo, ch, fakeURLChecker{err: errors.New("blocked")},
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	_, err := uc.Add(context.Background(), "user-1", validInput())
+	assert.ErrorIs(t, err, endpoint.ErrInvalidURL)
+
+	// Nothing was created and nothing was contacted: a blocked URL must not
+	// leave a row behind, or an SSRF target becomes a stored, retryable one.
+	items, _ := repo.List(context.Background(), "user-1")
+	assert.Empty(t, items)
+	assert.Zero(t, ch.calls)
+}
+
+func TestAdd_AllowsNoEncryptWithoutAKey(t *testing.T) {
+	uc, _, _ := newUseCase(t)
+	in := validInput()
+	in.Encrypt, in.AgeRecipient = false, ""
+
+	got, err := uc.Add(context.Background(), "user-1", in)
+	require.NoError(t, err)
+	assert.False(t, got.Encrypt)
+	assert.Equal(t, "", got.AgeRecipient)
+}
+
+func TestAdd_DropsTheKeyWhenEncryptionIsOff(t *testing.T) {
+	// Storing a key we will not use invites someone to read the row and
+	// believe the payload is encrypted.
+	uc, _, _ := newUseCase(t)
+	in := validInput()
+	in.Encrypt = false
+
+	got, err := uc.Add(context.Background(), "user-1", in)
+	require.NoError(t, err)
+	assert.Equal(t, "", got.AgeRecipient)
+}
+
+func TestUpdate_ChangingTheURLResetsVerification(t *testing.T) {
+	uc, _, ch := newUseCase(t)
+	created, err := uc.Add(context.Background(), "user-1", validInput())
+	require.NoError(t, err)
+	require.Equal(t, endpoint.StateVerified, created.State)
+
+	firstToken := ch.lastToken
+	ch.err = errors.New("refused") // so the re-challenge leaves it pending
+
+	in := validInput()
+	in.URL = "https://other.example.test/mail"
+	got, err := uc.Update(context.Background(), "user-1", created.ID, in)
+	require.NoError(t, err)
+
+	assert.Equal(t, endpoint.StatePending, got.State)
+	assert.Nil(t, got.VerifiedAt)
+	assert.NotEqual(t, firstToken, ch.lastToken, "a new URL gets a new token")
+}
+
+func TestUpdate_ChangingOnlyTheKeyKeepsVerification(t *testing.T) {
+	uc, _, ch := newUseCase(t)
+	created, err := uc.Add(context.Background(), "user-1", validInput())
+	require.NoError(t, err)
+	callsAfterAdd := ch.calls
+
+	in := validInput()
+	in.Format = endpoint.FormatRaw
+
+	got, err := uc.Update(context.Background(), "user-1", created.ID, in)
+	require.NoError(t, err)
+	assert.Equal(t, endpoint.StateVerified, got.State)
+	assert.Equal(t, callsAfterAdd, ch.calls, "no re-challenge for a same-URL change")
+}
+
+func TestVerify_RetriesTheHandshake(t *testing.T) {
+	uc, _, ch := newUseCase(t)
+	ch.err = errors.New("refused")
+	created, err := uc.Add(context.Background(), "user-1", validInput())
+	require.NoError(t, err)
+	require.Equal(t, endpoint.StatePending, created.State)
+
+	ch.err = nil
+	got, err := uc.Verify(context.Background(), "user-1", created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, endpoint.StateVerified, got.State)
+}
+
+func TestVerify_ReportsTheFailureRatherThanSwallowingIt(t *testing.T) {
+	uc, _, ch := newUseCase(t)
+	ch.err = errors.New("refused")
+	created, err := uc.Add(context.Background(), "user-1", validInput())
+	require.NoError(t, err)
+
+	// Add tolerates a failed challenge; an explicit Verify must not, or the
+	// CLI has no way to tell the user what went wrong.
+	_, err = uc.Verify(context.Background(), "user-1", created.ID)
+	assert.ErrorIs(t, err, endpoint.ErrNotVerified)
+}
+
+func TestGetAndDelete_EnforceOwnership(t *testing.T) {
+	uc, _, _ := newUseCase(t)
+	created, err := uc.Add(context.Background(), "user-1", validInput())
+	require.NoError(t, err)
+
+	_, err = uc.Get(context.Background(), "user-2", created.ID)
+	assert.ErrorIs(t, err, endpoint.ErrNotFound)
+	assert.ErrorIs(t, uc.Delete(context.Background(), "user-2", created.ID), endpoint.ErrNotFound)
+}

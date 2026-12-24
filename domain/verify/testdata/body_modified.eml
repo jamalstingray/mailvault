@@ -1,0 +1,18 @@
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=alpha.dkimtest.mailvault.invalid;
+ h=From:To:Subject:Date:Message-Id; s=sel; t=1787020723; v=1;
+ b=gOJm4DvWNAfjw1ezngBt0l4iLKQ04KwzFNCS+fGBdJcQCeLiOHyXy5spulNPLKaW3ROdt7SY
+ 8PqXDXP8CRk0nY2RNBqy3Dm/yigIkRZBMAqPFKkXsrFgkr+Cerav6Ke3kxWz0kNaxftLcjteSSn
+ ZNsSGWloy+YTDLQUp018PNd3AA4uh+IE4j7wo3jVMC1zWYv08oinQFhT3GV9RX6OHzAwj/tNWGm
+ YUWtfIa2ml/steVScLueEk4OYCk44BwpLFcbg1dbW8adDtTD16Y3pHmq3+ruc+gufSlz4K6bVD/
+ c08b5g6z8H8mfDVFbr/cvHDWzNFl/CRd+YNk5TvTHN0aw==
+From: Alice <alice@alpha.dkimtest.mailvault.invalid>
+To: Bob <bob@example.net>
+Subject: DKIM fixture message
+Date: Mon, 17 Aug 2026 09:00:00 +0000
+Message-Id: <fixture@alpha.dkimtest.mailvault.invalid>
+
+This is a fixture message used by domain/verify's DKIM tests.
+
+It carries no real content.
+This line was added after the message was signed.

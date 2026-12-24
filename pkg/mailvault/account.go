@@ -1,0 +1,89 @@
+package mailvault
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+)
+
+type registerRequest struct {
+	Email string `json:"email"`
+}
+
+type registerResponse struct {
+	User   User   `json:"user"`
+	APIKey string `json:"api_key"`
+}
+
+type meResponse struct {
+	User User `json:"user"`
+}
+
+type createKeyRequest struct {
+	Name string `json:"name"`
+}
+
+// Register creates an account and returns it with the plaintext of its first
+// API key — the only copy that will ever exist.
+//
+// registrationToken is sent as X-Registration-Token, which a deployment may
+// require; an empty token omits the header rather than sending it empty, so
+// an open deployment sees no header at all.
+func (c *Client) Register(ctx context.Context, email, registrationToken string) (User, string, error) {
+	req := request{
+		method: http.MethodPost,
+		path:   "/v1/register",
+		body:   registerRequest{Email: email},
+		noAuth: true,
+	}
+	if registrationToken != "" {
+		req.header = http.Header{"X-Registration-Token": []string{registrationToken}}
+	}
+
+	var out registerResponse
+	if err := c.do(ctx, req, &out); err != nil {
+		return User{}, "", err
+	}
+	return out.User, out.APIKey, nil
+}
+
+// Me returns the account the configured key belongs to.
+func (c *Client) Me(ctx context.Context) (User, error) {
+	var out meResponse
+	if err := c.do(ctx, request{method: http.MethodGet, path: "/v1/me"}, &out); err != nil {
+		return User{}, err
+	}
+	return out.User, nil
+}
+
+// ListKeys returns the caller's non-revoked keys. No plaintext is included.
+func (c *Client) ListKeys(ctx context.Context) ([]APIKey, error) {
+	var out []APIKey
+	if err := c.do(ctx, request{method: http.MethodGet, path: "/v1/keys"}, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// CreateKey mints an additional key. The returned APIKey.Key holds the
+// plaintext, which the API will never send again.
+func (c *Client) CreateKey(ctx context.Context, name string) (APIKey, error) {
+	var out APIKey
+	err := c.do(ctx, request{
+		method: http.MethodPost,
+		path:   "/v1/keys",
+		body:   createKeyRequest{Name: name},
+	}, &out)
+	if err != nil {
+		return APIKey{}, err
+	}
+	return out, nil
+}
+
+// RevokeKey revokes one of the caller's keys, including the one in use.
+func (c *Client) RevokeKey(ctx context.Context, id string) error {
+	return c.do(ctx, request{
+		method: http.MethodDelete,
+		path:   "/v1/keys/" + url.PathEscape(id),
+	}, nil)
+}

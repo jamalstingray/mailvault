@@ -1,0 +1,191 @@
+// Package routing holds the business logic for domains and aliases: adding
+// a domain and issuing its verification token, checking that token against
+// DNS, and managing the addresses (aliases and catch-alls) that route mail
+// to their destinations.
+//
+// The package knows nothing about HTTP and nothing about SQL. The protocol
+// layer (app/api) translates these errors into HTTP responses; the gateway
+// layer (gateways/repository/pg) implements Repository, and the outbound DNS
+// resolver implements DNSVerifier. This mirrors domain/forward and
+// domain/account: a data provider or transport can change without touching
+// this package.
+package routing
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/mailvault/mailvault/internal/mailaddr"
+)
+
+// Domain verification statuses.
+const (
+	StatusPending  = "pending"
+	StatusVerified = "verified"
+	StatusFailed   = "failed"
+)
+
+// MaxDestinations bounds how many destinations a single address may fan out
+// to. It exists to keep one alias from becoming an amplifying relay.
+const MaxDestinations = 10
+
+// MaxEndpoints bounds how many HTTP endpoints a single address may post to,
+// the way MaxDestinations bounds its forwarding fan-out.
+//
+// Deliberately not a reference to endpoint.MaxPerAddress: domain packages in
+// this repo do not import one another, and one shared integer is not worth
+// coupling routing to endpoint's lifecycle. Keep the two values equal.
+const MaxEndpoints = 3
+
+// tokenBytes is the size of the random verification token, before hex
+// encoding doubles it to 64 characters.
+const tokenBytes = 32
+
+// Domain is a domain a user has claimed and is proving ownership of via a
+// DNS TXT record.
+type Domain struct {
+	ID                string
+	UserID            string
+	Name              string
+	Status            string
+	VerificationToken string
+	VerifiedAt        *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+// Address is one alias or catch-all under a Domain, forwarding to one or
+// more Destinations.
+type Address struct {
+	ID       string
+	DomainID string
+	Domain   string // domain name, for validation and API output
+	// LocalPart is nil for a catch-all, which matches every local part not
+	// otherwise claimed by a specific alias on the same domain.
+	LocalPart    *string
+	Destinations []string
+	// EndpointIDs are the HTTP endpoints this address also delivers to.
+	EndpointIDs []string
+	// InboxID is the inbox this address also stores mail in; nil is no inbox.
+	InboxID   *string
+	Enabled   bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// Repository is the persistence this use case needs for domains and
+// addresses. Every method that takes a userID enforces ownership itself and
+// returns ErrNotFound on any mismatch; the use case never does a separate
+// ownership lookup.
+type Repository interface {
+	CreateDomain(ctx context.Context, userID, name, token string) (Domain, error) // ErrDomainTaken
+	ListDomains(ctx context.Context, userID string) ([]Domain, error)
+	GetDomain(ctx context.Context, userID, id string) (Domain, error) // ErrNotFound
+	DeleteDomain(ctx context.Context, userID, id string) error        // ErrNotFound
+	SetDomainStatus(ctx context.Context, id, status string, verifiedAt *time.Time) error
+	UserHostsDomain(ctx context.Context, userID, name string) (bool, error)
+
+	// CreateAddress returns ErrNotFound when domainID is not owned by
+	// userID, and ErrAddressTaken when the (domain, local part) pair — or
+	// the domain's single catch-all slot — is already occupied. It also
+	// returns ErrNotFound when any id in endpointIDs, or inboxID, is not
+	// owned by userID: those checks run inside the same write as the rest
+	// of the row, which is the only place they cannot be raced.
+	CreateAddress(ctx context.Context, userID, domainID string, localPart *string, destinations, endpointIDs []string, inboxID *string) (Address, error)
+	ListAddresses(ctx context.Context, userID string, domainID *string) ([]Address, error)
+	GetAddress(ctx context.Context, userID, id string) (Address, error)                                                                       // ErrNotFound
+	UpdateAddress(ctx context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool) (Address, error) // ErrNotFound
+	DeleteAddress(ctx context.Context, userID, id string) error                                                                               // ErrNotFound
+}
+
+// DNSVerifier resolves TXT records for domain verification.
+type DNSVerifier interface {
+	LookupTXT(ctx context.Context, name string) ([]string, error)
+}
+
+// UseCase implements domain and address management.
+type UseCase struct {
+	repo Repository
+	dns  DNSVerifier
+	log  *slog.Logger
+}
+
+// New builds a UseCase around repo and dns, logging through log.
+func New(repo Repository, dns DNSVerifier, log *slog.Logger) *UseCase {
+	return &UseCase{repo: repo, dns: dns, log: log}
+}
+
+// AddDomain registers name for userID, normalising it and issuing a fresh
+// verification token. The domain starts StatusPending; VerifyDomain must
+// confirm the TXT record before it can receive mail.
+func (uc *UseCase) AddDomain(ctx context.Context, userID, name string) (Domain, error) {
+	normalized, err := mailaddr.NormalizeDomain(name)
+	if err != nil {
+		return Domain{}, fmt.Errorf("%w: %v", ErrInvalidDomain, err)
+	}
+
+	token, err := newVerificationToken()
+	if err != nil {
+		return Domain{}, err
+	}
+
+	d, err := uc.repo.CreateDomain(ctx, userID, normalized, token)
+	if err != nil {
+		return Domain{}, err
+	}
+
+	uc.log.InfoContext(ctx, "domain added", "user_id", userID, "domain_id", d.ID)
+	return d, nil
+}
+
+// newVerificationToken returns a random 64-character hex string.
+func newVerificationToken() (string, error) {
+	b := make([]byte, tokenBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generating verification token: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// ListDomains returns userID's domains.
+func (uc *UseCase) ListDomains(ctx context.Context, userID string) ([]Domain, error) {
+	return uc.repo.ListDomains(ctx, userID)
+}
+
+// GetDomain returns a single domain owned by userID.
+func (uc *UseCase) GetDomain(ctx context.Context, userID, id string) (Domain, error) {
+	return uc.repo.GetDomain(ctx, userID, id)
+}
+
+// DeleteDomain removes a domain owned by userID.
+func (uc *UseCase) DeleteDomain(ctx context.Context, userID, id string) error {
+	if err := uc.repo.DeleteDomain(ctx, userID, id); err != nil {
+		return err
+	}
+	uc.log.InfoContext(ctx, "domain deleted", "user_id", userID, "domain_id", id)
+	return nil
+}
+
+// ListAddresses returns userID's addresses, optionally narrowed to one
+// domain.
+func (uc *UseCase) ListAddresses(ctx context.Context, userID string, domainID *string) ([]Address, error) {
+	return uc.repo.ListAddresses(ctx, userID, domainID)
+}
+
+// GetAddress returns a single address owned by userID.
+func (uc *UseCase) GetAddress(ctx context.Context, userID, id string) (Address, error) {
+	return uc.repo.GetAddress(ctx, userID, id)
+}
+
+// DeleteAddress removes an address owned by userID.
+func (uc *UseCase) DeleteAddress(ctx context.Context, userID, id string) error {
+	if err := uc.repo.DeleteAddress(ctx, userID, id); err != nil {
+		return err
+	}
+	uc.log.InfoContext(ctx, "address deleted", "user_id", userID, "address_id", id)
+	return nil
+}

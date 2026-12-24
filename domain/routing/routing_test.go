@@ -1,0 +1,233 @@
+package routing
+
+import (
+	"context"
+	"encoding/hex"
+	"io"
+	"log/slog"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// memRepo is a map-backed fake Repository, same style as domain/account's.
+// Domains are keyed by id. Uniqueness mirrors the real schema exactly: a
+// domain name is unique per user (a second claim by the same user is
+// ErrDomainTaken), and unique globally only among *verified* rows — the
+// partial index idx_domains_one_verified, enforced here in SetDomainStatus
+// the same way Postgres enforces it. Addresses are keyed by id; a domain may
+// have at most one catch-all (nil LocalPart) and at most one address per
+// (domain_id, local_part).
+type memRepo struct {
+	domains   map[string]Domain
+	addresses map[string]Address
+	seq       int
+}
+
+func newMem() *memRepo {
+	return &memRepo{domains: map[string]Domain{}, addresses: map[string]Address{}}
+}
+
+func (m *memRepo) nextID(prefix string) string {
+	m.seq++
+	return prefix + strconv.Itoa(m.seq)
+}
+
+func (m *memRepo) CreateDomain(_ context.Context, userID, name, token string) (Domain, error) {
+	for _, d := range m.domains {
+		if d.UserID == userID && d.Name == name {
+			return Domain{}, ErrDomainTaken
+		}
+	}
+	d := Domain{
+		ID:                m.nextID("d"),
+		UserID:            userID,
+		Name:              name,
+		Status:            StatusPending,
+		VerificationToken: token,
+	}
+	m.domains[d.ID] = d
+	return d, nil
+}
+
+func (m *memRepo) ListDomains(_ context.Context, userID string) ([]Domain, error) {
+	var out []Domain
+	for _, d := range m.domains {
+		if d.UserID == userID {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+func (m *memRepo) GetDomain(_ context.Context, userID, id string) (Domain, error) {
+	d, ok := m.domains[id]
+	if !ok || d.UserID != userID {
+		return Domain{}, ErrNotFound
+	}
+	return d, nil
+}
+
+func (m *memRepo) DeleteDomain(_ context.Context, userID, id string) error {
+	d, ok := m.domains[id]
+	if !ok || d.UserID != userID {
+		return ErrNotFound
+	}
+	delete(m.domains, id)
+	return nil
+}
+
+func (m *memRepo) SetDomainStatus(_ context.Context, id, status string, verifiedAt *time.Time) error {
+	d, ok := m.domains[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if status == StatusVerified {
+		for otherID, other := range m.domains {
+			if otherID != id && other.Name == d.Name && other.Status == StatusVerified {
+				return ErrDomainTaken
+			}
+		}
+	}
+	d.Status = status
+	d.VerifiedAt = verifiedAt
+	m.domains[id] = d
+	return nil
+}
+
+func (m *memRepo) UserHostsDomain(_ context.Context, userID, name string) (bool, error) {
+	for _, d := range m.domains {
+		if d.UserID == userID && d.Name == name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (m *memRepo) CreateAddress(_ context.Context, userID, domainID string, localPart *string, destinations, endpointIDs []string, inboxID *string) (Address, error) {
+	d, ok := m.domains[domainID]
+	if !ok || d.UserID != userID {
+		return Address{}, ErrNotFound
+	}
+	for _, a := range m.addresses {
+		if a.DomainID != domainID {
+			continue
+		}
+		if a.LocalPart == nil && localPart == nil {
+			return Address{}, ErrAddressTaken
+		}
+		if a.LocalPart != nil && localPart != nil && *a.LocalPart == *localPart {
+			return Address{}, ErrAddressTaken
+		}
+	}
+	a := Address{
+		ID:           m.nextID("a"),
+		DomainID:     domainID,
+		Domain:       d.Name,
+		LocalPart:    localPart,
+		Destinations: destinations,
+		EndpointIDs:  endpointIDs,
+		InboxID:      inboxID,
+		Enabled:      true,
+	}
+	m.addresses[a.ID] = a
+	return a, nil
+}
+
+func (m *memRepo) ListAddresses(_ context.Context, userID string, domainID *string) ([]Address, error) {
+	var out []Address
+	for _, a := range m.addresses {
+		d, ok := m.domains[a.DomainID]
+		if !ok || d.UserID != userID {
+			continue
+		}
+		if domainID != nil && a.DomainID != *domainID {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+func (m *memRepo) GetAddress(_ context.Context, userID, id string) (Address, error) {
+	a, ok := m.addresses[id]
+	if !ok {
+		return Address{}, ErrNotFound
+	}
+	d, ok := m.domains[a.DomainID]
+	if !ok || d.UserID != userID {
+		return Address{}, ErrNotFound
+	}
+	a.Domain = d.Name
+	return a, nil
+}
+
+func (m *memRepo) UpdateAddress(_ context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool) (Address, error) {
+	a, ok := m.addresses[id]
+	if !ok {
+		return Address{}, ErrNotFound
+	}
+	d, ok := m.domains[a.DomainID]
+	if !ok || d.UserID != userID {
+		return Address{}, ErrNotFound
+	}
+	a.Destinations = destinations
+	a.EndpointIDs = endpointIDs
+	a.InboxID = inboxID
+	a.Enabled = enabled
+	a.Domain = d.Name
+	m.addresses[id] = a
+	return a, nil
+}
+
+func (m *memRepo) DeleteAddress(_ context.Context, userID, id string) error {
+	a, ok := m.addresses[id]
+	if !ok {
+		return ErrNotFound
+	}
+	d, ok := m.domains[a.DomainID]
+	if !ok || d.UserID != userID {
+		return ErrNotFound
+	}
+	delete(m.addresses, id)
+	return nil
+}
+
+func uc(m *memRepo, dns DNSVerifier) *UseCase {
+	return New(m, dns, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func TestAddDomain_NormalisesAndIssuesAHexToken(t *testing.T) {
+	m := newMem()
+	d, err := uc(m, nil).AddDomain(context.Background(), "u1", " Example.COM. ")
+	require.NoError(t, err)
+	assert.Equal(t, "example.com", d.Name)
+	assert.Equal(t, StatusPending, d.Status)
+	assert.Len(t, d.VerificationToken, 64)
+	_, err = hex.DecodeString(d.VerificationToken)
+	assert.NoError(t, err)
+}
+
+func TestAddDomain_RejectsInvalidAndTaken(t *testing.T) {
+	m := newMem()
+	_, err := uc(m, nil).AddDomain(context.Background(), "u1", "bad..domain")
+	assert.ErrorIs(t, err, ErrInvalidDomain)
+	_, err = uc(m, nil).AddDomain(context.Background(), "u1", "example.com")
+	require.NoError(t, err)
+	// A different user may claim the same name: nothing has been proven yet,
+	// and refusing here would let the first account to type a name lock out
+	// its real owner. Only verification is exclusive (see VerifyDomain).
+	_, err = uc(m, nil).AddDomain(context.Background(), "u2", "EXAMPLE.com")
+	require.NoError(t, err)
+	// The same user re-adding it is a duplicate, not a second claim.
+	_, err = uc(m, nil).AddDomain(context.Background(), "u1", "EXAMPLE.com")
+	assert.ErrorIs(t, err, ErrDomainTaken)
+}
+
+func TestTXTNameAndValue(t *testing.T) {
+	assert.Equal(t, "_mailvault.example.com", TXTName("example.com"))
+	assert.Equal(t, "mailvault-verify=abc", TXTValue("abc"))
+}

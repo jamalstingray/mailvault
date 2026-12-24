@@ -1,0 +1,1 @@
+ALTER TABLE addresses DROP CONSTRAINT addresses_catch_all_endpoints_only;

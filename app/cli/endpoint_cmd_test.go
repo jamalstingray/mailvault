@@ -1,0 +1,460 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/mailvault/mailvault/pkg/mailvault"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// testAgeRecipient is a verified age recipient, so tests that pass it
+// exercise the real server-side key validation rather than skip it.
+const testAgeRecipient = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
+
+// addEndpoint adds an endpoint through the CLI and returns its id. The fake
+// Challenger behind the harness always succeeds, so every endpoint created
+// this way comes back verified immediately - see TestPrintEndpointResult_*
+// below for how the pending-state rendering is tested instead.
+func addEndpoint(t *testing.T, h *harness, name string) string {
+	t.Helper()
+	code, stdout, stderr := h.run(t, "--output", "json", "endpoint", "add", name,
+		"--url", "https://hooks.test/"+name, "--key", testAgeRecipient)
+	require.Equal(t, 0, code, stderr)
+	var e struct{ ID string }
+	require.NoError(t, json.Unmarshal([]byte(stdout), &e))
+	require.NotEmpty(t, e.ID)
+	return e.ID
+}
+
+func TestEndpointAdd_PrintsTheVerifiedState(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+
+	code, stdout, stderr := h.run(t, "endpoint", "add", "prod",
+		"--url", "https://hooks.test/m", "--key", testAgeRecipient)
+	require.Equal(t, 0, code, stderr)
+
+	assert.Contains(t, stdout, "prod")
+	assert.Contains(t, stdout, "verified")
+	// A verified endpoint must not carry the pending-verification
+	// instructions - those belong only to an endpoint that still needs them.
+	assert.NotContains(t, stdout, "endpoint.verify")
+}
+
+func TestEndpointAdd_JSON(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+
+	code, stdout, stderr := h.run(t, "--output", "json", "endpoint", "add", "prod",
+		"--url", "https://hooks.test/m", "--key", testAgeRecipient)
+	require.Equal(t, 0, code, stderr)
+
+	var e mailvault.Endpoint
+	require.NoError(t, json.Unmarshal([]byte(stdout), &e))
+	assert.Equal(t, "prod", e.Name)
+	assert.True(t, e.Encrypt)
+	assert.Equal(t, "verified", e.State)
+}
+
+func TestEndpointAdd_RequiresAKeyUnlessNoEncryptIsGiven(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+
+	code, _, stderr := h.run(t, "endpoint", "add", "prod", "--url", "https://hooks.test/m")
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr, "--key")
+}
+
+func TestEndpointAdd_KeyAndNoEncryptAreMutuallyExclusive(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+
+	code, _, stderr := h.run(t, "endpoint", "add", "prod",
+		"--url", "https://hooks.test/m", "--key", testAgeRecipient, "--no-encrypt")
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr, "--key")
+	assert.Contains(t, stderr, "--no-encrypt")
+}
+
+func TestEndpointAdd_NoEncryptSucceedsWithoutAKey(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+
+	code, _, stderr := h.run(t, "endpoint", "add", "plain",
+		"--url", "https://hooks.test/m", "--no-encrypt")
+	require.Equal(t, 0, code, stderr)
+}
+
+func TestEndpointAdd_WarnsLoudlyWhenEncryptionIsOff(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+
+	code, _, stderr := h.run(t, "endpoint", "add", "plain",
+		"--url", "https://hooks.test/m", "--no-encrypt")
+	require.Equal(t, 0, code, stderr)
+	assert.Contains(t, strings.ToLower(stderr), "not encrypted",
+		"a plaintext endpoint must warn every time it is shown, not just note it in passing")
+}
+
+func TestEndpointAdd_EncryptedDoesNotWarn(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+
+	code, _, stderr := h.run(t, "endpoint", "add", "prod",
+		"--url", "https://hooks.test/m", "--key", testAgeRecipient)
+	require.Equal(t, 0, code, stderr)
+	assert.NotContains(t, strings.ToLower(stderr), "not encrypted")
+}
+
+func TestEndpointList_TextJSONAndEmpty(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+
+	code, stdout, stderr := h.run(t, "endpoint", "list")
+	require.Equal(t, 0, code)
+	assert.Empty(t, strings.TrimSpace(stdout))
+	assert.Contains(t, stderr, "No endpoints")
+
+	code, stdout, _ = h.run(t, "--output", "json", "endpoint", "list")
+	require.Equal(t, 0, code)
+	assert.JSONEq(t, `[]`, stdout)
+
+	addEndpoint(t, h, "prod")
+
+	code, stdout, stderr = h.run(t, "endpoint", "list")
+	require.Equal(t, 0, code, stderr)
+	assert.Contains(t, stdout, "NAME")
+	assert.Contains(t, stdout, "prod")
+	assert.Contains(t, stdout, "verified")
+}
+
+// TestEndpointList_WarnsWhenAnyListedEndpointIsUnencrypted covers the one
+// display path that didn't carry the loud unencrypted warning: list is the
+// natural place an operator audits "is anything of mine going out
+// unencrypted?", so it needs the same warning add/show/verify/update all
+// give, just as one summary line rather than one per row.
+func TestEndpointList_WarnsWhenAnyListedEndpointIsUnencrypted(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	addEndpoint(t, h, "prod")
+	code, _, stderr := h.run(t, "endpoint", "add", "plain", "--url", "https://hooks.test/plain", "--no-encrypt")
+	require.Equal(t, 0, code, stderr)
+
+	code, _, stderr = h.run(t, "endpoint", "list")
+	require.Equal(t, 0, code, stderr)
+	assert.Contains(t, strings.ToLower(stderr), "not encrypted")
+	assert.Contains(t, stderr, "1", "exactly one of the two listed endpoints is unencrypted")
+}
+
+func TestEndpointList_NoWarningWhenEveryListedEndpointIsEncrypted(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	addEndpoint(t, h, "prod")
+
+	code, _, stderr := h.run(t, "endpoint", "list")
+	require.Equal(t, 0, code, stderr)
+	assert.Empty(t, stderr)
+}
+
+// TestEndpointList_JSONStaysValidWhenSomeAreUnencrypted pins that the
+// summary warning is a text-mode-only concern: --output json must still be
+// exactly one clean JSON value, with the plaintext endpoint's encrypt:false
+// visible in the data itself rather than as prose mixed into stdout.
+func TestEndpointList_JSONStaysValidWhenSomeAreUnencrypted(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	addEndpoint(t, h, "prod")
+	code, _, stderr := h.run(t, "endpoint", "add", "plain", "--url", "https://hooks.test/plain", "--no-encrypt")
+	require.Equal(t, 0, code, stderr)
+
+	code, stdout, stderr := h.run(t, "--output", "json", "endpoint", "list")
+	require.Equal(t, 0, code, stderr)
+
+	var items []mailvault.Endpoint
+	require.NoError(t, json.Unmarshal([]byte(stdout), &items), "stdout must be exactly one clean JSON value: %q", stdout)
+	require.Len(t, items, 2)
+	var sawPlain bool
+	for _, e := range items {
+		if e.Name == "plain" {
+			sawPlain = true
+			assert.False(t, e.Encrypt)
+		}
+	}
+	assert.True(t, sawPlain)
+}
+
+func TestEndpointShow_AcceptsANameAndAnID(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	id := addEndpoint(t, h, "prod")
+
+	for _, arg := range []string{"prod", id} {
+		t.Run(arg, func(t *testing.T) {
+			code, stdout, stderr := h.run(t, "--output", "json", "endpoint", "show", arg)
+			require.Equal(t, 0, code, stderr)
+			var e struct{ ID string }
+			require.NoError(t, json.Unmarshal([]byte(stdout), &e))
+			assert.Equal(t, id, e.ID)
+		})
+	}
+}
+
+func TestEndpointShow_UnknownNameIsNotFound(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+
+	code, _, stderr := h.run(t, "endpoint", "show", "absent")
+	assert.Equal(t, 4, code)
+	assert.Contains(t, stderr, "absent")
+}
+
+func TestEndpointVerify_ResolvesANameToAnID(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	addEndpoint(t, h, "prod")
+
+	code, stdout, stderr := h.run(t, "endpoint", "verify", "prod")
+	require.Equal(t, 0, code, stderr)
+	assert.Contains(t, stdout, "verified")
+}
+
+func TestEndpointUpdate_PreservesEncryptionWhenOnlyTheURLChanges(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	addEndpoint(t, h, "prod")
+
+	code, stdout, stderr := h.run(t, "--output", "json", "endpoint", "update", "prod",
+		"--url", "https://hooks.test/new")
+	require.Equal(t, 0, code, stderr)
+
+	var e mailvault.Endpoint
+	require.NoError(t, json.Unmarshal([]byte(stdout), &e))
+	assert.Equal(t, "https://hooks.test/new", e.URL)
+	assert.True(t, e.Encrypt, "changing the url alone must not silently turn off encryption")
+}
+
+func TestEndpointUpdate_NoEncryptTurnsEncryptionOff(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	addEndpoint(t, h, "prod")
+
+	code, stdout, stderr := h.run(t, "--output", "json", "endpoint", "update", "prod", "--no-encrypt")
+	require.Equal(t, 0, code, stderr)
+
+	var e mailvault.Endpoint
+	require.NoError(t, json.Unmarshal([]byte(stdout), &e))
+	assert.False(t, e.Encrypt)
+}
+
+func TestEndpointUpdate_KeyAndNoEncryptAreMutuallyExclusive(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	addEndpoint(t, h, "prod")
+
+	code, _, stderr := h.run(t, "endpoint", "update", "prod", "--key", testAgeRecipient, "--no-encrypt")
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr, "--key")
+	assert.Contains(t, stderr, "--no-encrypt")
+}
+
+func TestEndpointRm_NeedsForceWithoutATerminal(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	addEndpoint(t, h, "prod")
+
+	code, _, stderr := h.run(t, "endpoint", "rm", "prod")
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr, "--force")
+
+	code, _, stderr = h.run(t, "endpoint", "rm", "prod", "--force")
+	require.Equal(t, 0, code, stderr)
+
+	code, _, _ = h.run(t, "endpoint", "show", "prod")
+	assert.Equal(t, 4, code)
+}
+
+// --- Rendering, tested directly ---------------------------------------
+//
+// internal/apitest's Challenger always succeeds (see its own comment), so
+// nothing reachable through the harness ever comes back "pending": there is
+// no way, from this package, to make the real server persist that state.
+// The behaviours below are entirely the CLI's own - what it prints for a
+// given Endpoint value - so they are tested directly against
+// printEndpointResult rather than by trying to manufacture a pending
+// endpoint over HTTP.
+
+func TestPrintEndpointResult_PendingExplainsWhatTheEndpointMustAnswer(t *testing.T) {
+	var buf bytes.Buffer
+	g := &globals{stdout: &buf, stderr: io.Discard, output: "text"}
+
+	printEndpointResult(g, mailvault.Endpoint{
+		Name: "prod", URL: "https://hooks.test/m", Format: "json", Encrypt: true, State: "pending",
+	})
+
+	out := buf.String()
+	assert.Contains(t, out, "pending")
+	assert.Contains(t, out, "endpoint.verify")
+	assert.Contains(t, out, `{"token"`)
+	assert.Contains(t, out, "mailvault endpoint verify prod")
+}
+
+func TestPrintEndpointResult_VerifiedPrintsNoPendingHelp(t *testing.T) {
+	var buf bytes.Buffer
+	g := &globals{stdout: &buf, stderr: io.Discard, output: "text"}
+
+	printEndpointResult(g, mailvault.Endpoint{Name: "prod", Encrypt: true, State: "verified"})
+
+	assert.NotContains(t, buf.String(), "endpoint.verify")
+}
+
+func TestPrintEndpointResult_WarnsLoudlyWhenNotEncrypted(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	g := &globals{stdout: &stdout, stderr: &stderr, output: "text"}
+
+	printEndpointResult(g, mailvault.Endpoint{Name: "plain", Encrypt: false, State: "verified"})
+
+	assert.Contains(t, strings.ToLower(stderr.String()), "not encrypted")
+}
+
+func TestPrintEndpointResult_EncryptedPrintsNoWarning(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	g := &globals{stdout: &stdout, stderr: &stderr, output: "text"}
+
+	printEndpointResult(g, mailvault.Endpoint{Name: "prod", Encrypt: true, State: "verified"})
+
+	assert.Empty(t, stderr.String())
+}
+
+func TestEndpointRows_ShowsStateAndHealth(t *testing.T) {
+	rows := endpointRows([]mailvault.Endpoint{
+		{Name: "prod", URL: "https://a.test/m", Format: "json", Encrypt: true, State: "verified"},
+		{Name: "flaky", URL: "https://b.test/m", Format: "raw", Encrypt: false, State: "pending",
+			ConsecutiveFailures: 7, LastError: "endpoint replied 500"},
+	})
+
+	require.Len(t, rows, 2)
+	assert.Contains(t, rows[0], "prod")
+	assert.Contains(t, rows[0], "verified")
+
+	flat := strings.Join(rows[1], " ")
+	assert.Contains(t, flat, "flaky")
+	assert.Contains(t, flat, "pending")
+	assert.Contains(t, flat, "7")
+	assert.Contains(t, flat, "endpoint replied 500")
+}
+
+// --- addr --to/--endpoint ------------------------------------------------
+
+func TestAddrAdd_SendsEndpointIDs(t *testing.T) {
+	h := newHarness(t)
+	setupDomain(t, h)
+	epID := addEndpoint(t, h, "prod")
+
+	code, stdout, stderr := h.run(t, "--output", "json", "addr", "add", "hi@example.com", "--endpoint", "prod")
+	require.Equal(t, 0, code, stderr)
+
+	var a struct {
+		Destinations []string `json:"destinations"`
+		EndpointIDs  []string `json:"endpoint_ids"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &a))
+	assert.Equal(t, []string{epID}, a.EndpointIDs)
+	assert.Empty(t, a.Destinations)
+}
+
+func TestAddrAdd_RequiresAtLeastOneSink(t *testing.T) {
+	h := newHarness(t)
+	setupDomain(t, h)
+
+	code, _, stderr := h.run(t, "addr", "add", "hi@example.com")
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr, "--to")
+	assert.Contains(t, stderr, "--endpoint")
+}
+
+func TestAddrAdd_ToAloneStillWorks(t *testing.T) {
+	h := newHarness(t)
+	setupDomain(t, h)
+
+	code, _, stderr := h.run(t, "addr", "add", "hi@example.com", "--to", "you@gmail.com")
+	assert.Equal(t, 0, code, stderr)
+}
+
+func TestAddrAdd_UnknownEndpointIsNotFound(t *testing.T) {
+	h := newHarness(t)
+	setupDomain(t, h)
+
+	code, _, stderr := h.run(t, "addr", "add", "hi@example.com", "--endpoint", "absent")
+	assert.Equal(t, 4, code)
+	assert.Contains(t, stderr, "absent")
+}
+
+func TestAddrList_ShowsAttachedEndpoints(t *testing.T) {
+	h := newHarness(t)
+	setupDomain(t, h)
+	addEndpoint(t, h, "prod")
+
+	code, _, stderr := h.run(t, "addr", "add", "hi@example.com", "--endpoint", "prod", "--to", "you@gmail.com")
+	require.Equal(t, 0, code, stderr)
+
+	code, stdout, stderr := h.run(t, "addr", "list")
+	require.Equal(t, 0, code, stderr)
+	assert.Contains(t, stdout, "ENDPOINTS")
+	assert.Contains(t, stdout, "prod")
+	assert.Contains(t, stdout, "you@gmail.com")
+}
+
+func TestAddrShow_ShowsAttachedEndpoints(t *testing.T) {
+	h := newHarness(t)
+	setupDomain(t, h)
+	addEndpoint(t, h, "prod")
+
+	code, _, stderr := h.run(t, "addr", "add", "hi@example.com", "--endpoint", "prod")
+	require.Equal(t, 0, code, stderr)
+
+	code, stdout, stderr := h.run(t, "addr", "show", "hi@example.com")
+	require.Equal(t, 0, code, stderr)
+	assert.Contains(t, stdout, "endpoints:")
+	assert.Contains(t, stdout, "prod")
+}
+
+func TestAddrSet_ChangesAttachedEndpoints(t *testing.T) {
+	h := newHarness(t)
+	setupDomain(t, h)
+	addEndpoint(t, h, "prod")
+	addEndpoint(t, h, "backup")
+
+	code, _, stderr := h.run(t, "addr", "add", "hi@example.com", "--endpoint", "prod")
+	require.Equal(t, 0, code, stderr)
+
+	code, stdout, stderr := h.run(t, "--output", "json", "addr", "set", "hi@example.com", "--endpoint", "backup")
+	require.Equal(t, 0, code, stderr)
+
+	var a struct {
+		EndpointIDs []string `json:"endpoint_ids"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &a))
+	require.Len(t, a.EndpointIDs, 1)
+
+	code, stdout, stderr = h.run(t, "--output", "json", "endpoint", "show", "backup")
+	require.Equal(t, 0, code, stderr)
+	var backup struct{ ID string }
+	require.NoError(t, json.Unmarshal([]byte(stdout), &backup))
+	assert.Equal(t, backup.ID, a.EndpointIDs[0])
+}
+
+func TestAddrSet_WithNeitherToNorEndpointNorEnableIsAUsageError(t *testing.T) {
+	h := newHarness(t)
+	setupDomain(t, h)
+	code, _, stderr := h.run(t, "addr", "add", "hi@example.com", "--to", "a@x.com")
+	require.Equal(t, 0, code, stderr)
+
+	code, _, stderr = h.run(t, "addr", "set", "hi@example.com")
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr, "nothing to change")
+}

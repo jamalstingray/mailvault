@@ -1,0 +1,135 @@
+package pg
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/ory/dockertest/v3"
+	"github.com/stretchr/testify/require"
+)
+
+// startPostgresContainer boots a throwaway PostgreSQL and returns its DSN. The
+// container is purged when the test finishes.
+func startPostgresContainer(t *testing.T) string {
+	t.Helper()
+
+	pool, err := dockertest.NewPool("")
+	require.NoError(t, err)
+	require.NoError(t, pool.Client.Ping())
+
+	res, err := pool.Run("postgres", "16-alpine", []string{
+		"POSTGRES_PASSWORD=secret",
+		"POSTGRES_DB=mailvault_test",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = pool.Purge(res) })
+
+	dsn := fmt.Sprintf(
+		"postgres://postgres:secret@localhost:%s/mailvault_test?sslmode=disable",
+		res.GetPort("5432/tcp"),
+	)
+
+	require.NoError(t, pool.Retry(func() error {
+		db, err := sql.Open("pgx", dsn)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = db.Close() }()
+		return db.Ping()
+	}))
+
+	return dsn
+}
+
+// startPostgres returns a migration-capable *sql.DB on a fresh container. The
+// schema is NOT applied; callers run MigrateUp themselves so they can test the
+// migration itself.
+func startPostgres(t *testing.T) *sql.DB {
+	t.Helper()
+
+	db, err := sql.Open("pgx", startPostgresContainer(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	return db
+}
+
+// startPostgresPool returns a fully migrated database as a pgxpool, which is
+// what the repository types take.
+func startPostgresPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+
+	dsn := startPostgresContainer(t)
+
+	// MigrateUp's contract requires a dedicated, short-lived *sql.DB that the
+	// caller closes; see its doc comment.
+	migrateDB, err := sql.Open("pgx", dsn)
+	require.NoError(t, err)
+	require.NoError(t, MigrateUp(migrateDB))
+	require.NoError(t, migrateDB.Close())
+
+	pool, err := pgxpool.New(context.Background(), dsn)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	return pool
+}
+
+// str returns a pointer to s, for tests that need a *string local part.
+func str(s string) *string { return &s }
+
+// insertUser inserts a user and returns its id.
+func insertUser(t *testing.T, pool *pgxpool.Pool, email string) string {
+	t.Helper()
+
+	var id string
+	require.NoError(t, pool.QueryRow(context.Background(),
+		`INSERT INTO users (email) VALUES ($1) RETURNING id::text`, email,
+	).Scan(&id))
+	return id
+}
+
+// insertDomain inserts a domain owned by userID with the given verification
+// status and returns its id.
+func insertDomain(t *testing.T, pool *pgxpool.Pool, userID, domain, status string) string {
+	t.Helper()
+
+	var id string
+	require.NoError(t, pool.QueryRow(context.Background(),
+		`INSERT INTO domains (user_id, domain, verification_status, verification_token)
+		 VALUES ($1, $2, $3, 'tok') RETURNING id::text`,
+		userID, domain, status,
+	).Scan(&id))
+	return id
+}
+
+// insertAddress inserts an address under domainID and returns its id.
+// localPart is nil for a catch-all.
+func insertAddress(t *testing.T, pool *pgxpool.Pool, domainID string, localPart *string, destinations []string, enabled bool) string {
+	t.Helper()
+
+	var id string
+	require.NoError(t, pool.QueryRow(context.Background(),
+		`INSERT INTO addresses (domain_id, local_part, destinations, enabled)
+		 VALUES ($1, $2, $3, $4) RETURNING id::text`,
+		domainID, localPart, destinations, enabled,
+	).Scan(&id))
+	return id
+}
+
+// insertInbox inserts an inbox owned by userID and returns its id.
+func insertInbox(t *testing.T, pool *pgxpool.Pool, userID, name, ageRecipient string) string {
+	t.Helper()
+
+	var id string
+	require.NoError(t, pool.QueryRow(context.Background(),
+		`INSERT INTO inboxes (user_id, name, age_recipient)
+		 VALUES ($1, $2, $3) RETURNING id::text`,
+		userID, name, ageRecipient,
+	).Scan(&id))
+	return id
+}

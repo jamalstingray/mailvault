@@ -1,0 +1,143 @@
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=manysig.dkimtest.mailvault.invalid;
+ h=DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:From:To:Subject:Date:Message-Id;
+ s=sel14; t=1787020723; v=1;
+ b=obfrR3Oq2D3ApmYNy4sEV0Iyu0MfgcXerRaZU7kJwLVAq5BCBDp5jXxDiNNS8hiwRZLPpX9O
+ 5tTuR1jmIbV0NDOEqHhETJK9+2vaJmi6FgbteAcIm5QwzhhlHGTfwkOwELv1ZmXYRYyVQQ3pb0K
+ YSDmgb9dGXT/6H+Je9gGSGKai7XVPlVIU7CeajCyV3mBfarXrC81dYm2jAPrGPs1He9b8BsemUf
+ 8RW00hAV7+p6KpLOPzMMPOcQgFzn6nq5eeFqH3KR/MCR57l/ReB6zv6MTD3ca0Giziu6l3/2ATu
+ v/qINifuT6zBMbUVeW3ehVd3XUB07JtqHP0H9TBVCeWVg==
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=manysig.dkimtest.mailvault.invalid;
+ h=DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:From:To:Subject:Date:Message-Id;
+ s=sel13; t=1787020723; v=1;
+ b=fx6thGz5bgvUz8QpsR+RUqF8oTUsb+aCiWcVUi2vzPR5MTqxVocNKlVnFk3FkvicNZhR2OMo
+ LP++n1tHJowggCNHr/UO94GJOPuFQO5TzfGBsojWrVpLYpw/h/jFFhj5YRXXe4UHcKYZGPU/euY
+ IuHFdaVfkjco8D2AiUjM5U7d5317i0brA6Auj+b8wzgJgukCbMBMlzi6OKD3Irxp+4mNwUsQXbg
+ y9dpwhN8O4WthQcpJaucIydE3Vkl796GRobjsvv105xc1UYJ/e0S7EfwXbSmP9KAeGIzRhH3EcJ
+ kZ6+aGf2CFxI+V6IRPtZguicXbDZ4r5QX1MYXlR9kLzPw==
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=manysig.dkimtest.mailvault.invalid;
+ h=DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:From:To:Subject:Date:Message-Id;
+ s=sel12; t=1787020723; v=1;
+ b=UkUUQ7FQcYG0lwzLNLhgFvXdSkOJqn2HUD8HFcyYL/sXm71ayk+mLUgMdXUC6Zt4R6GIaRsD
+ 1pzj0y9Fltzo4JxDzglXwcJc1DCZca6VsdTbAqJZeM1zOTLi98l4Uo+CdzGZ1Wf08WhGKqJPC5k
+ 9ZXLU96h2gEvZN7wUYNj8dejds2claV7BDNaIJQVgOx4E9jJvhDZOn2iPXWt0YEOcO7dksSRvmb
+ zN9ZWUzuV9LBXh42hI9CmssBCdQluECXaKVxoK8qmmgXlkrTweTHQraZMzGmpTaMLWT7FGuKL3m
+ wmSKB6lh25M73ITGNdwnPs6j3jh/imxJ6njDj6QBjgoxA==
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=manysig.dkimtest.mailvault.invalid;
+ h=DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:From:To:Subject:Date:Message-Id;
+ s=sel11; t=1787020723; v=1;
+ b=jBKPoMC1X8Ck/eXxjQwz4OoWyrlYeMNSfI/ruIUovCSkVEuvoRaCi2bzF5B0pO5N3w9lUvGw
+ BxIlADEyuy+YnltUW9l/xGY2D0VSooxbFbN1ifS00Cj3ZLQnsniQTRtF3QhBvNcR6K2v+UOaZWV
+ NsoQHl2T0J3pGwAsbFX81YCjVbujFTMEuJoDyQRBhMXunTGhj3Lk+QBZPnU3ruy9TNpM80bbqu0
+ Cn2ju4LZHevd+rNm0BvG4cp2JngNAYBZp4SB3Q/ogPcqTHLJMJnDy7UeAaRLpr1PT8m5OC4YzaL
+ baM8p91Fka3zU0hl0l14G76BsxrIL4cTEfooMcDWPJAyA==
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=manysig.dkimtest.mailvault.invalid;
+ h=DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:From:To:Subject:Date:Message-Id;
+ s=sel10; t=1787020723; v=1;
+ b=inGsb3R2wujMAHtwqIUlsH321hQqN9WdJbGyp3ykq/SRa9pb7yH+krleZgiD0CDE9kkyHQqg
+ 8BeA62q4LiWpC6tLzXPwEaFPEeMuLA3Xpa7h6Fnon2OirghRK4OOGT/M4QOBx1R8d0XIJ7mOQK/
+ LLZlNZSKdKlfdIqujGUQ64yb/ee03Z9f5031SlpqldtiyZmH07mTdMeiAmS0l+b3cO9DUeacTqj
+ CGSICWX/13xM9flryyiBaY44b8JXQ54DkeOXyxdv0/JLioUuk++OW4PYtMvj0Cxznxz75zcMcnV
+ 9xX7wqtsp1ko/gY36sjG4jR/v8jdhh+U/bYItkU3palTA==
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=manysig.dkimtest.mailvault.invalid;
+ h=DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:From:To:Subject:Date:Message-Id;
+ s=sel9; t=1787020723; v=1;
+ b=geLclG/Ja802W8S5jEKcV+NOGanwpx0LfnavNNB0+zJMDNVHPDNk+zp5B0QhK6AN0DtUD6hp
+ tPSm2ef5pfkCZeUxh89T/lRbyjN5Il9OPXvHL58LEia9AKPwie82sV4LwvplLnvnXFxvRP9pFbV
+ oX+MJemZTOOp7TbX+7nlXeGPkddvacV1yHFAGVhvz9tivK5/x9Ej1cbJ97M3nenPRXXtMDD6FYO
+ /241P6ZW7bk7ZSCroxBkAJAfwN5TDF4TWT5HfAd9VgUNkyhCkfIg/BK2+uWbV3UJOKOuze7rjdp
+ P9dKeQx18jgtrWNuY6LUCPBa1LRUVpdjOBJiM1C8WHZUw==
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=manysig.dkimtest.mailvault.invalid;
+ h=DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:From:To:Subject:Date:Message-Id;
+ s=sel8; t=1787020723; v=1;
+ b=KCzdgVoF0pIT1wF+ksF0i0EOKrHmNmrNMbLrtYnr7qcGn/F8Sc6BrAGwV/dYXRSlcKGohB5/
+ BxErtpuKmjbMDRNjVlpfVcDlLnikSvlot/kv6zX8NVa1CveCaZ5n0JwS/pywv9iT5KpR3Ew0StD
+ PDK5+VbLanl2mtoLxhoGqYO0oYkBr4KSUEFoKuPclV7MRdBhi/o+hwQuujwoRrJEprWUS820WrL
+ vEYDib8WJMEBOkBxLdmx5VbZ42ppRJ9GnES2K3Z6AerA0LOYsFMkjO7zwLmjFhHIvTuQASJJ33R
+ i9MmzN9qnjwGXP2VV+DRP24tI9vCvdo9gXdYDFik4xVVg==
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=manysig.dkimtest.mailvault.invalid;
+ h=DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:From:To:Subject:Date:Message-Id;
+ s=sel7; t=1787020723; v=1;
+ b=lbcWIMYpsVp4LhkqgAWvf6L7LNqwn5mZIAbt561ifTT6F1WXjMWg7CpjuLmUUgK/xUZtMy7p
+ x2M4l0f9NbnL3EToTs1oEmlOROseo4ORf+Jy9pl03uH6YFb06FzpUeHVYxbhPSFfwfNtXCqZ/gk
+ nnvu8u6IbIhNCklW72wx3ktKp9xTp3nmWLGiFvsIN9X/ykg7Ynb1AIPIXqvZ6A7DLJILefjirYh
+ Inuc+gSmBJdWW5uUVD5Xg+UI+/32amLNgDkVToidfulA17TWFOc3wtACBJmCUL7LZIn5QeLnQdN
+ ESIBB6RfyILTMYxyTkRkcmTAIEQYxON50aob+HWG0TvVw==
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=manysig.dkimtest.mailvault.invalid;
+ h=DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:From:To:Subject:Date:Message-Id;
+ s=sel6; t=1787020723; v=1;
+ b=q44qQMqzAL/+iufmIcXkUncrw5ukQWTR1DzUdnS8lMK+R3UPkN+GInEsw1yZFht3bMJmBvCN
+ o3o7Sur0/ppJEy00AheEdsN3l0Xeok6YSXYV5qjO4Rw72yD8Mr0wUg+au9dzFVQQ/0jZd1cvvvD
+ UJOEMYAi5/4/F6aPwlCTWGI/CwRJGoUV7c600F9axmQhevTxf76E4y8DDTarxWJZRMReM0xalEL
+ vudcTZj+h/0hdahD53Kx+shsZoWeOGTxUXwdQ9T350p02+m6pM28HeP/WDR3dlY+AnljpyMaAta
+ OzrjAB9FK//GpDBfPRsV2upFrLcek/k6UnaFkAAJPmeWg==
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=manysig.dkimtest.mailvault.invalid;
+ h=DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:From:To:Subject:Date:Message-Id;
+ s=sel5; t=1787020723; v=1;
+ b=SrI6FOcuknAab3APiLZXUtgONGT4Y9F0i2M23NIlAeX49yUCqU9byRyXRBoH6k5vs1aLAFd1
+ Lr6PcrF+xmQReigPzCxxMJSt2AmfZNNz65jXtb7SWASw0i7zY/EJT7aXNUjvlD2q99rn7Q1a/MI
+ wXQIqjirLgl8DbESvrw+Qgw4z9/FuukvC0CzI4O8xTEP0AXb2zgSg7hG2L3HmRACbW7r/OkDD4w
+ 6lwBhXJs+scgfjkv+qz1MnhTiEN4l4m0Uxv7+Jteut1HKWPeTrYb7SxQhQCIDO+aNNwO/ppjg3Y
+ JlUnS2YkXqlcMQPr52YmxPUIJ0CSJB/Tj1VnhbMzWmInw==
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=manysig.dkimtest.mailvault.invalid;
+ h=DKIM-Signature:DKIM-Signature:DKIM-Signature:DKIM-Signature:From:To:Subject:Date:Message-Id;
+ s=sel4; t=1787020723; v=1;
+ b=aNh1U7HL9G+CEqcdvgoK5Aq6UwBZfDj2sTsEqiQaMkMjrJkjFYEHL7GDIUgAAFCK5wRbEGU3
+ BR8W42/bBT17YpRxGzDIW/C+GgM7CR4+3/Lk4vIH9FREt+25ay3Utjusq0dpCYhMDgaGRW1rIvO
+ 1FYm7pcgFB15eHDTXsSGGXNAoLn3hccKLfQIEAik5/SBU8V1La10YroiMi1kkDK98Astn0Ix9En
+ 3A7b6NCm1FLjNHMctQesKcCSzewrlickwsHdTIkGnxxx4b8NqYO7wtPOKLcd2YsGvv51NfjLBnk
+ 3uLz8gb4IUoVCX61NVtuHkA8bSH/pwFYDLC3+pZSsT8Xg==
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=manysig.dkimtest.mailvault.invalid;
+ h=DKIM-Signature:DKIM-Signature:DKIM-Signature:From:To:Subject:Date:Message-Id;
+ s=sel3; t=1787020723; v=1;
+ b=GOYTN3siajAiJWcA0NfGbVFnTOMAliBqPr7/hD7uHTiibT/9RLIkyCGHMxlTnq1sO/eS6oIy
+ /t+FnKdHZn1td1ae0aQaZRswUKVvnJ6SYT4XCt/bKwbGteG0mYY2XolMlseQt2YMlqaI3R7/DKr
+ 70ybS3d4G3G+l2NjsxOmPn+tfmi/Ne1Hn32VVchKD0DSsyz2vsFnbUdZ/j55utWaI1t2giri9HA
+ YZuPAhiP9B81kGa0IS4Ny/wDkT8tZ8N5ibeUWiKAnF3XK0D4dLmlimeqxhtVL8VJTBXw+ybuO85
+ f9Auqnjk7OFwCLXf8AdoBVJFlpfnchYUCtHize4xbt5wQ==
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=manysig.dkimtest.mailvault.invalid;
+ h=DKIM-Signature:DKIM-Signature:From:To:Subject:Date:Message-Id; s=sel2;
+ t=1787020723; v=1;
+ b=AFzFSYLrwnJWHQpPPdQcRcpPjxw96Fk3AumYth9uNZUeaIua5Uzm9GnjxQ0GPuS0nsLWn1nb
+ S9AyLAZaPC3S4TOnKMN+N0Ir63h8rD+eDQeqCZC94jD07aMIgHqxuj+v7sfKtWx/J7PrQFb90nc
+ 8fIYfjhfeK++OlyJJ+iBdKg1F4uJ/oxPgtq0r8i/g38jgWWtP2wVPWzzxAky6xo6a7jhf8FMGgF
+ WPTsT/r9zxg8mbHe4k+OLZzReqeF9YvWAvwEJmXJEA9TGs1lpbTVHUXYDOegHw6UQTVFxKSumF/
+ ctiDcerNyrkqPaXPw0y9mcTyOPSJpvHqgzUILNCmCV+eg==
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=manysig.dkimtest.mailvault.invalid;
+ h=DKIM-Signature:From:To:Subject:Date:Message-Id; s=sel1; t=1787020723;
+ v=1;
+ b=ByLhUDfdeNC/ugI/9cYjffXoWmKpvgZOy2gLwWc+QWAwe/TyICBTdKNxae6hgdVUIRGWneIb
+ 1D+fnjp4oGS5bSR4ixhALVRaPy1Y4eWRa4cYcxclbxtT6akSj7a8uk02H76kBgDzozHVQ74Sq2Q
+ ltyswToF7h15uPzHASC58YQt8hpgM4yVi9w8ziHH39Loz/QxHkSPt09qn0vIx5noubmUk+SQEOW
+ 8aq8iBh1v5kNC/FombusjSeuRiVXBqi2tMriLEEjAYNjaO+IOAz8K4GQKAgjY/x0gLc6Zgfvk84
+ /0WWo9EWHrsZG1qqaamyvexLGbM3wA+APwDlIhOfUpIyA==
+DKIM-Signature: a=rsa-sha256; bh=wc7J0tCXiFhhk7dVtjWFraZI4B42UiT1SqDhQosbVnQ=;
+ c=simple/simple; d=manysig.dkimtest.mailvault.invalid;
+ h=From:To:Subject:Date:Message-Id; s=sel0; t=1787020723; v=1;
+ b=tEN2he2qQzAfqgTWP97MTj753r7qbS//G4E2IoO4Kjcq5NWKixSlsTYLmU+87V3TIrTbaeE2
+ aWUjY/kq4qhp6YtbyhirbNtGAIODOl8q7W4a2D/UcWX1FuQb0eXz0b5VLCcMaTRvo6WsFwXXPT6
+ xy+wY/lBAWGlh+1LUoB3pBApLzsklG2V2AVY1VUEsKOOU/TxbhyGPsZRJDVhSo1g0SI+N/32miu
+ tgnAMN/1L17pimW50tCaecgXxsDIqM5pS9gRrDX59gG4tBPemEoFzp7UlwlhDjcMAemWpCgYXwW
+ W5ynW5tjaoHdOFOAEBna/NS9qeNshwFOIBObUtDJybSSA==
+From: Alice <alice@alpha.dkimtest.mailvault.invalid>
+To: Bob <bob@example.net>
+Subject: DKIM fixture message
+Date: Mon, 17 Aug 2026 09:00:00 +0000
+Message-Id: <fixture@alpha.dkimtest.mailvault.invalid>
+
+This is a fixture message used by domain/verify's DKIM tests.
+
+It carries no real content.

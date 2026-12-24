@@ -1,0 +1,9 @@
+/build/
+/dist/
+.env
+*.test
+coverage.out
+/BUILD_COMMIT
+/BUILD_TIME
+/.claude/worktrees/
+/.worktrees/
