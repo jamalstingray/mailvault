@@ -183,11 +183,11 @@ const addressEndpointsSelect = `COALESCE((
 ), '{}'::text[])`
 
 const addressColumns = `a.id::text, a.domain_id::text, d.domain, a.local_part, a.destinations, ` +
-	addressEndpointsSelect + `, a.inbox_id::text, a.enabled, a.created_at, a.updated_at`
+	addressEndpointsSelect + `, a.inbox_id::text, a.enabled, a.config_version, a.created_at, a.updated_at`
 
 func scanAddress(row pgx.Row) (routing.Address, error) {
 	var a routing.Address
-	err := row.Scan(&a.ID, &a.DomainID, &a.Domain, &a.LocalPart, &a.Destinations, &a.EndpointIDs, &a.InboxID, &a.Enabled, &a.CreatedAt, &a.UpdatedAt)
+	err := row.Scan(&a.ID, &a.DomainID, &a.Domain, &a.LocalPart, &a.Destinations, &a.EndpointIDs, &a.InboxID, &a.Enabled, &a.Version, &a.CreatedAt, &a.UpdatedAt)
 	return a, err
 }
 
@@ -401,23 +401,36 @@ func (r *RoutingRepository) GetAddress(ctx context.Context, userID, id string) (
 	return a, nil
 }
 
+// The version is checked by the statement that advances it, and that
+// statement runs first: it takes the row lock every other edit to this
+// address needs, so the endpoint and inbox writes that follow in the same
+// transaction are covered by the same check. An edit that waited for the
+// lock re-evaluates the WHERE against the committed row and matches nothing.
 const updateAddressSQL = `
 UPDATE addresses a
-SET destinations = $3, enabled = $4, updated_at = now()
+SET destinations = $3, enabled = $4, config_version = a.config_version + 1, updated_at = now()
 FROM domains d
-WHERE a.domain_id = d.id AND d.user_id = $1 AND a.id = $2`
+WHERE a.domain_id = d.id AND d.user_id = $1 AND a.id = $2
+  AND ($5::bigint = 0 OR a.config_version = $5)`
+
+const addressExistsSQL = `
+SELECT EXISTS (
+    SELECT 1 FROM addresses a JOIN domains d ON d.id = a.domain_id
+    WHERE d.user_id = $1 AND a.id = $2)`
 
 // UpdateAddress replaces id's destinations, endpoint attachments, inbox and
 // enabled flag, provided it is owned (via its domain) by userID. Like CreateAddress,
-// the row update and the sink replacements happen in one transaction.
-func (r *RoutingRepository) UpdateAddress(ctx context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool) (routing.Address, error) {
+// the row update and the sink replacements happen in one transaction. With
+// ifVersion set, the address must also still be at that version, or the
+// result is ErrVersionMismatch and nothing is written.
+func (r *RoutingRepository) UpdateAddress(ctx context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool, ifVersion int64) (routing.Address, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return routing.Address{}, fmt.Errorf("beginning address transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	tag, err := tx.Exec(ctx, updateAddressSQL, userID, id, emptyIfNil(destinations), enabled)
+	tag, err := tx.Exec(ctx, updateAddressSQL, userID, id, emptyIfNil(destinations), enabled, ifVersion)
 	switch {
 	case isInvalidTextRepresentation(err):
 		return routing.Address{}, routing.ErrNotFound
@@ -425,6 +438,18 @@ func (r *RoutingRepository) UpdateAddress(ctx context.Context, userID, id string
 		return routing.Address{}, fmt.Errorf("updating address: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
+		if ifVersion == 0 {
+			return routing.Address{}, routing.ErrNotFound
+		}
+		// Nothing was written. This read only tells a version that moved
+		// on from an address that is missing or someone else's.
+		var exists bool
+		if err := tx.QueryRow(ctx, addressExistsSQL, userID, id).Scan(&exists); err != nil {
+			return routing.Address{}, fmt.Errorf("updating address: %w", err)
+		}
+		if exists {
+			return routing.Address{}, routing.ErrVersionMismatch
+		}
 		return routing.Address{}, routing.ErrNotFound
 	}
 

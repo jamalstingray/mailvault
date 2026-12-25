@@ -145,6 +145,8 @@ func mapError(err error) (status int, code, msg string) {
 		return http.StatusBadRequest, codeValidation, fmt.Sprintf("at most %d endpoints are allowed", routing.MaxEndpoints)
 	case errors.Is(err, routing.ErrDestinationLoop):
 		return http.StatusBadRequest, codeValidation, "a destination on a domain you host would create a mail loop"
+	case errors.Is(err, routing.ErrVersionMismatch):
+		return http.StatusConflict, codeConflict, "the address was changed since it was read: read it again and retry"
 	case errors.Is(err, routing.ErrVerificationFailed):
 		return http.StatusUnprocessableEntity, codeVerificationFailed, "the verification TXT record was not found"
 	case errors.Is(err, routing.ErrDNSUnavailable):

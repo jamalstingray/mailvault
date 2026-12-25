@@ -161,6 +161,28 @@ func TestUpdateAddress_AlwaysSendsEnabled(t *testing.T) {
 	assert.JSONEq(t, `{"destinations":["you@gmail.com"],"endpoint_ids":null,"inbox_id":null,"enabled":false}`, got.body)
 }
 
+// TestUpdateAddress_SendsTheVersionTheEditWasBasedOn pins the conditional
+// form. The test above pins the other half: with no option the body carries
+// no version at all, which is what a server that predates the field needs.
+func TestUpdateAddress_SendsTheVersionTheEditWasBasedOn(t *testing.T) {
+	c, got := routingClient(t, http.StatusOK, addressBody)
+
+	_, err := c.UpdateAddress(context.Background(), "a1", []string{"you@gmail.com"}, nil, "", true, IfAddressVersion(7))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"destinations":["you@gmail.com"],"endpoint_ids":null,"inbox_id":null,"enabled":true,"version":7}`, got.body)
+}
+
+func TestUpdateAddress_ReportsAVersionConflictByItsCode(t *testing.T) {
+	c, _ := routingClient(t, http.StatusConflict,
+		`{"error":"conflict","message":"the address was changed since it was read: read it again and retry"}`)
+
+	_, err := c.UpdateAddress(context.Background(), "a1", []string{"you@gmail.com"}, nil, "", true, IfAddressVersion(7))
+	var apiErr *Error
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, CodeConflict, apiErr.Code)
+	assert.Equal(t, http.StatusConflict, apiErr.StatusCode)
+}
+
 func TestDeleteAddress(t *testing.T) {
 	c, got := routingClient(t, http.StatusNoContent, "")
 

@@ -458,6 +458,7 @@ func (s *Store) AddAddress(_ context.Context, userID, domainID string, localPart
 		EndpointIDs:  eps,
 		InboxID:      box,
 		Enabled:      true,
+		Version:      1,
 		CreatedAt:    s.tick(),
 	}
 	a.UpdatedAt = a.CreatedAt
@@ -543,13 +544,16 @@ func (s *Store) GetAddress(_ context.Context, userID, id string) (routing.Addres
 	return s.addressFor(userID, id)
 }
 
-func (s *Store) UpdateAddress(_ context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool) (routing.Address, error) {
+func (s *Store) UpdateAddress(_ context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool, ifVersion int64) (routing.Address, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	a, err := s.addressFor(userID, id)
 	if err != nil {
 		return routing.Address{}, err
+	}
+	if ifVersion != 0 && ifVersion != a.Version {
+		return routing.Address{}, routing.ErrVersionMismatch
 	}
 	if a.LocalPart == nil && len(destinations) > 0 {
 		return routing.Address{}, routing.ErrCatchAllDestinations
@@ -569,6 +573,7 @@ func (s *Store) UpdateAddress(_ context.Context, userID, id string, destinations
 	a.EndpointIDs = eps
 	a.InboxID = box
 	a.Enabled = enabled
+	a.Version++
 	a.UpdatedAt = s.tick()
 	s.addresses[id] = a
 	return a, nil

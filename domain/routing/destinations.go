@@ -148,7 +148,13 @@ func (uc *UseCase) AddAddress(ctx context.Context, userID, domainID string, loca
 // UpdateAddress replaces an existing address's destinations, endpoint
 // attachments, inbox and enabled flag, subject to the same validation as
 // AddAddress.
-func (uc *UseCase) UpdateAddress(ctx context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool) (Address, error) {
+//
+// ifVersion, unless zero, is the Address.Version the caller's edit was based
+// on: if the address has been edited since, nothing is written and the
+// result is ErrVersionMismatch. A caller that read an address, changed one
+// thing and sends everything back should pass it, or it undoes whatever was
+// edited in between, such as putting back a destination someone removed.
+func (uc *UseCase) UpdateAddress(ctx context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool, ifVersion int64) (Address, error) {
 	existing, err := uc.repo.GetAddress(ctx, userID, id)
 	if err != nil {
 		return Address{}, err
@@ -180,7 +186,7 @@ func (uc *UseCase) UpdateAddress(ctx context.Context, userID, id string, destina
 		return Address{}, ErrNoSinks
 	}
 
-	addr, err := uc.repo.UpdateAddress(ctx, userID, id, dests, endpoints, inbox, enabled)
+	addr, err := uc.repo.UpdateAddress(ctx, userID, id, dests, endpoints, inbox, enabled, ifVersion)
 	if err != nil {
 		return Address{}, err
 	}

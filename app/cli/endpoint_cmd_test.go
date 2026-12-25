@@ -2,12 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -263,29 +261,23 @@ func TestEndpointUpdate_NoEncryptTurnsEncryptionOff(t *testing.T) {
 // below makes that edit at exactly that moment.
 func TestEndpointUpdate_ReportsAConflictWhenTheEndpointChangedSinceItWasRead(t *testing.T) {
 	h := newHarness(t)
-	key := h.registerAccount(t)
+	h.registerAccount(t)
 	id := addEndpoint(t, h, "prod")
 
-	target, err := url.Parse(h.srv.URL)
-	require.NoError(t, err)
-	api := httputil.NewSingleHostReverseProxy(target)
 	var once sync.Once
-	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	apiURL := h.proxy(t, func(_ http.ResponseWriter, r *http.Request) bool {
 		if r.Method == http.MethodPatch {
 			once.Do(func() {
-				other, err := mailvault.New(h.srv.URL, mailvault.WithAPIKey(key), mailvault.WithHTTPClient(h.srv.Client()))
-				require.NoError(t, err)
-				_, err = other.UpdateEndpoint(r.Context(), id, mailvault.AddEndpointInput{
+				_, err := h.client(t).UpdateEndpoint(context.Background(), id, mailvault.AddEndpointInput{
 					URL: "https://hooks.test/elsewhere", AgeRecipient: testAgeRecipient, Encrypt: true, Format: "json",
 				})
 				require.NoError(t, err)
 			})
 		}
-		api.ServeHTTP(w, r)
-	}))
-	defer front.Close()
+		return false
+	})
 
-	code, stdout, stderr := h.run(t, "--api-url", front.URL, "endpoint", "update", "prod", "--format", "raw")
+	code, stdout, stderr := h.run(t, "--api-url", apiURL, "endpoint", "update", "prod", "--format", "raw")
 	assert.Equal(t, 5, code, "stdout: %s\nstderr: %s", stdout, stderr)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "changed since it was read")

@@ -132,6 +132,7 @@ func (m *memRepo) CreateAddress(_ context.Context, userID, domainID string, loca
 		EndpointIDs:  endpointIDs,
 		InboxID:      inboxID,
 		Enabled:      true,
+		Version:      1,
 	}
 	m.addresses[a.ID] = a
 	return a, nil
@@ -165,7 +166,7 @@ func (m *memRepo) GetAddress(_ context.Context, userID, id string) (Address, err
 	return a, nil
 }
 
-func (m *memRepo) UpdateAddress(_ context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool) (Address, error) {
+func (m *memRepo) UpdateAddress(_ context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool, ifVersion int64) (Address, error) {
 	a, ok := m.addresses[id]
 	if !ok {
 		return Address{}, ErrNotFound
@@ -174,6 +175,10 @@ func (m *memRepo) UpdateAddress(_ context.Context, userID, id string, destinatio
 	if !ok || d.UserID != userID {
 		return Address{}, ErrNotFound
 	}
+	if ifVersion != 0 && ifVersion != a.Version {
+		return Address{}, ErrVersionMismatch
+	}
+	a.Version++
 	a.Destinations = destinations
 	a.EndpointIDs = endpointIDs
 	a.InboxID = inboxID

@@ -2,6 +2,7 @@ package pg
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -53,7 +54,7 @@ func TestRoutingRepository_OwnershipIsolation(t *testing.T) {
 
 	_, err = repo.GetAddress(ctx, other, a.ID)
 	assert.ErrorIs(t, err, routing.ErrNotFound)
-	_, err = repo.UpdateAddress(ctx, other, a.ID, []string{"z@d.test"}, nil, nil, true)
+	_, err = repo.UpdateAddress(ctx, other, a.ID, []string{"z@d.test"}, nil, nil, true, 0)
 	assert.ErrorIs(t, err, routing.ErrNotFound)
 	assert.ErrorIs(t, repo.DeleteAddress(ctx, other, a.ID), routing.ErrNotFound)
 
@@ -81,7 +82,7 @@ func TestRoutingRepository_OwnershipIsolation(t *testing.T) {
 	assert.Equal(t, routing.StatusVerified, got.Status)
 	assert.NotNil(t, got.VerifiedAt)
 
-	upd, err := repo.UpdateAddress(ctx, owner, a.ID, []string{"z@d.test"}, nil, nil, false)
+	upd, err := repo.UpdateAddress(ctx, owner, a.ID, []string{"z@d.test"}, nil, nil, false, 0)
 	require.NoError(t, err)
 	assert.False(t, upd.Enabled)
 	assert.Equal(t, []string{"z@d.test"}, upd.Destinations)
@@ -187,7 +188,7 @@ func TestRoutingRepository_GarbageIDsAreNotFound(t *testing.T) {
 
 	_, err = repo.GetAddress(ctx, user, garbage)
 	assert.ErrorIs(t, err, routing.ErrNotFound, "GetAddress")
-	_, err = repo.UpdateAddress(ctx, user, garbage, []string{"x@d.test"}, nil, nil, true)
+	_, err = repo.UpdateAddress(ctx, user, garbage, []string{"x@d.test"}, nil, nil, true, 0)
 	assert.ErrorIs(t, err, routing.ErrNotFound, "UpdateAddress")
 	assert.ErrorIs(t, repo.DeleteAddress(ctx, user, garbage), routing.ErrNotFound, "DeleteAddress")
 
@@ -279,7 +280,7 @@ func TestRoutingRepository_AddressCarriesItsEndpointIDs(t *testing.T) {
 
 	// UpdateAddress replaces the attachment set wholesale, same as
 	// destinations: detaching leaves EndpointIDs empty, not stale.
-	updated, err := repo.UpdateAddress(ctx, user, addr.ID, []string{"you@elsewhere.test"}, nil, nil, true)
+	updated, err := repo.UpdateAddress(ctx, user, addr.ID, []string{"you@elsewhere.test"}, nil, nil, true, 0)
 	require.NoError(t, err)
 	assert.Empty(t, updated.EndpointIDs)
 }
@@ -345,7 +346,7 @@ func TestRoutingAddress_AttachesAndReadsBackAnInbox(t *testing.T) {
 	require.NotNil(t, list[0].InboxID)
 	assert.Equal(t, first, *list[0].InboxID)
 
-	updated, err := repo.UpdateAddress(ctx, owner, created.ID, nil, nil, &second, true)
+	updated, err := repo.UpdateAddress(ctx, owner, created.ID, nil, nil, &second, true, 0)
 	require.NoError(t, err)
 	require.NotNil(t, updated.InboxID)
 	assert.Equal(t, second, *updated.InboxID)
@@ -379,7 +380,7 @@ func TestRoutingAddress_AnotherUsersInboxIsNotFound(t *testing.T) {
 	a, err := repo.CreateAddress(ctx, owner, dom.ID, str("hi"), []string{"x@d.test"}, nil, nil)
 	require.NoError(t, err)
 	for name, id := range refused {
-		_, err = repo.UpdateAddress(ctx, owner, a.ID, []string{"z@d.test"}, nil, id, false)
+		_, err = repo.UpdateAddress(ctx, owner, a.ID, []string{"z@d.test"}, nil, id, false, 0)
 		assert.ErrorIs(t, err, routing.ErrNotFound, name)
 	}
 	got, err := repo.GetAddress(ctx, owner, a.ID)
@@ -401,10 +402,158 @@ func TestRoutingAddress_UpdateWithNilDetaches(t *testing.T) {
 	a, err := repo.CreateAddress(ctx, owner, dom.ID, str("hi"), []string{"x@d.test"}, nil, &inboxID)
 	require.NoError(t, err)
 
-	updated, err := repo.UpdateAddress(ctx, owner, a.ID, []string{"x@d.test"}, nil, nil, true)
+	updated, err := repo.UpdateAddress(ctx, owner, a.ID, []string{"x@d.test"}, nil, nil, true, 0)
 	require.NoError(t, err)
 	assert.Nil(t, updated.InboxID)
 	got, err := repo.GetAddress(ctx, owner, a.ID)
 	require.NoError(t, err)
 	assert.Nil(t, got.InboxID)
+}
+
+// The UpdateAddress version tests pin the guard against lost updates. An
+// update replaces the whole address, so two edits prepared from the same
+// read cannot both be applied without one undoing the other; naming the
+// version lets exactly one through.
+
+func newVersionedAddress(t *testing.T) (*RoutingRepository, *EndpointRepository, string, routing.Address, context.Context) {
+	t.Helper()
+	pool := startPostgresPool(t)
+	ctx := context.Background()
+	user := insertUser(t, pool, "versions@x.test")
+	repo := NewRoutingRepository(pool)
+	dom, err := repo.CreateDomain(ctx, user, "example.test", "tok")
+	require.NoError(t, err)
+	addr, err := repo.CreateAddress(ctx, user, dom.ID, str("hi"), []string{"a@d.test", "b@d.test"}, nil, nil)
+	require.NoError(t, err)
+	return repo, NewEndpointRepository(pool), user, addr, ctx
+}
+
+func TestRoutingRepository_UpdateAddressRefusesAVersionThatIsNoLongerCurrent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	repo, endpoints, user, addr, ctx := newVersionedAddress(t)
+	require.Equal(t, int64(1), addr.Version)
+	ep, err := endpoints.Create(ctx, sampleTestEndpoint(user, "prod"))
+	require.NoError(t, err)
+
+	// Two edits were prepared from version 1. The first removes b.
+	updated, err := repo.UpdateAddress(ctx, user, addr.ID, []string{"a@d.test"}, nil, nil, true, 1)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), updated.Version)
+
+	// The second disables the alias and attaches an endpoint, and carries
+	// the destinations it read. It is refused, and none of it is written:
+	// not the flag, not b, and not the endpoint, which is a row in another
+	// table written by a later statement of the same transaction.
+	_, err = repo.UpdateAddress(ctx, user, addr.ID, []string{"a@d.test", "b@d.test"}, []string{ep.ID}, nil, false, 1)
+	assert.ErrorIs(t, err, routing.ErrVersionMismatch)
+
+	got, err := repo.GetAddress(ctx, user, addr.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a@d.test"}, got.Destinations)
+	assert.True(t, got.Enabled)
+	assert.Empty(t, got.EndpointIDs)
+	assert.Equal(t, int64(2), got.Version)
+
+	// Read again, and the same intent goes through on top of the first edit.
+	updated, err = repo.UpdateAddress(ctx, user, addr.ID, []string{"a@d.test"}, []string{ep.ID}, nil, false, 2)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a@d.test"}, updated.Destinations)
+	assert.False(t, updated.Enabled)
+	assert.Equal(t, []string{ep.ID}, updated.EndpointIDs)
+	assert.Equal(t, int64(3), updated.Version)
+}
+
+// TestRoutingRepository_UpdateAddressWithAVersionStillReportsNotFound keeps
+// the two reasons an update matches nothing apart.
+func TestRoutingRepository_UpdateAddressWithAVersionStillReportsNotFound(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	repo, _, user, addr, ctx := newVersionedAddress(t)
+
+	const otherUser = "00000000-0000-0000-0000-000000000000"
+	_, err := repo.UpdateAddress(ctx, otherUser, addr.ID, []string{"z@d.test"}, nil, nil, true, 1)
+	assert.ErrorIs(t, err, routing.ErrNotFound)
+
+	_, err = repo.UpdateAddress(ctx, user, "not-a-uuid", []string{"z@d.test"}, nil, nil, true, 1)
+	assert.ErrorIs(t, err, routing.ErrNotFound)
+
+	require.NoError(t, repo.DeleteAddress(ctx, user, addr.ID))
+	_, err = repo.UpdateAddress(ctx, user, addr.ID, []string{"z@d.test"}, nil, nil, true, 1)
+	assert.ErrorIs(t, err, routing.ErrNotFound)
+}
+
+// TestRoutingRepository_UpdateAddressWithoutAVersionIsUnconditional keeps the
+// door open for a caller that never read a version. It still advances the
+// version, so a caller that did read one finds out.
+func TestRoutingRepository_UpdateAddressWithoutAVersionIsUnconditional(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	repo, _, user, addr, ctx := newVersionedAddress(t)
+
+	_, err := repo.UpdateAddress(ctx, user, addr.ID, []string{"a@d.test"}, nil, nil, true, 0)
+	require.NoError(t, err)
+	updated, err := repo.UpdateAddress(ctx, user, addr.ID, []string{"c@d.test"}, nil, nil, false, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"c@d.test"}, updated.Destinations)
+	assert.Equal(t, int64(3), updated.Version)
+}
+
+// TestRoutingRepository_ConcurrentAddressUpdatesFromTheSameReadLetOneThrough
+// runs the two edits for real, on separate connections. Exactly one may land,
+// and the address must then be that edit in full.
+func TestRoutingRepository_ConcurrentAddressUpdatesFromTheSameReadLetOneThrough(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	repo, _, user, addr, ctx := newVersionedAddress(t)
+
+	const rounds = 100
+	version := addr.Version
+	for i := 0; i < rounds; i++ {
+		// Every round starts from both destinations, enabled.
+		reset, err := repo.UpdateAddress(ctx, user, addr.ID, []string{"a@d.test", "b@d.test"}, nil, nil, true, version)
+		require.NoError(t, err)
+		version = reset.Version
+
+		var (
+			wg                    sync.WaitGroup
+			start                 = make(chan struct{})
+			removeErr, disableErr error
+		)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, removeErr = repo.UpdateAddress(ctx, user, addr.ID, []string{"a@d.test"}, nil, nil, true, version)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, disableErr = repo.UpdateAddress(ctx, user, addr.ID, []string{"a@d.test", "b@d.test"}, nil, nil, false, version)
+		}()
+		close(start)
+		wg.Wait()
+
+		got, err := repo.GetAddress(ctx, user, addr.ID)
+		require.NoError(t, err)
+		require.Equal(t, version+1, got.Version, "round %d", i)
+
+		switch {
+		case removeErr == nil && disableErr != nil:
+			require.ErrorIs(t, disableErr, routing.ErrVersionMismatch)
+			require.Equal(t, []string{"a@d.test"}, got.Destinations, "round %d", i)
+			require.True(t, got.Enabled, "round %d", i)
+		case disableErr == nil && removeErr != nil:
+			require.ErrorIs(t, removeErr, routing.ErrVersionMismatch)
+			require.Equal(t, []string{"a@d.test", "b@d.test"}, got.Destinations, "round %d", i)
+			require.False(t, got.Enabled, "round %d", i)
+		default:
+			t.Fatalf("round %d: exactly one edit must land (remove: %v, disable: %v)", i, removeErr, disableErr)
+		}
+		version = got.Version
+	}
 }

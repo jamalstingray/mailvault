@@ -343,7 +343,9 @@ func newAddrCmd(g *globals) *cobra.Command {
 			"Anything not named is preserved: --to alone leaves the endpoints, inbox and enable " +
 			"state alone, and likewise for --endpoint, --inbox/--no-inbox and --enable/--disable. " +
 			"The local part cannot be changed, because that would silently repoint an address " +
-			"people already write to.",
+			"people already write to.\n\n" +
+			"If the address is changed by someone else while this command runs, nothing is " +
+			"written and it exits 5: run it again.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if enable && disable {
@@ -371,9 +373,11 @@ func newAddrCmd(g *globals) *cobra.Command {
 				return err
 			}
 
-			// Read-modify-write: the API's PUT replaces the alias wholesale
-			// and offers no ETag, so every field it does not change is
-			// carried over from what was just read.
+			// Read-modify-write: the API's PUT replaces the alias wholesale,
+			// so every field this command does not change is carried over
+			// from what was just read, along with the version it was read
+			// at. If the address is edited in between, the server refuses
+			// the update instead of letting it undo that edit.
 			destinations := a.Destinations
 			if changingTo {
 				if a.LocalPart == nil {
@@ -411,7 +415,8 @@ func newAddrCmd(g *globals) *cobra.Command {
 				inboxID = *a.InboxID
 			}
 
-			updated, err := c.UpdateAddress(cmd.Context(), a.ID, destinations, endpointIDs, inboxID, enabled)
+			updated, err := c.UpdateAddress(cmd.Context(), a.ID, destinations, endpointIDs, inboxID, enabled,
+				mailvault.IfAddressVersion(a.Version))
 			if err != nil {
 				return err
 			}

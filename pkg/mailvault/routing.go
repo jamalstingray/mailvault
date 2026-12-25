@@ -27,6 +27,24 @@ type updateAddressRequest struct {
 	// Enabled has no omitempty for the same reason: the API rejects a body
 	// that omits it, because PUT replaces the alias wholesale.
 	Enabled bool `json:"enabled"`
+	// Version is omitted when unset: the API refuses fields it does not
+	// document, so a server that predates it would reject "version":0.
+	Version int64 `json:"version,omitempty"`
+}
+
+// UpdateAddressOption adjusts one UpdateAddress call.
+type UpdateAddressOption func(*updateAddressRequest)
+
+// IfAddressVersion makes an UpdateAddress conditional on the address still
+// being at version, the Address.Version of the address the edit was based
+// on. If it has been edited since, the update fails with an *Error whose
+// Code is CodeConflict and nothing is written.
+//
+// Use it whenever the arguments were built from an Address that was read:
+// UpdateAddress replaces the whole alias, so sending back what was read
+// undoes any edit made in between.
+func IfAddressVersion(version int64) UpdateAddressOption {
+	return func(req *updateAddressRequest) { req.Version = version }
 }
 
 // ListDomains returns every domain the caller has claimed.
@@ -137,14 +155,21 @@ func (c *Client) GetAddress(ctx context.Context, id string) (Address, error) {
 // UpdateAddress replaces the destination list, endpoint attachments, inbox and
 // enabled flag wholesale, so an empty inboxID detaches any inbox. The local part is not editable: changing it would silently
 // repoint an address other people already send mail to.
-func (c *Client) UpdateAddress(ctx context.Context, id string, destinations, endpointIDs []string, inboxID string, enabled bool) (Address, error) {
+//
+// Without options it replaces whatever is stored. Pass IfAddressVersion to
+// have it refused instead when the address was edited since it was read.
+func (c *Client) UpdateAddress(ctx context.Context, id string, destinations, endpointIDs []string, inboxID string, enabled bool, opts ...UpdateAddressOption) (Address, error) {
+	body := updateAddressRequest{
+		Destinations: destinations, EndpointIDs: endpointIDs, InboxID: optionalID(inboxID), Enabled: enabled,
+	}
+	for _, opt := range opts {
+		opt(&body)
+	}
 	var out Address
 	err := c.do(ctx, request{
 		method: http.MethodPut,
 		path:   "/v1/addresses/" + url.PathEscape(id),
-		body: updateAddressRequest{
-			Destinations: destinations, EndpointIDs: endpointIDs, InboxID: optionalID(inboxID), Enabled: enabled,
-		},
+		body:   body,
 	}, &out)
 	if err != nil {
 		return Address{}, err

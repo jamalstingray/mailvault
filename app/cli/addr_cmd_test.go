@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -254,6 +257,55 @@ func TestAddrSet_PreservesWhatItWasNotAskedToChange(t *testing.T) {
 	require.Equal(t, 0, code, stderr)
 	require.NoError(t, json.Unmarshal([]byte(stdout), &a))
 	assert.True(t, a.Enabled)
+}
+
+// TestAddrSet_ReportsAConflictWhenTheAddressChangedSinceItWasRead: addr set
+// reads the address, changes what was named and sends everything else back
+// as it read it. Here a destination is removed between that read and that
+// write. Disabling the alias must not put the removed destination back: when
+// the alias is enabled again, mail would flow to someone taken off it.
+func TestAddrSet_ReportsAConflictWhenTheAddressChangedSinceItWasRead(t *testing.T) {
+	h := newHarness(t)
+	setupDomain(t, h)
+	code, stdout, stderr := h.run(t, "--output", "json", "addr", "add", "hi@example.com", "--to", "a@x.com,b@y.com")
+	require.Equal(t, 0, code, stderr)
+	var created struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &created))
+
+	var once sync.Once
+	apiURL := h.proxy(t, func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodPut {
+			once.Do(func() {
+				_, err := h.client(t).UpdateAddress(context.Background(), created.ID, []string{"a@x.com"}, nil, "", true)
+				require.NoError(t, err)
+			})
+		}
+		return false
+	})
+
+	code, stdout, stderr = h.run(t, "--api-url", apiURL, "addr", "set", "hi@example.com", "--disable")
+	assert.Equal(t, 5, code, "stdout: %s\nstderr: %s", stdout, stderr)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "changed since it was read")
+
+	code, stdout, stderr = h.run(t, "--output", "json", "addr", "show", "hi@example.com")
+	require.Equal(t, 0, code, stderr)
+	var a struct {
+		Destinations []string `json:"destinations"`
+		Enabled      bool     `json:"enabled"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &a))
+	assert.Equal(t, []string{"a@x.com"}, a.Destinations, "the removed destination must stay removed")
+	assert.True(t, a.Enabled, "the refused edit must leave nothing behind")
+
+	// Run again, now from the current state: disabled, and still one destination.
+	code, stdout, stderr = h.run(t, "--output", "json", "addr", "set", "hi@example.com", "--disable")
+	require.Equal(t, 0, code, stderr)
+	require.NoError(t, json.Unmarshal([]byte(stdout), &a))
+	assert.False(t, a.Enabled)
+	assert.Equal(t, []string{"a@x.com"}, a.Destinations)
 }
 
 func TestAddrSet_ContradictoryFlagsAreAUsageError(t *testing.T) {

@@ -432,6 +432,15 @@ relay client directly should know the normalisation exists.
 `enabled` are both required, and a body that omits either is rejected with
 400. There is no partial update.
 
+Because it replaces everything, a client that reads an address, changes one
+field and sends the rest back as it read it would undo any edit made in
+between. Every address and endpoint therefore carries a `version` that counts
+its edits. Send the version you read in the body of `PUT /v1/addresses/{id}`
+or `PATCH /v1/endpoints/{id}` and the edit is refused with `409 conflict`,
+writing nothing, if it is no longer current: read again and retry. `version`
+is optional; without it the request replaces whatever is stored. The CLI
+always sends it, and exits 5 on that conflict.
+
 ## Roadmap
 
 An MCP server for reading inboxes is next. SRS, DKIM signing of forwarded

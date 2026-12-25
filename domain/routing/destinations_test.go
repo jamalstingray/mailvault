@@ -50,9 +50,9 @@ func TestUpdateAddress_CatchAllRefusesDestinations(t *testing.T) {
 	d, _ := uc(m, nil).AddDomain(context.Background(), "u1", "example.com")
 	created, err := uc(m, nil).AddAddress(context.Background(), "u1", d.ID, nil, nil, []string{"ep-1"}, nil)
 	require.NoError(t, err)
-	_, err = uc(m, nil).UpdateAddress(context.Background(), "u1", created.ID, []string{"me@dest.test"}, []string{"ep-1"}, nil, true)
+	_, err = uc(m, nil).UpdateAddress(context.Background(), "u1", created.ID, []string{"me@dest.test"}, []string{"ep-1"}, nil, true, 0)
 	assert.ErrorIs(t, err, ErrCatchAllDestinations)
-	got, err := uc(m, nil).UpdateAddress(context.Background(), "u1", created.ID, nil, []string{"ep-2"}, nil, false)
+	got, err := uc(m, nil).UpdateAddress(context.Background(), "u1", created.ID, nil, []string{"ep-2"}, nil, false, 0)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ep-2"}, got.EndpointIDs)
 }
@@ -105,13 +105,13 @@ func TestUpdateAddress_AppliesTheSameRulesAndCanDisable(t *testing.T) {
 	m := newMem()
 	d, _ := uc(m, nil).AddDomain(context.Background(), "u1", "example.com")
 	a, _ := uc(m, nil).AddAddress(context.Background(), "u1", d.ID, str("a"), []string{"me@dest.test"}, nil, nil)
-	_, err := uc(m, nil).UpdateAddress(context.Background(), "u1", a.ID, []string{"a@example.com"}, nil, nil, true)
+	_, err := uc(m, nil).UpdateAddress(context.Background(), "u1", a.ID, []string{"a@example.com"}, nil, nil, true, 0)
 	assert.ErrorIs(t, err, ErrDestinationLoop)
-	got, err := uc(m, nil).UpdateAddress(context.Background(), "u1", a.ID, []string{"New@Dest.test"}, nil, nil, false)
+	got, err := uc(m, nil).UpdateAddress(context.Background(), "u1", a.ID, []string{"New@Dest.test"}, nil, nil, false, 0)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"new@dest.test"}, got.Destinations)
 	assert.False(t, got.Enabled)
-	_, err = uc(m, nil).UpdateAddress(context.Background(), "u2", a.ID, []string{"x@dest.test"}, nil, nil, true)
+	_, err = uc(m, nil).UpdateAddress(context.Background(), "u2", a.ID, []string{"x@dest.test"}, nil, nil, true, 0)
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
@@ -168,7 +168,7 @@ func TestUpdateAddress_RequiresAtLeastOneSink(t *testing.T) {
 
 	// Removing the last destination without adding an endpoint would leave
 	// an address that accepts mail and delivers it nowhere.
-	_, err = uc(m, nil).UpdateAddress(context.Background(), "u1", created.ID, nil, nil, nil, true)
+	_, err = uc(m, nil).UpdateAddress(context.Background(), "u1", created.ID, nil, nil, nil, true, 0)
 	assert.ErrorIs(t, err, ErrNoSinks)
 }
 
@@ -222,11 +222,38 @@ func TestUpdateAddress_DroppingTheOnlySinkIsRefused(t *testing.T) {
 	created, err := uc(m, nil).AddAddress(context.Background(), "u1", d.ID, str("hi"), nil, nil, str("inbox-1"))
 	require.NoError(t, err)
 
-	_, err = uc(m, nil).UpdateAddress(context.Background(), "u1", created.ID, nil, nil, nil, true)
+	_, err = uc(m, nil).UpdateAddress(context.Background(), "u1", created.ID, nil, nil, nil, true, 0)
 	assert.ErrorIs(t, err, ErrNoSinks)
 
-	kept, err := uc(m, nil).UpdateAddress(context.Background(), "u1", created.ID, nil, nil, str("inbox-2"), true)
+	kept, err := uc(m, nil).UpdateAddress(context.Background(), "u1", created.ID, nil, nil, str("inbox-2"), true, 0)
 	require.NoError(t, err)
 	require.NotNil(t, kept.InboxID)
 	assert.Equal(t, "inbox-2", *kept.InboxID)
+}
+
+// TestUpdateAddress_RefusesAnEditBasedOnAVersionThatIsNoLongerCurrent: two
+// edits are prepared from the same read. One removes a destination; the
+// other disables the alias and, because an update replaces everything,
+// carries the destinations as they were read. Applied, it would put the
+// removed destination back.
+func TestUpdateAddress_RefusesAnEditBasedOnAVersionThatIsNoLongerCurrent(t *testing.T) {
+	m := newMem()
+	ctx := context.Background()
+	d, err := uc(m, nil).AddDomain(ctx, "u1", "example.com")
+	require.NoError(t, err)
+	created, err := uc(m, nil).AddAddress(ctx, "u1", d.ID, str("hi"), []string{"a@dest.test", "b@dest.test"}, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), created.Version)
+
+	updated, err := uc(m, nil).UpdateAddress(ctx, "u1", created.ID, []string{"a@dest.test"}, nil, nil, true, 1)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), updated.Version)
+
+	_, err = uc(m, nil).UpdateAddress(ctx, "u1", created.ID, []string{"a@dest.test", "b@dest.test"}, nil, nil, false, 1)
+	assert.ErrorIs(t, err, ErrVersionMismatch)
+
+	got, err := m.GetAddress(ctx, "u1", created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a@dest.test"}, got.Destinations)
+	assert.True(t, got.Enabled)
 }

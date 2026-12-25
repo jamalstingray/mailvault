@@ -332,6 +332,7 @@ func (f *fakeRouting) AddAddress(_ context.Context, userID, domainID string, loc
 		EndpointIDs:  endpointIDs,
 		InboxID:      inboxID,
 		Enabled:      true,
+		Version:      1,
 		CreatedAt:    testTime,
 		UpdatedAt:    testTime,
 	}
@@ -371,7 +372,7 @@ func (f *fakeRouting) GetAddress(_ context.Context, userID, id string) (routing.
 	return a, nil
 }
 
-func (f *fakeRouting) UpdateAddress(_ context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool) (routing.Address, error) {
+func (f *fakeRouting) UpdateAddress(_ context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool, ifVersion int64) (routing.Address, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.updateErr != nil {
@@ -384,6 +385,10 @@ func (f *fakeRouting) UpdateAddress(_ context.Context, userID, id string, destin
 	if d, ok := f.domains[a.DomainID]; !ok || d.UserID != userID {
 		return routing.Address{}, routing.ErrNotFound
 	}
+	if ifVersion != 0 && ifVersion != a.Version {
+		return routing.Address{}, routing.ErrVersionMismatch
+	}
+	a.Version++
 	a.Destinations = destinations
 	a.EndpointIDs = endpointIDs
 	a.InboxID = inboxID
@@ -1198,6 +1203,58 @@ func TestAddresses_PutAndDelete(t *testing.T) {
 // back out in the response, on both create and update. fakeRouting stores
 // exactly what it is given, so this fails the moment the handler stops
 // passing req.EndpointIDs through — e.g. if it started passing nil instead.
+// TestAddresses_PutBasedOnAStaleVersionIsAConflict is the lost update a
+// read-modify-write client would otherwise cause: one client removes a
+// destination, another, working from the same read, disables the alias and
+// sends back the destinations it read. Without the version, the removed
+// destination is back.
+func TestAddresses_PutBasedOnAStaleVersionIsAConflict(t *testing.T) {
+	ts := newTestServer(t, Config{})
+	key := ts.registerUser(t, "versions@b.test")
+	domainID := ts.addDomain(t, key, "example.com")
+
+	status, created := ts.do(t, http.MethodPost, "/v1/addresses", key, map[string]any{
+		"domain_id":    domainID,
+		"local_part":   "hello",
+		"destinations": []string{"a@dest.test", "b@dest.test"},
+	})
+	require.Equal(t, http.StatusCreated, status)
+	assert.EqualValues(t, 1, created["version"])
+	id := created["id"].(string)
+
+	status, updated := ts.do(t, http.MethodPut, "/v1/addresses/"+id, key, map[string]any{
+		"destinations": []string{"a@dest.test"}, "enabled": true, "version": 1,
+	})
+	require.Equal(t, http.StatusOK, status)
+	assert.EqualValues(t, 2, updated["version"])
+
+	status, body := ts.do(t, http.MethodPut, "/v1/addresses/"+id, key, map[string]any{
+		"destinations": []string{"a@dest.test", "b@dest.test"}, "enabled": false, "version": 1,
+	})
+	assert.Equal(t, http.StatusConflict, status)
+	assert.Equal(t, "conflict", body["error"])
+
+	status, got := ts.do(t, http.MethodGet, "/v1/addresses/"+id, key, nil)
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, []any{"a@dest.test"}, got["destinations"], "the removed destination must stay removed")
+	assert.Equal(t, true, got["enabled"])
+	assert.EqualValues(t, 2, got["version"])
+
+	// Without a version the route replaces whatever is stored, as before.
+	status, updated = ts.do(t, http.MethodPut, "/v1/addresses/"+id, key, map[string]any{
+		"destinations": []string{"a@dest.test"}, "enabled": false,
+	})
+	require.Equal(t, http.StatusOK, status)
+	assert.EqualValues(t, 3, updated["version"])
+
+	// A version no address was ever at is a malformed request, not a conflict.
+	status, body = ts.do(t, http.MethodPut, "/v1/addresses/"+id, key, map[string]any{
+		"destinations": []string{"a@dest.test"}, "enabled": false, "version": -1,
+	})
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Equal(t, "validation", body["error"])
+}
+
 func TestAddresses_EndpointIDsRoundTrip(t *testing.T) {
 	ts := newTestServer(t, Config{})
 	key := ts.registerUser(t, "a@b.test")

@@ -71,8 +71,12 @@ type Address struct {
 	// EndpointIDs are the HTTP endpoints this address also delivers to.
 	EndpointIDs []string
 	// InboxID is the inbox this address also stores mail in; nil is no inbox.
-	InboxID   *string
-	Enabled   bool
+	InboxID *string
+	Enabled bool
+	// Version counts edits: it starts at 1 and every UpdateAddress advances
+	// it, so a caller can tell whether the address it read is still the
+	// address that is stored.
+	Version   int64
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -97,9 +101,12 @@ type Repository interface {
 	// of the row, which is the only place they cannot be raced.
 	CreateAddress(ctx context.Context, userID, domainID string, localPart *string, destinations, endpointIDs []string, inboxID *string) (Address, error)
 	ListAddresses(ctx context.Context, userID string, domainID *string) ([]Address, error)
-	GetAddress(ctx context.Context, userID, id string) (Address, error)                                                                       // ErrNotFound
-	UpdateAddress(ctx context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool) (Address, error) // ErrNotFound
-	DeleteAddress(ctx context.Context, userID, id string) error                                                                               // ErrNotFound
+	GetAddress(ctx context.Context, userID, id string) (Address, error) // ErrNotFound
+	// UpdateAddress replaces the address wholesale. ifVersion, unless zero,
+	// must be the stored Version, checked in the same write: ErrNotFound,
+	// ErrVersionMismatch.
+	UpdateAddress(ctx context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool, ifVersion int64) (Address, error)
+	DeleteAddress(ctx context.Context, userID, id string) error // ErrNotFound
 }
 
 // DNSVerifier resolves TXT records for domain verification.

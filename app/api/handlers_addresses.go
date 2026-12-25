@@ -12,16 +12,19 @@ import (
 // pointer because null is meaningful here: it is the catch-all, not a
 // missing value.
 type addressJSON struct {
-	ID           string    `json:"id"`
-	DomainID     string    `json:"domain_id"`
-	Domain       string    `json:"domain"`
-	LocalPart    *string   `json:"local_part"`
-	Destinations []string  `json:"destinations"`
-	EndpointIDs  []string  `json:"endpoint_ids"`
-	InboxID      *string   `json:"inbox_id"`
-	Enabled      bool      `json:"enabled"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID           string   `json:"id"`
+	DomainID     string   `json:"domain_id"`
+	Domain       string   `json:"domain"`
+	LocalPart    *string  `json:"local_part"`
+	Destinations []string `json:"destinations"`
+	EndpointIDs  []string `json:"endpoint_ids"`
+	InboxID      *string  `json:"inbox_id"`
+	Enabled      bool     `json:"enabled"`
+	// Version counts edits. A client sends it back on PUT to have its edit
+	// refused if someone else edited first.
+	Version   int64     `json:"version"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func toAddressJSON(a routing.Address) addressJSON {
@@ -45,6 +48,7 @@ func toAddressJSON(a routing.Address) addressJSON {
 		EndpointIDs:  endpointIDs,
 		InboxID:      a.InboxID,
 		Enabled:      a.Enabled,
+		Version:      a.Version,
 		CreatedAt:    a.CreatedAt,
 		UpdatedAt:    a.UpdatedAt,
 	}
@@ -68,6 +72,14 @@ type updateAddressRequest struct {
 	// disable an alias whose destinations the caller only meant to edit —
 	// mail would stop arriving and the response would say 200.
 	Enabled *bool `json:"enabled"`
+	// Version is the other consequence of replacing everything: a client
+	// that read the alias, changed one field and sends the rest back as it
+	// read it undoes whatever was edited in between, such as putting back a
+	// destination someone removed. Sending the version it read makes that
+	// a 409 instead. It is optional, and omitted or zero means "replace
+	// whatever is there", which is what this route did before the field
+	// existed.
+	Version int64 `json:"version"`
 }
 
 // listAddresses returns the caller's addresses, optionally narrowed to one
@@ -153,8 +165,12 @@ func (h *handler) updateAddress(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, codeValidation, "enabled is required")
 		return
 	}
+	if req.Version < 0 {
+		writeError(w, http.StatusBadRequest, codeValidation, "version must be the version of the address that was read")
+		return
+	}
 
-	a, err := h.routing.UpdateAddress(r.Context(), user.ID, chi.URLParam(r, "id"), req.Destinations, req.EndpointIDs, req.InboxID, *req.Enabled)
+	a, err := h.routing.UpdateAddress(r.Context(), user.ID, chi.URLParam(r, "id"), req.Destinations, req.EndpointIDs, req.InboxID, *req.Enabled, req.Version)
 	if err != nil {
 		h.fail(w, r, err)
 		return

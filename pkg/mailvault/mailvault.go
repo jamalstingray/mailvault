@@ -67,11 +67,14 @@ type Address struct {
 
 	// LocalPart is nil for a catch-all: null is meaningful here, not a
 	// missing value.
-	LocalPart    *string   `json:"local_part"`
-	Destinations []string  `json:"destinations"`
-	EndpointIDs  []string  `json:"endpoint_ids"`
-	InboxID      *string   `json:"inbox_id"`
-	Enabled      bool      `json:"enabled"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	LocalPart    *string  `json:"local_part"`
+	Destinations []string `json:"destinations"`
+	EndpointIDs  []string `json:"endpoint_ids"`
+	InboxID      *string  `json:"inbox_id"`
+	Enabled      bool     `json:"enabled"`
+	// Version counts edits to the address. Pass it to UpdateAddress with
+	// IfAddressVersion.
+	Version   int64     `json:"version"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }

@@ -14,6 +14,9 @@ var (
 	ErrDestinationLoop     = errors.New("routing: destination would create a mail loop")
 	ErrVerificationFailed  = errors.New("routing: domain verification failed")
 	ErrDNSUnavailable      = errors.New("routing: dns lookup unavailable")
+	// ErrVersionMismatch: an edit to an address named the version it was
+	// based on, and the address has been edited since. Nothing was written.
+	ErrVersionMismatch = errors.New("routing: address was changed since it was read")
 
 	// ErrNoSinks: an address must deliver somewhere. This invariant used to
 	// be a CHECK on addresses.destinations; it spans several columns and
