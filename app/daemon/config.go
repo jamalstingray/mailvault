@@ -570,7 +570,95 @@ func (c *Config) Load(prefix string) error {
 
 // Validate rejects settings that would produce a daemon that runs but cannot
 // do its job.
+//
+// It judges only what the role reads. The two halves of a split deployment
+// are commonly given one environment, and a value that would break the SMTP
+// listener is no reason for the api role to refuse to start: it never builds
+// one. So the checks are grouped by what they belong to, and a group runs
+// only on the roles that construct that part in build. A setting read on
+// both sides of the split is checked on both.
 func (c *Config) Validate() error {
+	// Every role serves HTTP, resolves DNS, and screens or calls webhook
+	// URLs: the smtp role to deliver, the api role to challenge an endpoint.
+	checks := []func() error{c.validateCommon, c.validateWebhook}
+	if c.roleServesSMTP() {
+		checks = append(checks, c.validateSMTP, c.validateVerify, c.validateRelay)
+	}
+	if c.roleServesAPI() {
+		checks = append(checks, c.validateInbox)
+	} else {
+		// Without the API there are no inboxes to size or expire, but a
+		// message is still encrypted and measured here before it is sent
+		// to the api role to store.
+		checks = append(checks, c.validateDeposit)
+	}
+	// The role itself last, as before: an unknown ROLE serves nothing, so
+	// only the checks every role shares have run by the time it is refused.
+	checks = append(checks, c.validateRole)
+	for _, check := range checks {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateCommon checks what every role reads.
+func (c *Config) validateCommon() error {
+	// A non-positive shutdown timeout hands run's shutdown logic an
+	// already-expired (or instantly-expiring) context, so both servers see
+	// their deadline blown before shutdown ever had a chance to drain
+	// anything — a guaranteed non-zero exit on every ordinary SIGTERM.
+	if c.ShutdownTimeout <= 0 {
+		return fmt.Errorf("SHUTDOWN_TIMEOUT must be positive, got %s", c.ShutdownTimeout)
+	}
+	// Zero is not a default to net/http: it means no timeout, the unbounded
+	// read and the idle connection that never closes. Every role serves
+	// HTTP, if only /healthz, so these apply to all of them.
+	if c.HTTPReadTimeout <= 0 {
+		return fmt.Errorf("HTTP_READ_TIMEOUT must be positive, got %s", c.HTTPReadTimeout)
+	}
+	if c.HTTPIdleTimeout <= 0 {
+		return fmt.Errorf("HTTP_IDLE_TIMEOUT must be positive, got %s", c.HTTPIdleTimeout)
+	}
+	// A host with no port (e.g. a bare "8.8.8.8", a natural typo for the
+	// "host:port" net.Dial expects) makes every dial the verification
+	// resolver attempts fail with "missing port in address" — every check
+	// temp-errors and the daemon 451s all inbound mail while starting up
+	// cleanly, the same silent-total-outage class VerifyTimeout's guard
+	// above exists to catch. Empty is fine: it means the system resolver.
+	if c.VerifyDNSResolver != "" {
+		if _, _, err := net.SplitHostPort(c.VerifyDNSResolver); err != nil {
+			return fmt.Errorf("VERIFY_DNS_RESOLVER must be host:port, got %q: %w", c.VerifyDNSResolver, err)
+		}
+	}
+	// A mode outside the three RFC 8461 defines makes the published policy
+	// unparseable, which a sender treats as no policy at all — the operator
+	// believes enforcement is on while every protection it buys is off.
+	// Empty is accepted as the shipped default the same way an empty Role
+	// is: see mtaSTSMode.
+	switch c.mtaSTSMode() {
+	case mtaSTSModeEnforce, mtaSTSModeTesting, mtaSTSModeNone:
+	default:
+		return fmt.Errorf("MTA_STS_MODE must be one of enforce, testing, none, got %q", c.MTASTSMode)
+	}
+	// RFC 8461 §3.2 bounds max_age to a year; outside that the policy is
+	// invalid and, as above, silently ignored by every sender.
+	if c.MTASTSMaxAge < 0 || c.MTASTSMaxAge > mtaSTSMaxAgeLimit {
+		return fmt.Errorf("MTA_STS_MAX_AGE must be in [0, %d] seconds, got %d", mtaSTSMaxAgeLimit, c.MTASTSMaxAge)
+	}
+	// The MX patterns are rendered into a document other mail servers parse
+	// and act on; mtaSTSMXPatterns rejects anything that could not be a
+	// hostname pattern, including a line break that would inject lines.
+	if _, err := c.mtaSTSMXPatterns(); err != nil {
+		return fmt.Errorf("MTA_STS_MX is invalid: %w", err)
+	}
+	return nil
+}
+
+// validateSMTP checks the SMTP listener's settings, on the roles that bind
+// the mail port.
+func (c *Config) validateSMTP() error {
 	// A negative burst makes the rate limiter deny every connection: the bucket
 	// starts below one token and never refills past its own ceiling. A
 	// non-positive SMTPRatePerMinute is NOT an error — that is the documented
@@ -595,22 +683,6 @@ func (c *Config) Validate() error {
 	if c.SMTPMaxConnectionLifetime < 0 {
 		return fmt.Errorf("SMTP_MAX_CONNECTION_LIFETIME must not be negative, got %s", c.SMTPMaxConnectionLifetime)
 	}
-	// A non-positive shutdown timeout hands run's shutdown logic an
-	// already-expired (or instantly-expiring) context, so both servers see
-	// their deadline blown before shutdown ever had a chance to drain
-	// anything — a guaranteed non-zero exit on every ordinary SIGTERM.
-	if c.ShutdownTimeout <= 0 {
-		return fmt.Errorf("SHUTDOWN_TIMEOUT must be positive, got %s", c.ShutdownTimeout)
-	}
-	// Zero is not a default to net/http: it means no timeout, the unbounded
-	// read and the idle connection that never closes. Every role serves
-	// HTTP, if only /healthz, so these apply to all of them.
-	if c.HTTPReadTimeout <= 0 {
-		return fmt.Errorf("HTTP_READ_TIMEOUT must be positive, got %s", c.HTTPReadTimeout)
-	}
-	if c.HTTPIdleTimeout <= 0 {
-		return fmt.Errorf("HTTP_IDLE_TIMEOUT must be positive, got %s", c.HTTPIdleTimeout)
-	}
 	// A non-positive op timeout hands every per-command context.WithTimeout
 	// call in app/smtpd an already-expired context, so every Resolve and
 	// Deliver fails instantly — the daemon logs and health-checks normally
@@ -624,6 +696,13 @@ func (c *Config) Validate() error {
 	if c.SMTPMaxMessageBytes <= 0 {
 		return fmt.Errorf("SMTP_MAX_MESSAGE_BYTES must be positive, got %d", c.SMTPMaxMessageBytes)
 	}
+	return nil
+}
+
+// validateVerify checks the anti-spam pipeline, which runs inside the SMTP
+// session and nowhere else. VERIFY_DNS_RESOLVER is not here: the api role
+// resolves through it too, to verify a domain's TXT record.
+func (c *Config) validateVerify() error {
 	// go-msgauth treats zero as "unlimited" for MaxVerifications, turning a
 	// message carrying hundreds of signatures into hundreds of DNS lookups —
 	// see domain/verify/config.go's identical reasoning for its own default.
@@ -668,17 +747,6 @@ func (c *Config) Validate() error {
 	if c.VerifyTimeout <= 0 {
 		return fmt.Errorf("VERIFY_TIMEOUT must be positive, got %s", c.VerifyTimeout)
 	}
-	// A host with no port (e.g. a bare "8.8.8.8", a natural typo for the
-	// "host:port" net.Dial expects) makes every dial the verification
-	// resolver attempts fail with "missing port in address" — every check
-	// temp-errors and the daemon 451s all inbound mail while starting up
-	// cleanly, the same silent-total-outage class VerifyTimeout's guard
-	// above exists to catch. Empty is fine: it means the system resolver.
-	if c.VerifyDNSResolver != "" {
-		if _, _, err := net.SplitHostPort(c.VerifyDNSResolver); err != nil {
-			return fmt.Errorf("VERIFY_DNS_RESOLVER must be host:port, got %q: %w", c.VerifyDNSResolver, err)
-		}
-	}
 	// VerifyRspamdTimeout only matters once rspamd is actually configured;
 	// with VerifyRspamdURL empty, verify.New never constructs an HTTP
 	// client at all, so a bad timeout value here would be silently inert
@@ -703,6 +771,12 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("VERIFY_RSPAMD_TIMEOUT (%s) must be shorter than VERIFY_TIMEOUT (%s)", c.VerifyRspamdTimeout, c.VerifyTimeout)
 		}
 	}
+	return nil
+}
+
+// validateRelay checks the smart host and the forwarding that hands mail to
+// it, both of which exist only where mail is accepted.
+func (c *Config) validateRelay() error {
 	// With no relay configured, every accepted message has nowhere to be
 	// forwarded — every Deliver call would fail or hang forever. development
 	// is exempt so a local/offline dev loop needs no relay at all, and so is
@@ -758,34 +832,7 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("FORWARD_BOUNCE_ADDRESS is invalid: %w", err)
 		}
 	}
-	// A mode outside the three RFC 8461 defines makes the published policy
-	// unparseable, which a sender treats as no policy at all — the operator
-	// believes enforcement is on while every protection it buys is off.
-	// Empty is accepted as the shipped default the same way an empty Role
-	// is: see mtaSTSMode.
-	switch c.mtaSTSMode() {
-	case mtaSTSModeEnforce, mtaSTSModeTesting, mtaSTSModeNone:
-	default:
-		return fmt.Errorf("MTA_STS_MODE must be one of enforce, testing, none, got %q", c.MTASTSMode)
-	}
-	// RFC 8461 §3.2 bounds max_age to a year; outside that the policy is
-	// invalid and, as above, silently ignored by every sender.
-	if c.MTASTSMaxAge < 0 || c.MTASTSMaxAge > mtaSTSMaxAgeLimit {
-		return fmt.Errorf("MTA_STS_MAX_AGE must be in [0, %d] seconds, got %d", mtaSTSMaxAgeLimit, c.MTASTSMaxAge)
-	}
-	// The MX patterns are rendered into a document other mail servers parse
-	// and act on; mtaSTSMXPatterns rejects anything that could not be a
-	// hostname pattern, including a line break that would inject lines.
-	if _, err := c.mtaSTSMXPatterns(); err != nil {
-		return fmt.Errorf("MTA_STS_MX is invalid: %w", err)
-	}
-	if err := c.validateWebhook(); err != nil {
-		return err
-	}
-	if err := c.validateInbox(); err != nil {
-		return err
-	}
-	return c.validateRole()
+	return nil
 }
 
 // webhookDefaultDenyCIDRs is WEBHOOK_DENY_CIDRS' default, kept here rather
@@ -818,8 +865,10 @@ const webhookKeyIDSeparators = ",="
 // key and runs the verification handshake.
 func (c *Config) deliversToEndpoints() bool { return c.roleServesSMTP() }
 
-// validateWebhook checks the WEBHOOK_* settings. Split out of Validate for
-// the same reason validateRole is: neither function should become a wall.
+// validateWebhook checks the WEBHOOK_* settings, on every role: each builds
+// the egress screen, and builds the signer and poster when a key is set. The
+// one rule that depends on the role, that the key is required where mail is
+// delivered, is inside.
 func (c *Config) validateWebhook() error {
 	// Nothing signs without a key id, and a key id carrying a header
 	// separator is worse than a missing one: the header still parses.
@@ -885,14 +934,25 @@ func (c *Config) validateWebhook() error {
 	return nil
 }
 
-// validateInbox checks the INBOX_* settings. domain/inbox trusts what it is
-// given, so this is the only guard: nothing further down refuses these.
+// validateDeposit checks the one INBOX_* setting read wherever a message is
+// deposited, which includes the smtp role: its depositor refuses a message
+// whose ciphertext is larger than this before sending it to the api role.
+func (c *Config) validateDeposit() error {
+	if c.InboxMaxMessageBytes <= 0 {
+		return fmt.Errorf("INBOX_MAX_MESSAGE_BYTES must be positive, got %d", c.InboxMaxMessageBytes)
+	}
+	return nil
+}
+
+// validateInbox checks the INBOX_* settings, on the roles that store and
+// serve inboxes. domain/inbox trusts what it is given, so this is the only
+// guard: nothing further down refuses these.
 func (c *Config) validateInbox() error {
 	if c.InboxMaxBytes <= 0 {
 		return fmt.Errorf("INBOX_MAX_BYTES must be positive, got %d", c.InboxMaxBytes)
 	}
-	if c.InboxMaxMessageBytes <= 0 {
-		return fmt.Errorf("INBOX_MAX_MESSAGE_BYTES must be positive, got %d", c.InboxMaxMessageBytes)
+	if err := c.validateDeposit(); err != nil {
+		return err
 	}
 	// A message between the two would be deferred as "inbox full" by an empty
 	// inbox, and retried for days, instead of bouncing.

@@ -157,7 +157,8 @@ func TestValidateRejectsANegativeRateBurst(t *testing.T) {
 	// ceiling: it starts under one token and can never refill past it, so
 	// every inbound connection is denied. That is a daemon that runs and logs
 	// normally while refusing all mail — it must fail at startup instead.
-	cfg := Config{SMTPRateBurst: -1}
+	cfg := validConfig()
+	cfg.SMTPRateBurst = -1
 
 	err := cfg.Validate()
 
