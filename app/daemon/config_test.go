@@ -1,12 +1,17 @@
 package daemon
 
 import (
+	"context"
 	"encoding/base64"
+	"io"
+	"log/slog"
 	"net"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ardanlabs/conf/v3"
+	"github.com/mailvault/mailvault/app/smtpd"
 	"github.com/mailvault/mailvault/domain/inbox"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -320,4 +325,124 @@ func TestEgressConfigProjectionCarriesEverySetting(t *testing.T) {
 	assert.True(t, got.AllowInsecure)
 	assert.True(t, got.AllowPrivate)
 	assert.Equal(t, 3*time.Second, got.Timeout)
+}
+
+// --- SMTP connection caps -----------------------------------------------------
+
+// defaultSMTPListener starts an SMTP listener on loopback with exactly the
+// connection limits a daemon gets from an environment that sets none of
+// them, and returns its address and that configuration.
+func defaultSMTPListener(t *testing.T) (string, Config) {
+	t.Helper()
+
+	var cfg Config
+	_, err := conf.Parse("TESTMV_SMTP_DEFAULTS", &cfg)
+	require.NoError(t, err)
+
+	sc := cfg.smtpConfig()
+	sc.Addr = "127.0.0.1:0"
+	sc.Hostname = "mx.test"
+	sc.TLSMode = smtpd.TLSOff
+	sc.RequireTLS = false
+
+	srv, err := smtpd.New(sc, stubDeliverer{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	require.NoError(t, err)
+	ln, err := srv.Listen()
+	require.NoError(t, err)
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
+	return ln.Addr().String(), cfg
+}
+
+// greeted dials addr from the loopback address from and reports whether the
+// server admitted the connection, which it shows by sending its greeting. A
+// connection refused at accept is closed without a byte. 127.0.0.0/8 is all
+// loopback on Linux, so a second address there is a second source as far as
+// the listener's per-source accounting goes.
+func greeted(t *testing.T, addr, from string) (net.Conn, bool) {
+	t.Helper()
+	d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}}
+	conn, err := d.Dial("tcp", addr)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
+	buf := make([]byte, 64)
+	n, err := conn.Read(buf)
+	return conn, err == nil && n > 0
+}
+
+// TestDefaults_ASourceAtItsSMTPConnectionCapLeavesRoomForAnother is the
+// reason there is a per-source cap at all: a single source, whether hostile
+// or merely slow, must not be able to occupy every connection the server
+// accepts and keep all other senders out for as long as it holds them. With
+// the per-source default equal to the global one, it could.
+func TestDefaults_ASourceAtItsSMTPConnectionCapLeavesRoomForAnother(t *testing.T) {
+	addr, cfg := defaultSMTPListener(t)
+	require.Positive(t, cfg.SMTPMaxConcurrentConnections, "the defaults must cap concurrent connections")
+	require.Positive(t, cfg.SMTPMaxConnectionsPerIP, "the defaults must cap connections per source")
+
+	held := make([]net.Conn, 0, cfg.SMTPMaxConnectionsPerIP)
+	for i := range cfg.SMTPMaxConnectionsPerIP {
+		conn, ok := greeted(t, addr, "127.0.0.1")
+		require.True(t, ok, "connection %d from the first source is within its cap", i+1)
+		held = append(held, conn)
+	}
+
+	_, ok := greeted(t, addr, "127.0.0.1")
+	require.False(t, ok, "the first source is at its cap")
+
+	_, ok = greeted(t, addr, "127.0.0.2")
+	assert.True(t, ok, "a second source must still get in while the first holds everything it is allowed")
+
+	// Closing one of the first source's connections gives that slot back to
+	// it. The server learns of the close asynchronously, hence the retry.
+	require.NoError(t, held[0].Close())
+	assert.Eventually(t, func() bool {
+		_, ok := greeted(t, addr, "127.0.0.1")
+		return ok
+	}, 5*time.Second, 50*time.Millisecond, "a closed connection must free its source's slot")
+}
+
+// TestSMTPConnectionCapWarning pins when the daemon has to say something
+// about the two caps: when both are on and the per-source one is not lower
+// than the global one, it can never be the limit that is reached, and an
+// operator who set it would believe one source cannot crowd out the rest.
+// Zero is still "off" for either, and turning a cap off is a choice, not a
+// contradiction.
+func TestSMTPConnectionCapWarning(t *testing.T) {
+	tests := []struct {
+		name          string
+		global, perIP int
+		warn          bool
+	}{
+		{"the shipped defaults", 10, 4, false},
+		{"per-source just under the global cap", 10, 9, false},
+		{"per-source equal to the global cap", 10, 10, true},
+		{"per-source above the global cap", 10, 25, true},
+		{"per-source cap off", 10, 0, false},
+		{"global cap off", 0, 4, false},
+		{"both off", 0, 0, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := validConfig()
+			cfg.SMTPMaxConcurrentConnections = tc.global
+			cfg.SMTPMaxConnectionsPerIP = tc.perIP
+
+			msg, ok := smtpConnectionCapWarning(cfg)
+			assert.Equal(t, tc.warn, ok)
+			if tc.warn {
+				assert.Contains(t, msg, "SMTP_MAX_CONNECTIONS_PER_IP")
+				assert.Contains(t, msg, "SMTP_MAX_CONCURRENT_CONNECTIONS")
+			}
+		})
+	}
+
+	// The api role serves no SMTP and reads neither setting.
+	apiRole := validConfig()
+	apiRole.Role = roleAPI
+	apiRole.SMTPMaxConcurrentConnections, apiRole.SMTPMaxConnectionsPerIP = 10, 10
+	_, ok := smtpConnectionCapWarning(apiRole)
+	assert.False(t, ok)
 }

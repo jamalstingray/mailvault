@@ -71,7 +71,7 @@ func TestConfigLoadAppliesDefaults(t *testing.T) {
 	assert.Equal(t, int64(26214400), cfg.SMTPMaxMessageBytes)
 	assert.Equal(t, 60, cfg.SMTPRatePerMinute)
 	assert.Equal(t, 10, cfg.SMTPMaxConcurrentConnections)
-	assert.Equal(t, 10, cfg.SMTPMaxConnectionsPerIP)
+	assert.Equal(t, 4, cfg.SMTPMaxConnectionsPerIP)
 	assert.Equal(t, 5*time.Minute, cfg.SMTPMaxConnectionLifetime)
 	assert.False(t, cfg.SMTPDebug)
 

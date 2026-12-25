@@ -181,6 +181,27 @@ func requireTLSWarning(cfg Config) (msg string, ok bool) {
 	return "", false
 }
 
+// smtpConnectionCapWarning reports whether cfg's two SMTP connection caps
+// contradict each other, and the message build should warn with when they
+// do. With both enabled, a per-IP cap that is not lower than the global one
+// is never the limit a source reaches first: one source can fill the global
+// cap by itself, which is the starvation the per-IP cap exists to prevent.
+// It is a warning rather than a Validate error because the daemon still
+// runs correctly within both limits, and because zero, which disables
+// either cap, has to stay a legitimate setting. Pure and side-effect free,
+// like the warnings around it.
+func smtpConnectionCapWarning(cfg Config) (msg string, ok bool) {
+	if !cfg.roleServesSMTP() {
+		return "", false
+	}
+	global, perIP := cfg.SMTPMaxConcurrentConnections, cfg.SMTPMaxConnectionsPerIP
+	if global > 0 && perIP > 0 && perIP >= global {
+		return fmt.Sprintf("SMTP_MAX_CONNECTIONS_PER_IP (%d) is not lower than SMTP_MAX_CONCURRENT_CONNECTIONS (%d): "+
+			"a single source can hold every connection and keep all other senders out", perIP, global), true
+	}
+	return "", false
+}
+
 // registrationWarning reports whether cfg leaves account registration open
 // on a production deployment, and the message build should warn with when
 // it does. Pure and side-effect free so it can be tested directly against
@@ -528,6 +549,9 @@ func build(ctx context.Context, cfg Config) (deps, error) {
 
 	if cfg.roleServesSMTP() {
 		if msg, ok := requireTLSWarning(cfg); ok {
+			log.Warn(msg)
+		}
+		if msg, ok := smtpConnectionCapWarning(cfg); ok {
 			log.Warn(msg)
 		}
 

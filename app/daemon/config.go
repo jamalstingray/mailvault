@@ -192,7 +192,19 @@ type Config struct {
 	// Zero disables it. Without this, SMTPMaxConcurrentConnections alone is a
 	// single shared budget that one IP can exhaust, silently starving every
 	// other sender for as long as its connections stay open.
-	SMTPMaxConnectionsPerIP int `conf:"env:SMTP_MAX_CONNECTIONS_PER_IP,default:10"`
+	//
+	// That only holds while this is lower than the global cap. The default
+	// was 10, equal to it, so the per-IP cap could never be the one reached
+	// and a single source could still hold every connection. It is now 4:
+	// with 10 in total, one source at its cap leaves six for everyone else,
+	// and two sources at their caps still leave two. Four parallel
+	// connections is more than a server of this size is normally offered by
+	// one sender, and a fifth is not a lost message: it is refused at
+	// accept and the sender retries it on a later attempt. The figure is
+	// reasoned from the global cap, not measured; if the global cap is
+	// raised, raise this in proportion rather than leaving it behind, and
+	// keep it below the global cap (build warns when it is not).
+	SMTPMaxConnectionsPerIP int `conf:"env:SMTP_MAX_CONNECTIONS_PER_IP,default:4"`
 
 	// SMTPMaxConnectionLifetime is an absolute cap on how long an admitted
 	// connection may stay open, applied once at accept. Zero or negative
