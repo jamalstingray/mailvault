@@ -51,6 +51,34 @@ type Config struct {
 	HTTPAddress     string        `conf:"env:HTTP_ADDRESS,default:0.0.0.0:3000"`
 	ShutdownTimeout time.Duration `conf:"env:SHUTDOWN_TIMEOUT,default:15s"`
 
+	// HTTPReadTimeout bounds reading one request, from its first byte to the
+	// end of its body. Without it a client that sends part of a body and
+	// stops keeps its connection and the goroutine serving it for as long
+	// as it likes, whether or not it is authenticated: the server reads the
+	// rest of a body the handler ignored before it sends the answer. The
+	// fixed 10s header timeout in run covers the headers only.
+	//
+	// It does not bound the handler. A listing held open for INBOX_MAX_WAIT
+	// is answered however short this is, and a client that hangs up during
+	// the wait is still noticed. What it has to cover is the largest body
+	// over the slowest link that sends it: a deposit of
+	// INBOX_MAX_MESSAGE_BYTES from the smtp role, about 7 MB at the
+	// defaults, which 60s allows at anything above roughly 120 kB/s. Raise
+	// the two together.
+	//
+	// There is deliberately no write timeout beside it: net/http counts
+	// that one from the end of the request headers, so it would cut a held
+	// listing short.
+	HTTPReadTimeout time.Duration `conf:"env:HTTP_READ_TIMEOUT,default:60s"`
+
+	// HTTPIdleTimeout is how long a keep-alive connection may sit between
+	// requests before the server closes it. Keep it above the idle timeout
+	// of whatever holds connections to this server open, or the server
+	// closes a connection just as its peer reuses it and the request fails:
+	// 120s is above the 90s of a Go client, which is what the smtp role is,
+	// and above the 60s common in proxies.
+	HTTPIdleTimeout time.Duration `conf:"env:HTTP_IDLE_TIMEOUT,default:120s"`
+
 	// Role is all | api | smtp and selects what build constructs:
 	//
 	//   all   HTTP (public API, plus /internal/* once INTERNAL_TOKEN is set)
@@ -573,6 +601,15 @@ func (c *Config) Validate() error {
 	// anything — a guaranteed non-zero exit on every ordinary SIGTERM.
 	if c.ShutdownTimeout <= 0 {
 		return fmt.Errorf("SHUTDOWN_TIMEOUT must be positive, got %s", c.ShutdownTimeout)
+	}
+	// Zero is not a default to net/http: it means no timeout, the unbounded
+	// read and the idle connection that never closes. Every role serves
+	// HTTP, if only /healthz, so these apply to all of them.
+	if c.HTTPReadTimeout <= 0 {
+		return fmt.Errorf("HTTP_READ_TIMEOUT must be positive, got %s", c.HTTPReadTimeout)
+	}
+	if c.HTTPIdleTimeout <= 0 {
+		return fmt.Errorf("HTTP_IDLE_TIMEOUT must be positive, got %s", c.HTTPIdleTimeout)
 	}
 	// A non-positive op timeout hands every per-command context.WithTimeout
 	// call in app/smtpd an already-expired context, so every Resolve and

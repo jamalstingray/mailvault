@@ -666,9 +666,12 @@ func migrate(dsn string) error {
 // every use of either is guarded: serving nil would panic, and shutting down
 // a server that was never started would too.
 func run(ctx context.Context, cfg Config, d deps) error {
+	// No WriteTimeout: see Config.HTTPReadTimeout.
 	srv := &http.Server{
 		Handler:           d.handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       cfg.HTTPReadTimeout,
+		IdleTimeout:       cfg.HTTPIdleTimeout,
 	}
 
 	if d.inboxes != nil {

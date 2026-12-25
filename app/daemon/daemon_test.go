@@ -679,6 +679,8 @@ var testInternalToken = strings.Repeat("x", 32)
 func validConfig() Config {
 	return withInboxDefaults(Config{
 		ShutdownTimeout:         15 * time.Second,
+		HTTPReadTimeout:         60 * time.Second,
+		HTTPIdleTimeout:         120 * time.Second,
 		SMTPOpTimeout:           10 * time.Second,
 		SMTPMaxMessageBytes:     26214400,
 		VerifyMaxDKIMSignatures: 10,
@@ -1317,6 +1319,8 @@ func migrationConfig(dsn string) Config {
 	return withInboxDefaults(Config{
 		Environment:     "test",
 		ShutdownTimeout: time.Second,
+		HTTPReadTimeout: 60 * time.Second,
+		HTTPIdleTimeout: 120 * time.Second,
 		HTTPAddress:     "127.0.0.1:0",
 		SMTPAddress:     "127.0.0.1:0",
 		SMTPTLSMode:     "off",
@@ -1815,6 +1819,8 @@ func smtpRoleConfig(apiURL string) Config {
 		Role:            roleSMTP,
 		Environment:     "test",
 		ShutdownTimeout: time.Second,
+		HTTPReadTimeout: 60 * time.Second,
+		HTTPIdleTimeout: 120 * time.Second,
 		HTTPAddress:     "127.0.0.1:0",
 		SMTPAddress:     "127.0.0.1:0",
 		SMTPTLSMode:     "off",
