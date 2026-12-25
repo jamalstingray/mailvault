@@ -55,8 +55,35 @@ type Endpoint struct {
 	LastFailureAt       *time.Time
 	LastError           string
 
+	// Version counts edits to the configuration: it starts at 1 and every
+	// Update advances it. Health and verification do not, so it changes
+	// only when something the owner can set did.
+	Version int64
+
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+// Change is one edit to an endpoint's configuration, as Repository.Update
+// applies it. It replaces the whole configuration.
+type Change struct {
+	URL          string
+	AgeRecipient string
+	Encrypt      bool
+	Format       string
+
+	// Token is the verification token to challenge the endpoint with if
+	// this edit moves it. The repository stores it, and returns the
+	// endpoint to pending, only when URL differs from the URL in the row it
+	// writes; otherwise the stored token and state are left alone. The
+	// caller cannot decide that itself: what it read may be out of date by
+	// the time it writes.
+	Token string
+
+	// IfVersion, unless zero, is the Version this edit was based on, and
+	// the edit is refused with ErrVersionMismatch if the endpoint has been
+	// edited since. Zero applies the edit unconditionally.
+	IfVersion int64
 }
 
 // Repository is the persistence this package needs. Every method taking a
@@ -67,10 +94,11 @@ type Repository interface {
 	List(ctx context.Context, userID string) ([]Endpoint, error)
 	Get(ctx context.Context, userID, id string) (Endpoint, error)         // ErrNotFound
 	GetByName(ctx context.Context, userID, name string) (Endpoint, error) // ErrNotFound
-	// Update replaces the mutable configuration. state and verifyToken are
-	// set together because changing the URL must reset both.
-	Update(ctx context.Context, userID, id string, e Endpoint) (Endpoint, error) // ErrNotFound
-	Delete(ctx context.Context, userID, id string) error                         // ErrNotFound
+	// Update replaces the mutable configuration in one write, which is also
+	// where it is decided whether the URL changed and verification resets:
+	// see Change. ErrNotFound, ErrVersionMismatch.
+	Update(ctx context.Context, userID, id string, c Change) (Endpoint, error)
+	Delete(ctx context.Context, userID, id string) error // ErrNotFound
 
 	// MarkVerified records that url echoed token back, and must do so only
 	// if id still stores exactly that pair, checked in the same write. A

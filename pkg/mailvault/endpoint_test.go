@@ -136,3 +136,61 @@ func TestDeleteEndpoint_MapsNotFound(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusNotFound, apiErr.StatusCode)
 }
+
+// updateBody runs one UpdateEndpoint against a server that records the JSON
+// body it was sent.
+func updateBody(t *testing.T, in AddEndpointInput) map[string]any {
+	t.Helper()
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&got))
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "ep-1", "state": "verified", "version": 8})
+	}))
+	defer srv.Close()
+
+	c, err := New(srv.URL, WithAPIKey("key"), WithHTTPClient(srv.Client()))
+	require.NoError(t, err)
+	out, err := c.UpdateEndpoint(context.Background(), "ep-1", in)
+	require.NoError(t, err)
+	assert.Equal(t, int64(8), out.Version, "the new version must be readable, for the next edit")
+	return got
+}
+
+func TestUpdateEndpoint_SendsTheVersionTheEditWasBasedOn(t *testing.T) {
+	got := updateBody(t, AddEndpointInput{
+		URL: "https://example.com", AgeRecipient: "age1", Encrypt: true, Format: "json", Version: 7,
+	})
+	assert.EqualValues(t, 7, got["version"])
+}
+
+// TestUpdateEndpoint_OmitsAnUnsetVersion: the API refuses fields it does not
+// document, so a zero sent as "version":0 to a server that predates the
+// field would turn every update into a 400. Unset must mean absent.
+func TestUpdateEndpoint_OmitsAnUnsetVersion(t *testing.T) {
+	got := updateBody(t, AddEndpointInput{
+		URL: "https://example.com", AgeRecipient: "age1", Encrypt: true, Format: "json",
+	})
+	assert.NotContains(t, got, "version")
+}
+
+// TestAddEndpoint_NeverSendsAVersion: creation has no version to be based
+// on, and the create route refuses the field. A caller that reuses the input
+// of an update must not have its Add fail for it.
+func TestAddEndpoint_NeverSendsAVersion(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&got))
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "ep-1", "state": "pending", "version": 1})
+	}))
+	defer srv.Close()
+
+	c, err := New(srv.URL, WithAPIKey("key"), WithHTTPClient(srv.Client()))
+	require.NoError(t, err)
+	_, err = c.AddEndpoint(context.Background(), AddEndpointInput{
+		Name: "prod", URL: "https://example.com", AgeRecipient: "age1", Encrypt: true, Format: "json", Version: 7,
+	})
+	require.NoError(t, err)
+	assert.NotContains(t, got, "version")
+	assert.Equal(t, "prod", got["name"])
+}

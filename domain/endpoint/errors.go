@@ -17,4 +17,7 @@ var (
 	// approves nothing; the current URL stays pending until it is verified
 	// itself.
 	ErrVerificationStale = errors.New("endpoint: endpoint changed while it was being verified")
+	// ErrVersionMismatch: an edit named the version it was based on, and
+	// the endpoint has been edited since. Nothing was written.
+	ErrVersionMismatch = errors.New("endpoint: endpoint was changed since it was read")
 )

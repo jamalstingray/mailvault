@@ -36,14 +36,14 @@ func NewEndpointRepository(pool *pgxpool.Pool) *EndpointRepository {
 const endpointColumns = `e.id::text, e.user_id::text, e.name, e.url, coalesce(e.age_recipient, ''), e.encrypt,
 	e.format::text, e.state::text, e.verify_token, e.verified_at,
 	e.consecutive_failures, e.last_success_at, e.last_failure_at, coalesce(e.last_error, ''),
-	e.created_at, e.updated_at`
+	e.config_version, e.created_at, e.updated_at`
 
 func scanEndpoint(row pgx.Row) (endpoint.Endpoint, error) {
 	var e endpoint.Endpoint
 	err := row.Scan(&e.ID, &e.UserID, &e.Name, &e.URL, &e.AgeRecipient, &e.Encrypt,
 		&e.Format, &e.State, &e.VerifyToken, &e.VerifiedAt,
 		&e.ConsecutiveFailures, &e.LastSuccessAt, &e.LastFailureAt, &e.LastError,
-		&e.CreatedAt, &e.UpdatedAt)
+		&e.Version, &e.CreatedAt, &e.UpdatedAt)
 	return e, err
 }
 
@@ -135,27 +135,62 @@ func (r *EndpointRepository) getOne(ctx context.Context, q, userID, key string) 
 	return e, nil
 }
 
+// Whether this edit moves the endpoint is decided here, by comparing $3 with
+// the url of the row being written (on the right-hand side of SET, e.url is
+// still the old value), and not by the caller: the caller's read can be
+// seconds old, and writing back the state and token it saw would restore a
+// proof the row no longer holds. If another edit commits while this one
+// waits for the row, Postgres re-evaluates both the WHERE and these
+// expressions against the row that edit left.
+//
+// config_version advances on every edit and on nothing else; see the
+// migration that adds it.
 const updateEndpointSQL = `
 UPDATE endpoints AS e
 SET url = $3, age_recipient = $4, encrypt = $5, format = $6::endpoint_format,
-    state = $7::endpoint_state, verify_token = $8,
-    verified_at = CASE WHEN $7::endpoint_state = 'pending' THEN NULL ELSE e.verified_at END,
+    state        = CASE WHEN e.url = $3 THEN e.state ELSE 'pending'::endpoint_state END,
+    verify_token = CASE WHEN e.url = $3 THEN e.verify_token ELSE $7 END,
+    verified_at  = CASE WHEN e.url = $3 THEN e.verified_at END,
+    config_version = e.config_version + 1,
     updated_at = now()
-WHERE e.user_id = $1 AND e.id = $2
+WHERE e.user_id = $1 AND e.id = $2 AND ($8::bigint = 0 OR e.config_version = $8)
 RETURNING ` + endpointColumns
 
+const endpointExistsSQL = `SELECT EXISTS (SELECT 1 FROM endpoints WHERE user_id = $1 AND id = $2)`
+
 // Update replaces id's mutable configuration, provided it is owned by
-// userID, or reports ErrNotFound.
-func (r *EndpointRepository) Update(ctx context.Context, userID, id string, e endpoint.Endpoint) (endpoint.Endpoint, error) {
+// userID, or reports ErrNotFound. With c.IfVersion set it also requires the
+// endpoint to still be at that version, and reports ErrVersionMismatch
+// otherwise.
+func (r *EndpointRepository) Update(ctx context.Context, userID, id string, c endpoint.Change) (endpoint.Endpoint, error) {
 	out, err := scanEndpoint(r.pool.QueryRow(ctx, updateEndpointSQL, userID, id,
-		e.URL, nullableString(e.AgeRecipient), e.Encrypt, e.Format, e.State, e.VerifyToken))
+		c.URL, nullableString(c.AgeRecipient), c.Encrypt, c.Format, c.Token, c.IfVersion))
 	switch {
-	case errors.Is(err, pgx.ErrNoRows), isInvalidTextRepresentation(err):
+	case isInvalidTextRepresentation(err):
 		return endpoint.Endpoint{}, endpoint.ErrNotFound
+	case errors.Is(err, pgx.ErrNoRows):
+		return endpoint.Endpoint{}, r.whyNotUpdated(ctx, userID, id, c.IfVersion)
 	case err != nil:
 		return endpoint.Endpoint{}, fmt.Errorf("updating endpoint: %w", err)
 	}
 	return out, nil
+}
+
+// whyNotUpdated names the reason an update matched no row. The update itself
+// already wrote nothing; this second read only chooses between two honest
+// answers, so it does not need to be atomic with it.
+func (r *EndpointRepository) whyNotUpdated(ctx context.Context, userID, id string, ifVersion int64) error {
+	if ifVersion == 0 {
+		return endpoint.ErrNotFound
+	}
+	var exists bool
+	if err := r.pool.QueryRow(ctx, endpointExistsSQL, userID, id).Scan(&exists); err != nil {
+		return fmt.Errorf("updating endpoint: %w", err)
+	}
+	if exists {
+		return endpoint.ErrVersionMismatch
+	}
+	return endpoint.ErrNotFound
 }
 
 const deleteEndpointSQL = `DELETE FROM endpoints WHERE user_id = $1 AND id = $2`

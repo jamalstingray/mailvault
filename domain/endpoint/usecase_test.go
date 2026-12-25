@@ -47,6 +47,7 @@ func (f *fakeRepo) Create(_ context.Context, e endpoint.Endpoint) (endpoint.Endp
 	}
 	f.nextID++
 	e.ID = fmt.Sprintf("ep-%d", f.nextID)
+	e.Version = 1
 	e.CreatedAt, e.UpdatedAt = time.Unix(0, 0), time.Unix(0, 0)
 	f.items[e.ID] = e
 	return e, nil
@@ -85,18 +86,21 @@ func (f *fakeRepo) GetByName(_ context.Context, userID, name string) (endpoint.E
 	return endpoint.Endpoint{}, endpoint.ErrNotFound
 }
 
-func (f *fakeRepo) Update(_ context.Context, userID, id string, in endpoint.Endpoint) (endpoint.Endpoint, error) {
+func (f *fakeRepo) Update(_ context.Context, userID, id string, in endpoint.Change) (endpoint.Endpoint, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	e, ok := f.items[id]
 	if !ok || e.UserID != userID {
 		return endpoint.Endpoint{}, endpoint.ErrNotFound
 	}
-	e.URL, e.AgeRecipient, e.Encrypt = in.URL, in.AgeRecipient, in.Encrypt
-	e.Format, e.State, e.VerifyToken = in.Format, in.State, in.VerifyToken
-	if in.State == endpoint.StatePending {
-		e.VerifiedAt = nil
+	if in.IfVersion != 0 && in.IfVersion != e.Version {
+		return endpoint.Endpoint{}, endpoint.ErrVersionMismatch
 	}
+	if e.URL != in.URL {
+		e.State, e.VerifyToken, e.VerifiedAt = endpoint.StatePending, in.Token, nil
+	}
+	e.URL, e.AgeRecipient, e.Encrypt, e.Format = in.URL, in.AgeRecipient, in.Encrypt, in.Format
+	e.Version++
 	f.items[id] = e
 	return e, nil
 }
@@ -315,7 +319,7 @@ func TestUpdate_ChangingTheURLResetsVerification(t *testing.T) {
 
 	in := validInput()
 	in.URL = "https://other.example.test/mail"
-	got, err := uc.Update(context.Background(), "user-1", created.ID, in)
+	got, err := uc.Update(context.Background(), "user-1", created.ID, in, 0)
 	require.NoError(t, err)
 
 	assert.Equal(t, endpoint.StatePending, got.State)
@@ -332,7 +336,7 @@ func TestUpdate_ChangingOnlyTheKeyKeepsVerification(t *testing.T) {
 	in := validInput()
 	in.Format = endpoint.FormatRaw
 
-	got, err := uc.Update(context.Background(), "user-1", created.ID, in)
+	got, err := uc.Update(context.Background(), "user-1", created.ID, in, 0)
 	require.NoError(t, err)
 	assert.Equal(t, endpoint.StateVerified, got.State)
 	assert.Equal(t, callsAfterAdd, ch.calls, "no re-challenge for a same-URL change")
@@ -411,7 +415,7 @@ func TestVerify_DoesNotApproveAURLChangedDuringTheHandshake(t *testing.T) {
 	// B. A then echoes its token: a correct answer, about a URL that is no
 	// longer the one stored.
 	ch.during = map[string]func(){urlA: func() {
-		_, err := uc.Update(ctx, "user-1", created.ID, inputFor(urlB))
+		_, err := uc.Update(ctx, "user-1", created.ID, inputFor(urlB), 0)
 		require.NoError(t, err)
 	}}
 	_, err = uc.Verify(ctx, "user-1", created.ID)
@@ -433,7 +437,7 @@ func TestAdd_DoesNotApproveAURLChangedDuringTheHandshake(t *testing.T) {
 	ch.during = map[string]func(){urlA: func() {
 		e, err := uc.GetByName(ctx, "user-1", "prod")
 		require.NoError(t, err)
-		_, err = uc.Update(ctx, "user-1", e.ID, inputFor(urlB))
+		_, err = uc.Update(ctx, "user-1", e.ID, inputFor(urlB), 0)
 		require.NoError(t, err)
 	}}
 	got, err := uc.Add(ctx, "user-1", inputFor(urlA))
@@ -460,10 +464,10 @@ func TestUpdate_DoesNotApproveAURLChangedDuringTheHandshake(t *testing.T) {
 	// The move to B is being verified when a second edit moves it to C.
 	ch.refuse = map[string]error{urlC: errors.New("refused")}
 	ch.during = map[string]func(){urlB: func() {
-		_, err := uc.Update(ctx, "user-1", created.ID, inputFor(urlC))
+		_, err := uc.Update(ctx, "user-1", created.ID, inputFor(urlC), 0)
 		require.NoError(t, err)
 	}}
-	got, err := uc.Update(ctx, "user-1", created.ID, inputFor(urlB))
+	got, err := uc.Update(ctx, "user-1", created.ID, inputFor(urlB), 0)
 
 	require.NoError(t, err)
 	assert.Equal(t, endpoint.StatePending, got.State)
@@ -473,4 +477,86 @@ func TestUpdate_DoesNotApproveAURLChangedDuringTheHandshake(t *testing.T) {
 	assert.Equal(t, urlC, persisted.URL)
 	assert.Equal(t, endpoint.StatePending, persisted.State, "C never completed a handshake")
 	assert.Nil(t, persisted.VerifiedAt)
+}
+
+// --- an edit writes what it was asked to, not what it happened to read ------
+
+// hookURLChecker passes every URL, and runs a step the first time one given
+// URL is screened. Update screens the URL after reading the endpoint and
+// before writing it, so this is where a test slips another request between
+// the two.
+type hookURLChecker struct {
+	mu     sync.Mutex
+	during map[string]func()
+}
+
+func (h *hookURLChecker) CheckURL(_ context.Context, url string) error {
+	h.mu.Lock()
+	hook := h.during[url]
+	delete(h.during, url)
+	h.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return nil
+}
+
+func TestUpdate_AnEditBasedOnAStaleReadDoesNotRestoreTheOldVerification(t *testing.T) {
+	repo, ch, urls := newFakeRepo(), &fakeChallenger{}, &hookURLChecker{}
+	uc := endpoint.New(repo, ch, urls, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := context.Background()
+
+	created, err := uc.Add(ctx, "user-1", inputFor(urlA))
+	require.NoError(t, err)
+	require.Equal(t, endpoint.StateVerified, created.State)
+
+	// From here on neither URL answers a challenge.
+	ch.refuse = map[string]error{urlA: errors.New("refused"), urlB: errors.New("refused")}
+
+	// A format-only edit has read the endpoint, verified at A, when another
+	// request moves it to B. That move discarded A's proof.
+	urls.during = map[string]func(){urlA: func() {
+		_, err := uc.Update(ctx, "user-1", created.ID, inputFor(urlB), 0)
+		require.NoError(t, err)
+	}}
+	formatOnly := inputFor(urlA)
+	formatOnly.Format = endpoint.FormatRaw
+	_, err = uc.Update(ctx, "user-1", created.ID, formatOnly, 0)
+	require.NoError(t, err)
+
+	// The first edit's body names A, so A is what is stored. But it is A
+	// after having been B: verified again only if A proves itself again,
+	// which it did not.
+	got := stored(t, repo, created.ID)
+	assert.Equal(t, urlA, got.URL)
+	assert.Equal(t, endpoint.FormatRaw, got.Format)
+	assert.Equal(t, endpoint.StatePending, got.State, "the proof read before the move must not be written back")
+	assert.Nil(t, got.VerifiedAt)
+}
+
+func TestUpdate_RefusesAnEditBasedOnAVersionThatIsNoLongerCurrent(t *testing.T) {
+	uc, repo, ch := newUseCase(t)
+	ctx := context.Background()
+	created, err := uc.Add(ctx, "user-1", inputFor(urlA))
+	require.NoError(t, err)
+	require.Equal(t, int64(1), created.Version)
+
+	// Two edits are prepared from the same read. The first lands.
+	reformat := inputFor(urlA)
+	reformat.Format = endpoint.FormatRaw
+	updated, err := uc.Update(ctx, "user-1", created.ID, reformat, 1)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), updated.Version)
+	callsBefore := ch.calls
+
+	// The second still carries format json, as read. Applying it would put
+	// the format back; it is refused instead, and B is never contacted.
+	_, err = uc.Update(ctx, "user-1", created.ID, inputFor(urlB), 1)
+	assert.ErrorIs(t, err, endpoint.ErrVersionMismatch)
+
+	got := stored(t, repo, created.ID)
+	assert.Equal(t, urlA, got.URL)
+	assert.Equal(t, endpoint.FormatRaw, got.Format)
+	assert.Equal(t, endpoint.StateVerified, got.State)
+	assert.Equal(t, callsBefore, ch.calls, "a refused edit must not challenge anything")
 }

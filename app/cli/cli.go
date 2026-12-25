@@ -28,7 +28,7 @@ const (
 	exitUsage        = 2 // bad flags, bad arguments, or unusable configuration
 	exitUnauthorized = 3 // the credential was missing or refused
 	exitNotFound     = 4 // no such domain, address or key
-	exitConflict     = 5 // it already exists
+	exitConflict     = 5 // it already exists, or it changed while the command ran
 	exitValidation   = 6 // the server rejected the input
 	exitUnavailable  = 7 // network failure, server error, DNS outage: retryable
 	exitUnverified   = 8 // the domain's TXT record was not found

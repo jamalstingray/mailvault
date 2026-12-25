@@ -604,6 +604,7 @@ func (s *Store) Create(_ context.Context, e endpoint.Endpoint) (endpoint.Endpoin
 		}
 	}
 	e.ID = newID()
+	e.Version = 1
 	e.CreatedAt = s.tick()
 	e.UpdatedAt = e.CreatedAt
 	s.endpoints[e.ID] = e
@@ -654,10 +655,12 @@ func (s *Store) GetByName(_ context.Context, userID, name string) (endpoint.Endp
 	return endpoint.Endpoint{}, endpoint.ErrNotFound
 }
 
-// Update replaces id's mutable configuration. Name is not among the fields
-// touched: endpoint.UseCase.Update preserves it itself before calling here,
-// matching pg.EndpointRepository.Update's contract.
-func (s *Store) Update(_ context.Context, userID, id string, in endpoint.Endpoint) (endpoint.Endpoint, error) {
+// Update replaces id's mutable configuration, matching
+// pg.EndpointRepository.Update's contract: verification resets, and
+// in.Token is stored, only when the URL differs from the stored one, and a
+// non-zero in.IfVersion must be the stored version. Name is not among the
+// fields touched: endpoint.UseCase.Update preserves it itself.
+func (s *Store) Update(_ context.Context, userID, id string, in endpoint.Change) (endpoint.Endpoint, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -665,11 +668,14 @@ func (s *Store) Update(_ context.Context, userID, id string, in endpoint.Endpoin
 	if err != nil {
 		return endpoint.Endpoint{}, err
 	}
-	e.URL, e.AgeRecipient, e.Encrypt = in.URL, in.AgeRecipient, in.Encrypt
-	e.Format, e.State, e.VerifyToken = in.Format, in.State, in.VerifyToken
-	if in.State == endpoint.StatePending {
-		e.VerifiedAt = nil
+	if in.IfVersion != 0 && in.IfVersion != e.Version {
+		return endpoint.Endpoint{}, endpoint.ErrVersionMismatch
 	}
+	if e.URL != in.URL {
+		e.State, e.VerifyToken, e.VerifiedAt = endpoint.StatePending, in.Token, nil
+	}
+	e.URL, e.AgeRecipient, e.Encrypt, e.Format = in.URL, in.AgeRecipient, in.Encrypt, in.Format
+	e.Version++
 	e.UpdatedAt = s.tick()
 	s.endpoints[id] = e
 	return e, nil

@@ -538,6 +538,7 @@ func (f *fakeEndpointRepo) Create(_ context.Context, e endpoint.Endpoint) (endpo
 	}
 	f.seq++
 	e.ID = fmt.Sprintf("ep-%d", f.seq)
+	e.Version = 1
 	e.CreatedAt, e.UpdatedAt = testTime, testTime
 	f.items[e.ID] = e
 	return e, nil
@@ -577,18 +578,21 @@ func (f *fakeEndpointRepo) GetByName(_ context.Context, userID, name string) (en
 	return endpoint.Endpoint{}, endpoint.ErrNotFound
 }
 
-func (f *fakeEndpointRepo) Update(_ context.Context, userID, id string, in endpoint.Endpoint) (endpoint.Endpoint, error) {
+func (f *fakeEndpointRepo) Update(_ context.Context, userID, id string, in endpoint.Change) (endpoint.Endpoint, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	e, ok := f.items[id]
 	if !ok || e.UserID != userID {
 		return endpoint.Endpoint{}, endpoint.ErrNotFound
 	}
-	e.URL, e.AgeRecipient, e.Encrypt = in.URL, in.AgeRecipient, in.Encrypt
-	e.Format, e.State, e.VerifyToken = in.Format, in.State, in.VerifyToken
-	if in.State == endpoint.StatePending {
-		e.VerifiedAt = nil
+	if in.IfVersion != 0 && in.IfVersion != e.Version {
+		return endpoint.Endpoint{}, endpoint.ErrVersionMismatch
 	}
+	if e.URL != in.URL {
+		e.State, e.VerifyToken, e.VerifiedAt = endpoint.StatePending, in.Token, nil
+	}
+	e.URL, e.AgeRecipient, e.Encrypt, e.Format = in.URL, in.AgeRecipient, in.Encrypt, in.Format
+	e.Version++
 	e.UpdatedAt = testTime
 	f.items[id] = e
 	return e, nil
@@ -1879,6 +1883,80 @@ func TestEndpoints_VerifyFailureReturnsTheChallengeTextButNeverLogsIt(t *testing
 type failingChallenger struct{ err error }
 
 func (f *failingChallenger) Challenge(context.Context, string, string, string) error { return f.err }
+
+// TestEndpoints_UpdateBasedOnAStaleVersionIsAConflict is the lost update a
+// read-modify-write client would otherwise cause: PATCH replaces the whole
+// configuration, so a client that read the endpoint, changed one field and
+// sent everything back undoes any edit made in between. Sending the version
+// it read turns that into a 409 that writes nothing.
+func TestEndpoints_UpdateBasedOnAStaleVersionIsAConflict(t *testing.T) {
+	ts := newTestServer(t, Config{})
+	key := ts.registerUser(t, "versions@example.test")
+
+	status, created := ts.do(t, http.MethodPost, "/v1/endpoints", key, map[string]any{
+		"name": "prod", "url": "https://a.example.test/hook", "encrypt": false, "format": "json",
+	})
+	require.Equal(t, http.StatusCreated, status)
+	assert.EqualValues(t, 1, created["version"])
+	id, _ := created["id"].(string)
+	require.NotEmpty(t, id)
+
+	// Two clients read version 1. The first changes the format.
+	status, updated := ts.do(t, http.MethodPatch, "/v1/endpoints/"+id, key, map[string]any{
+		"url": "https://a.example.test/hook", "encrypt": false, "format": "raw", "version": 1,
+	})
+	require.Equal(t, http.StatusOK, status)
+	assert.EqualValues(t, 2, updated["version"])
+
+	// The second changes the URL, and sends back the format it read.
+	status, body := ts.do(t, http.MethodPatch, "/v1/endpoints/"+id, key, map[string]any{
+		"url": "https://b.example.test/hook", "encrypt": false, "format": "json", "version": 1,
+	})
+	assert.Equal(t, http.StatusConflict, status)
+	assert.Equal(t, "conflict", body["error"])
+
+	status, got := ts.do(t, http.MethodGet, "/v1/endpoints/"+id, key, nil)
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, "https://a.example.test/hook", got["url"])
+	assert.Equal(t, "raw", got["format"], "the first client's edit must survive")
+	assert.EqualValues(t, 2, got["version"])
+}
+
+func TestEndpoints_UpdateWithoutAVersionStillReplacesTheConfiguration(t *testing.T) {
+	ts := newTestServer(t, Config{})
+	key := ts.registerUser(t, "unversioned@example.test")
+	status, created := ts.do(t, http.MethodPost, "/v1/endpoints", key, map[string]any{
+		"name": "prod", "url": "https://a.example.test/hook", "encrypt": false,
+	})
+	require.Equal(t, http.StatusCreated, status)
+	id, _ := created["id"].(string)
+
+	for want := 2; want <= 3; want++ {
+		status, updated := ts.do(t, http.MethodPatch, "/v1/endpoints/"+id, key, map[string]any{
+			"url": "https://a.example.test/hook", "encrypt": false, "format": "raw",
+		})
+		require.Equal(t, http.StatusOK, status)
+		assert.EqualValues(t, want, updated["version"], "every edit advances the version, conditional or not")
+	}
+}
+
+func TestEndpoints_UpdateRejectsANegativeVersion(t *testing.T) {
+	ts := newTestServer(t, Config{})
+	key := ts.registerUser(t, "negative@example.test")
+	status, created := ts.do(t, http.MethodPost, "/v1/endpoints", key, map[string]any{
+		"name": "prod", "url": "https://a.example.test/hook", "encrypt": false,
+	})
+	require.Equal(t, http.StatusCreated, status)
+	id, _ := created["id"].(string)
+
+	// Not a conflict: no endpoint was ever at version -1, and telling the
+	// client to read again would send it round in circles.
+	status, body := ts.do(t, http.MethodPatch, "/v1/endpoints/"+id, key, map[string]any{
+		"url": "https://a.example.test/hook", "encrypt": false, "version": -1,
+	})
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Equal(t, "validation", body["error"])
+}
 
 // TestEndpoints_VerifyOvertakenByAnEditIsAConflict pins what a client sees
 // when the endpoint is repointed while its handshake is in flight: the old

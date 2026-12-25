@@ -101,7 +101,7 @@ type EndpointService interface {
 	List(ctx context.Context, userID string) ([]endpoint.Endpoint, error)
 	Get(ctx context.Context, userID, id string) (endpoint.Endpoint, error)
 	GetByName(ctx context.Context, userID, name string) (endpoint.Endpoint, error)
-	Update(ctx context.Context, userID, id string, in endpoint.Input) (endpoint.Endpoint, error)
+	Update(ctx context.Context, userID, id string, in endpoint.Input, ifVersion int64) (endpoint.Endpoint, error)
 	Verify(ctx context.Context, userID, id string) (endpoint.Endpoint, error)
 	Delete(ctx context.Context, userID, id string) error
 }

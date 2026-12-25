@@ -168,7 +168,7 @@ payload (the `json` format of [docs/webhooks.md](docs/webhooks.md) §2) with
 | 2 | bad usage, or an unusable config file — nothing was sent |
 | 3 | the API key was missing or refused |
 | 4 | no such domain, address, key, inbox or message |
-| 5 | it already exists |
+| 5 | it already exists, or it was changed by someone else while the command ran — nothing was written |
 | 6 | the server rejected the input |
 | 7 | network failure, server error, or DNS lookup unavailable — retryable |
 | 8 | the domain's verification TXT record was not found |

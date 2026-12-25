@@ -165,7 +165,13 @@ func (uc *UseCase) Add(ctx context.Context, userID string, in Input) (Endpoint, 
 // Update replaces the mutable configuration. Changing the URL resets
 // verification and mints a new token, because the proof was about the old
 // URL; changing the key or the format does not.
-func (uc *UseCase) Update(ctx context.Context, userID, id string, in Input) (Endpoint, error) {
+//
+// ifVersion, unless zero, is the Endpoint.Version the caller's edit was
+// based on: if the endpoint has been edited since, nothing is written and
+// the result is ErrVersionMismatch. A caller that read an endpoint, changed
+// one field and sends the whole configuration back should pass it, or it
+// silently undoes whatever was edited in between.
+func (uc *UseCase) Update(ctx context.Context, userID, id string, in Input, ifVersion int64) (Endpoint, error) {
 	existing, err := uc.repo.Get(ctx, userID, id)
 	if err != nil {
 		return Endpoint{}, err
@@ -176,23 +182,27 @@ func (uc *UseCase) Update(ctx context.Context, userID, id string, in Input) (End
 		return Endpoint{}, err
 	}
 
-	next := existing
-	next.URL, next.AgeRecipient, next.Encrypt, next.Format = in.URL, in.AgeRecipient, in.Encrypt, in.Format
-
-	urlChanged := existing.URL != in.URL
-	if urlChanged {
-		token, err := newToken()
-		if err != nil {
-			return Endpoint{}, err
-		}
-		next.State, next.VerifyToken = StatePending, token
-	}
-
-	updated, err := uc.repo.Update(ctx, userID, id, next)
+	// Minted whether or not this edit turns out to move the endpoint. That
+	// is not decided here by comparing in.URL with existing.URL: existing
+	// was read before a URL check that can take seconds, and the repository
+	// decides against the row it actually writes.
+	token, err := newToken()
 	if err != nil {
 		return Endpoint{}, err
 	}
-	if !urlChanged {
+	updated, err := uc.repo.Update(ctx, userID, id, Change{
+		URL:          in.URL,
+		AgeRecipient: in.AgeRecipient,
+		Encrypt:      in.Encrypt,
+		Format:       in.Format,
+		Token:        token,
+		IfVersion:    ifVersion,
+	})
+	if err != nil {
+		return Endpoint{}, err
+	}
+	// The repository stored the new token exactly when the URL changed.
+	if updated.VerifyToken != token {
 		return updated, nil
 	}
 	if err := uc.challenge(ctx, updated); err != nil {

@@ -23,6 +23,11 @@ type Endpoint struct {
 	LastFailureAt       *time.Time `json:"last_failure_at"`
 	LastError           string     `json:"last_error"`
 
+	// Version counts edits to the configuration (URL, key, encryption,
+	// format). Deliveries and verification do not advance it. Pass it back
+	// as AddEndpointInput.Version when updating.
+	Version int64 `json:"version"`
+
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -44,6 +49,16 @@ type AddEndpointInput struct {
 	AgeRecipient string `json:"age_recipient"`
 	Encrypt      bool   `json:"encrypt"`
 	Format       string `json:"format"`
+
+	// Version applies to UpdateEndpoint only: the Endpoint.Version the edit
+	// was based on. If the endpoint has been edited since, the update fails
+	// with an *Error whose Code is CodeConflict and nothing is written. Left
+	// zero, the update replaces whatever is stored.
+	//
+	// Set it whenever the input was built from an Endpoint that was read:
+	// UpdateEndpoint replaces the whole configuration, so sending back
+	// fields as they were read undoes any edit made in between.
+	Version int64 `json:"version,omitempty"`
 }
 
 // ListEndpoints returns every endpoint the caller owns.
@@ -59,6 +74,7 @@ func (c *Client) ListEndpoints(ctx context.Context) ([]Endpoint, error) {
 // returned endpoint in state "pending" means it was created but did not
 // answer the challenge; call VerifyEndpoint to retry.
 func (c *Client) AddEndpoint(ctx context.Context, in AddEndpointInput) (Endpoint, error) {
+	in.Version = 0 // nothing to be based on yet, and the route refuses the field
 	var out Endpoint
 	err := c.do(ctx, request{method: http.MethodPost, path: "/v1/endpoints", body: in}, &out)
 	if err != nil {
@@ -77,8 +93,10 @@ func (c *Client) GetEndpoint(ctx context.Context, id string) (Endpoint, error) {
 	return out, nil
 }
 
-// UpdateEndpoint replaces an endpoint's configuration. Changing the URL
-// resets verification.
+// UpdateEndpoint replaces an endpoint's whole configuration. Changing the
+// URL resets verification. Set in.Version to the version that was read to
+// have the update refused, with CodeConflict, if the endpoint was edited in
+// the meantime; see AddEndpointInput.Version.
 func (c *Client) UpdateEndpoint(ctx context.Context, id string, in AddEndpointInput) (Endpoint, error) {
 	var out Endpoint
 	err := c.do(ctx, request{

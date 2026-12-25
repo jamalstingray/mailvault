@@ -677,6 +677,15 @@ $ mailvault addr add hi@example.com --endpoint prod
 $ mailvault addr set hi@example.com --endpoint prod --endpoint audit
 ```
 
+`endpoint update` changes what you name and keeps the rest, but the API
+behind it replaces the whole configuration (`PATCH /v1/endpoints/{id}`). To
+keep two edits made at the same time from undoing one another, every endpoint
+carries a `version` that counts edits to its configuration; deliveries and
+verification do not advance it. Send the version you read back in the `PATCH`
+body and the edit is refused with `409 conflict`, writing nothing, if the
+endpoint was edited in between. The CLI always does this, and exits 5: run the
+command again. A `PATCH` without `version` replaces whatever is stored.
+
 `--to` and `--endpoint` combine freely; an address needs at least one of
 them. At most 3 endpoints per address.
 

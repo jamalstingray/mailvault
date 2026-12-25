@@ -175,6 +175,8 @@ func mapError(err error) (status int, code, msg string) {
 		// handlers_internal.go's logOutcome for the same discipline applied
 		// to a URL that is NOT the caller's own).
 		return http.StatusUnprocessableEntity, codeEndpointNotVerified, err.Error()
+	case errors.Is(err, endpoint.ErrVersionMismatch):
+		return http.StatusConflict, codeConflict, "the endpoint was changed since it was read: read it again and retry"
 	case errors.Is(err, endpoint.ErrVerificationStale):
 		return http.StatusConflict, codeConflict, "the endpoint was changed while it was being verified: verify it again"
 

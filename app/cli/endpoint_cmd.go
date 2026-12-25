@@ -277,7 +277,9 @@ func newEndpointCmd(g *globals) *cobra.Command {
 			"Changing --url resets verification: the handshake is re-run against the new address, " +
 			"and the endpoint goes back to pending until it answers.\n\n" +
 			"--key and --no-encrypt are mutually exclusive; pass one to change the encryption " +
-			"setting, or neither to leave it as it is.",
+			"setting, or neither to leave it as it is.\n\n" +
+			"If the endpoint is changed by someone else while this command runs, nothing is " +
+			"written and it exits 5: run it again.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if updKey != "" && updNoEncrypt {
@@ -292,12 +294,17 @@ func newEndpointCmd(g *globals) *cobra.Command {
 				return err
 			}
 
+			// Everything not named on the command line is sent back as it
+			// was just read, so the version it was read at goes with it: if
+			// the endpoint is edited in between, the server refuses this
+			// update instead of letting it undo that edit.
 			in := mailvault.AddEndpointInput{
 				Name:         e.Name,
 				URL:          e.URL,
 				AgeRecipient: e.AgeRecipient,
 				Encrypt:      e.Encrypt,
 				Format:       e.Format,
+				Version:      e.Version,
 			}
 			if cmd.Flags().Changed("url") {
 				in.URL = updURL

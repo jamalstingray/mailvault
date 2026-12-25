@@ -28,6 +28,10 @@ type endpointJSON struct {
 	LastFailureAt       *time.Time `json:"last_failure_at"`
 	LastError           string     `json:"last_error"`
 
+	// Version counts edits to the configuration. A client sends it back on
+	// PATCH to have its edit refused if someone else edited first.
+	Version int64 `json:"version"`
+
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -47,6 +51,8 @@ func toEndpointJSON(e endpoint.Endpoint) endpointJSON {
 		LastSuccessAt:       e.LastSuccessAt,
 		LastFailureAt:       e.LastFailureAt,
 		LastError:           e.LastError,
+
+		Version: e.Version,
 
 		CreatedAt: e.CreatedAt,
 		UpdatedAt: e.UpdatedAt,
@@ -90,12 +96,20 @@ func (req endpointRequest) input() endpoint.Input {
 // unencrypted delivery "must never be the default and must never be
 // selected implicitly by the absence of a key"; an omitted field selecting
 // it is exactly that, so an omitted field is refused instead.
+//
+// Version is the other consequence of replacing everything: a client that
+// read the endpoint, changed one field and sends the rest back as it read
+// it undoes whatever was edited in between. Sending the version it read
+// makes that a 409 instead. It is optional, and omitted or zero means
+// "replace whatever is there", which is what this route did before the
+// field existed.
 type updateEndpointRequest struct {
 	Name         string `json:"name"`
 	URL          string `json:"url"`
 	AgeRecipient string `json:"age_recipient"`
 	Encrypt      *bool  `json:"encrypt"`
 	Format       string `json:"format"`
+	Version      int64  `json:"version"`
 }
 
 func (req updateEndpointRequest) input() endpoint.Input {
@@ -171,7 +185,11 @@ func (h *handler) updateEndpoint(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, codeValidation, "encrypt is required")
 		return
 	}
-	e, err := h.endpoints.Update(r.Context(), user.ID, chi.URLParam(r, "id"), req.input())
+	if req.Version < 0 {
+		writeError(w, http.StatusBadRequest, codeValidation, "version must be the version of the endpoint that was read")
+		return
+	}
+	e, err := h.endpoints.Update(r.Context(), user.ID, chi.URLParam(r, "id"), req.input(), req.Version)
 	if err != nil {
 		h.fail(w, r, err)
 		return
