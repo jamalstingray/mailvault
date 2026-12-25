@@ -3,9 +3,11 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -480,4 +482,136 @@ func TestAddrList_ShowsTheInboxName(t *testing.T) {
 	code, stdout, stderr = h.run(t, "addr", "show", "hi@example.com")
 	require.Equal(t, 0, code, stderr)
 	assert.Regexp(t, `inbox:\s+signups`, stdout)
+}
+
+// failLookupsAfterTheWrite fronts the harness's server with a proxy that
+// lets everything through until a write to an address has been answered,
+// and from then on fails every listing of endpoints and inboxes: the
+// requests `addr add` and `addr set` make only to print names instead of
+// ids. failWrite makes the write itself fail instead.
+func failLookupsAfterTheWrite(t *testing.T, h *harness, failWrite bool) string {
+	t.Helper()
+	fail := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"error":"internal","message":"internal error"}`)
+	}
+	var written atomic.Bool
+	return h.proxy(t, func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.Method == http.MethodPost || r.Method == http.MethodPut:
+			if failWrite {
+				fail(w)
+				return true
+			}
+			written.Store(true)
+		case written.Load() && (r.URL.Path == "/v1/endpoints" || r.URL.Path == "/v1/inboxes"):
+			fail(w)
+			return true
+		}
+		return false
+	})
+}
+
+// A write that succeeded is reported as one. The names of the endpoints and
+// the inbox are a convenience looked up afterwards: when that fails, a
+// non-zero exit would tell a script the address was not created, and running
+// the command again would answer that it already exists.
+func TestAddrAdd_SucceedsWhenOnlyTheNameLookupsAfterTheWriteFail(t *testing.T) {
+	h := newHarness(t)
+	setupDomain(t, h)
+	endpointID := addEndpoint(t, h, "prod")
+	box := addInbox(t, h, "main")
+	apiURL := failLookupsAfterTheWrite(t, h, false)
+
+	code, stdout, stderr := h.run(t, "--api-url", apiURL, "addr", "add", "hi@example.com",
+		"--to", "you@gmail.com", "--endpoint", "prod", "--inbox", "main")
+
+	require.Equal(t, 0, code, "stdout: %s\nstderr: %s", stdout, stderr)
+	assert.Contains(t, stdout, "hi@example.com")
+	assert.Contains(t, stdout, endpointID, "with no name to show, the endpoint is shown by id")
+	assert.Contains(t, stdout, box.ID, "with no name to show, the inbox is shown by id")
+	assert.Contains(t, stdout, "id:")
+	assert.Contains(t, stderr, "Warning:")
+	assert.Contains(t, stderr, "endpoint")
+	assert.Contains(t, stderr, "inbox")
+	assert.NotContains(t, stderr, "Error:")
+
+	code, stdout, stderr = h.run(t, "--output", "json", "addr", "show", "hi@example.com")
+	require.Equal(t, 0, code, stderr)
+	assert.Contains(t, stdout, endpointID)
+}
+
+func TestAddrSet_SucceedsWhenOnlyTheNameLookupsAfterTheWriteFail(t *testing.T) {
+	h := newHarness(t)
+	setupDomain(t, h)
+	endpointID := addEndpoint(t, h, "prod")
+	box := addInbox(t, h, "main")
+	code, _, stderr := h.run(t, "addr", "add", "hi@example.com", "--endpoint", "prod", "--inbox", "main")
+	require.Equal(t, 0, code, stderr)
+	apiURL := failLookupsAfterTheWrite(t, h, false)
+
+	code, stdout, stderr := h.run(t, "--api-url", apiURL, "addr", "set", "hi@example.com", "--disable")
+
+	require.Equal(t, 0, code, "stdout: %s\nstderr: %s", stdout, stderr)
+	assert.Contains(t, stdout, "disabled")
+	assert.Contains(t, stdout, endpointID)
+	assert.Contains(t, stdout, box.ID)
+	assert.Contains(t, stderr, "Warning:")
+	assert.NotContains(t, stderr, "Error:")
+
+	code, stdout, stderr = h.run(t, "--output", "json", "addr", "show", "hi@example.com")
+	require.Equal(t, 0, code, stderr)
+	var a struct {
+		Enabled bool `json:"enabled"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &a))
+	assert.False(t, a.Enabled, "the edit was made")
+}
+
+// With --output json the same failures must not reach the output at all:
+// stdout is one JSON object and stderr is empty.
+func TestAddrAddAndSet_JSONOutputIsUntouchedByFailingNameLookups(t *testing.T) {
+	h := newHarness(t)
+	setupDomain(t, h)
+	endpointID := addEndpoint(t, h, "prod")
+	addInbox(t, h, "main")
+	apiURL := failLookupsAfterTheWrite(t, h, false)
+
+	for _, args := range [][]string{
+		{"addr", "add", "hi@example.com", "--endpoint", "prod", "--inbox", "main"},
+		{"addr", "set", "hi@example.com", "--disable"},
+	} {
+		code, stdout, stderr := h.run(t, append([]string{"--api-url", apiURL, "--output", "json"}, args...)...)
+		require.Equal(t, 0, code, "%v\nstderr: %s", args, stderr)
+		var a struct {
+			ID          string   `json:"id"`
+			EndpointIDs []string `json:"endpoint_ids"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(stdout), &a), "%v\nstdout: %s", args, stdout)
+		assert.NotEmpty(t, a.ID)
+		assert.Equal(t, []string{endpointID}, a.EndpointIDs)
+		assert.Empty(t, stderr)
+	}
+}
+
+// The write failing is still a failure: nothing on stdout, a non-zero exit.
+func TestAddrAddAndSet_AFailedWriteIsStillAnError(t *testing.T) {
+	h := newHarness(t)
+	setupDomain(t, h)
+	addEndpoint(t, h, "prod")
+	code, _, stderr := h.run(t, "addr", "add", "old@example.com", "--endpoint", "prod")
+	require.Equal(t, 0, code, stderr)
+	apiURL := failLookupsAfterTheWrite(t, h, true)
+
+	for _, args := range [][]string{
+		{"addr", "add", "hi@example.com", "--endpoint", "prod"},
+		{"addr", "set", "old@example.com", "--disable"},
+	} {
+		code, stdout, stderr := h.run(t, append([]string{"--api-url", apiURL}, args...)...)
+		assert.NotEqual(t, 0, code, "%v", args)
+		assert.Empty(t, stdout, "%v", args)
+		assert.Contains(t, stderr, "Error:", "%v", args)
+		assert.NotContains(t, stderr, "Warning:", "%v", args)
+	}
 }

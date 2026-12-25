@@ -118,6 +118,24 @@ func addrInboxNames(ctx context.Context, c *mailvault.Client, addrs []mailvault.
 	return names, nil
 }
 
+// savedAddrNames looks up the names to print a's endpoints and inbox by, for
+// a command that has just written a. By then the write is the outcome: these
+// lookups failing must not turn it into a failure, or a script would be told
+// the address was not saved and a retry would answer that it already exists.
+// So a failed lookup is a warning on stderr and a nil map, which the display
+// helpers render as ids.
+func savedAddrNames(ctx context.Context, c *mailvault.Client, p *printer, a mailvault.Address) (endpointNames, inboxNames map[string]string) {
+	endpointNames, err := addrEndpointNames(ctx, c, []mailvault.Address{a})
+	if err != nil {
+		p.Notef("Warning: the address was saved, but the endpoint names could not be read (%s): showing ids instead.", errorMessageFor(err))
+	}
+	inboxNames, err = addrInboxNames(ctx, c, []mailvault.Address{a})
+	if err != nil {
+		p.Notef("Warning: the address was saved, but the inbox name could not be read (%s): showing its id instead.", errorMessageFor(err))
+	}
+	return endpointNames, inboxNames
+}
+
 // resolveInboxID turns the name or id a caller typed with --inbox into the id
 // the API wants.
 func resolveInboxID(ctx context.Context, c *mailvault.Client, arg string) (string, error) {
@@ -212,14 +230,7 @@ func newAddrCmd(g *globals) *cobra.Command {
 			if p.json {
 				return p.JSON(a)
 			}
-			endpointDisplay, err := addrEndpointNames(cmd.Context(), c, []mailvault.Address{a})
-			if err != nil {
-				return err
-			}
-			inboxNames, err := addrInboxNames(cmd.Context(), c, []mailvault.Address{a})
-			if err != nil {
-				return err
-			}
+			endpointDisplay, inboxNames := savedAddrNames(cmd.Context(), c, p, a)
 			p.Fields(
 				"address:", formatAddress(a),
 				"forwards to:", strings.Join(a.Destinations, ", "),
@@ -429,14 +440,7 @@ func newAddrCmd(g *globals) *cobra.Command {
 			if !updated.Enabled {
 				state = "disabled"
 			}
-			endpointNames, err := addrEndpointNames(cmd.Context(), c, []mailvault.Address{updated})
-			if err != nil {
-				return err
-			}
-			inboxNames, err := addrInboxNames(cmd.Context(), c, []mailvault.Address{updated})
-			if err != nil {
-				return err
-			}
+			endpointNames, inboxNames := savedAddrNames(cmd.Context(), c, p, updated)
 			p.Fields(
 				"address:", formatAddress(updated),
 				"forwards to:", strings.Join(updated.Destinations, ", "),
