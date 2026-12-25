@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/mailvault/mailvault/pkg/mailvault"
 	"github.com/stretchr/testify/assert"
@@ -580,6 +581,12 @@ func TestErrorJSONEnvelope_IsValidJSONWhateverTheMessageContains(t *testing.T) {
 		"an astral rune":     "no 😀 domain",
 		"line separators":    "no \u2028 and \u2029 domain\nsecond line",
 		"markup":             "no <b>&</b> domain",
+		// encoding/json leaves these three as they are. A terminal does not:
+		// U+009B opens a control sequence on its own, as ESC [ does.
+		"a C1 control":      "no \u009b31mred domain",
+		"a DEL":             "no \u007f domain",
+		"a bidi override":   "no \u202egnp.exe domain",
+		"an unassigned one": "no \U000e0001 tag domain",
 	}
 	for name, message := range messages {
 		t.Run("from the server/"+name, func(t *testing.T) {
@@ -607,7 +614,11 @@ func TestErrorJSONEnvelope_IsValidJSONWhateverTheMessageContains(t *testing.T) {
 			assert.Equal(t, "not_found", got.Error)
 			assert.Equal(t, message, got.Message)
 			assert.Equal(t, 1, strings.Count(stderr, "\n"), "the envelope is one line: %q", stderr)
-			assert.NotContains(t, stderr, "\x1b", "a raw escape must not reach the terminal")
+			for _, r := range strings.TrimSuffix(stderr, "\n") {
+				if !unicode.IsPrint(r) {
+					t.Errorf("%U reached stderr unescaped, where a terminal may act on it: %q", r, stderr)
+				}
+			}
 		})
 	}
 

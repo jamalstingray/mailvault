@@ -7,6 +7,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,9 @@ import (
 	"os"
 	"strconv"
 	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/mailvault/mailvault/pkg/mailvault"
 	"github.com/spf13/cobra"
@@ -288,17 +292,56 @@ func Execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // encoding/json because the message is whatever a server or the caller's own
 // argument put in it: Go's %q writes Go escapes, and \x1b, \x00 and \a are
 // not JSON, so a caller parsing stderr would get a syntax error in place of
-// the error. The encoder also escapes every control character, so nothing in
-// a message can act on a terminal.
+// the error.
+//
+// Valid JSON is not yet safe to print. encoding/json escapes the controls
+// below U+0020 and nothing else, which leaves DEL, the C1 controls (U+009B
+// opens a control sequence by itself) and the bidirectional overrides as
+// they are; stderr is usually a terminal. escapeUnprintable finishes the
+// job, as safeText does for text output.
 func writeErrorJSON(w io.Writer, code, message string) {
-	enc := json.NewEncoder(w)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
 	// The default turns <, > and & into \u escapes for the benefit of HTML,
 	// which stderr is not.
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(struct {
+	if err := enc.Encode(struct {
 		Error   string `json:"error"`
 		Message string `json:"message"`
-	}{code, message})
+	}{code, message}); err != nil {
+		// Two strings cannot fail to encode; if they ever do, say so in the
+		// same shape rather than print nothing.
+		buf.Reset()
+		buf.WriteString(`{"error":"internal","message":"the error could not be encoded"}` + "\n")
+	}
+	line := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	_, _ = w.Write(append(escapeUnprintable(line), '\n'))
+}
+
+// escapeUnprintable rewrites encoded JSON so that every rune that is not
+// printable becomes a \uXXXX escape, a surrogate pair above U+FFFF. Such a
+// rune can only be inside a string, where the escape decodes back to it, so
+// the document means exactly what it did.
+func escapeUnprintable(encoded []byte) []byte {
+	out := make([]byte, 0, len(encoded))
+	for len(encoded) > 0 {
+		r, size := utf8.DecodeRune(encoded)
+		switch {
+		case r == utf8.RuneError && size == 1:
+			// Not UTF-8: the encoder never writes that, but a raw byte must
+			// not get through if something else ever does.
+			out = append(out, `\ufffd`...)
+		case unicode.IsPrint(r):
+			out = append(out, encoded[:size]...)
+		case r > 0xFFFF:
+			hi, lo := utf16.EncodeRune(r)
+			out = fmt.Appendf(out, `\u%04x\u%04x`, hi, lo)
+		default:
+			out = fmt.Appendf(out, `\u%04x`, r)
+		}
+		encoded = encoded[size:]
+	}
+	return out
 }
 
 // exitCodeFor maps an error to its documented exit code.
