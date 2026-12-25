@@ -22,6 +22,9 @@ import (
 )
 
 var (
+	// ErrResolution means DNS could not supply an address to check.
+	ErrResolution = errors.New("egress: host resolution failed")
+
 	// ErrScheme: not https (or not http when AllowInsecure).
 	ErrScheme = errors.New("egress: url scheme is not permitted")
 	// ErrBlockedAddress: the host resolves to, or the dial targets, an
@@ -188,10 +191,10 @@ func (g *Guard) CheckURL(ctx context.Context, rawURL string) error {
 
 	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, u.Hostname())
 	if err != nil {
-		return fmt.Errorf("egress: resolving %q: %w", u.Hostname(), err)
+		return fmt.Errorf("%w for %q: %w", ErrResolution, u.Hostname(), err)
 	}
 	if len(addrs) == 0 {
-		return fmt.Errorf("%w: %q resolves to nothing", ErrBlockedAddress, u.Hostname())
+		return fmt.Errorf("%w: %q resolves to nothing", ErrResolution, u.Hostname())
 	}
 	// Every address, not the first: a name that answers with one public and
 	// one private address must be refused outright.

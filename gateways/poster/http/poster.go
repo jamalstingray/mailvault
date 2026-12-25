@@ -105,10 +105,12 @@ func (p *Poster) postOne(ctx context.Context, t forward.PostTarget, raw []byte, 
 	// Re-screened per delivery, not only at endpoint add: DNS moves, and the
 	// dialer's own check is the backstop rather than the first line.
 	if guardErr := p.cfg.Guard.CheckURL(ctx, t.Endpoint.URL); guardErr != nil {
-		// Permanent: an endpoint aimed at an address this server must never
-		// reach will not become reachable by waiting.
-		err = &forward.PostError{Permanent: true, Reason: "url refused by egress policy"}
-		return err
+		// DNS failure leaves the policy decision pending. Defer delivery
+		// without dialing or exposing the hostname in endpoint health.
+		if errors.Is(guardErr, egress.ErrResolution) {
+			return &forward.PostError{Reason: "dns resolution failed"}
+		}
+		return &forward.PostError{Permanent: true, Reason: "url refused by egress policy"}
 	}
 
 	deliveryID := hookpayload.NewDeliveryID()

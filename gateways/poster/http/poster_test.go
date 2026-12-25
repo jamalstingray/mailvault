@@ -269,6 +269,36 @@ func TestPost_EachTargetGetsItsOwnOutcome(t *testing.T) {
 	assert.Error(t, out[1].Err)
 }
 
+func TestPost_URLScreening(t *testing.T) {
+	p, _ := newPoster(t)
+	expired, cancel := context.WithDeadline(t.Context(), time.Unix(1, 0))
+	defer cancel()
+	canceled, stop := context.WithCancel(t.Context())
+	stop()
+	for _, tc := range []struct {
+		name      string
+		ctx       context.Context
+		url       string
+		permanent bool
+	}{
+		{"lookup deadline", expired, "https://hook.example.test/", false},
+		{"lookup canceled", canceled, "https://hook.example.test/", false},
+		{"invalid URL", t.Context(), "https://%zz", true},
+		{"invalid scheme", t.Context(), "ftp://example.test/", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := forward.PostTarget{Endpoint: forward.Endpoint{ID: "ep", URL: tc.url}}
+			out, err := p.Post(tc.ctx, []forward.PostTarget{target}, []byte(rawMessage), testEnvelope())
+			require.NoError(t, err)
+			require.Len(t, out, 1)
+			var pe *forward.PostError
+			require.ErrorAs(t, out[0].Err, &pe)
+			assert.Equal(t, tc.permanent, pe.Permanent)
+			assert.NotContains(t, pe.Reason, "example.test")
+		})
+	}
+}
+
 func TestPost_RefusesABlockedURLWithoutContactingIt(t *testing.T) {
 	// A strict guard, and a loopback URL that must never be dialled.
 	g, err := egress.New(egress.Config{Timeout: time.Second})
