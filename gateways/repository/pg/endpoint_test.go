@@ -19,7 +19,7 @@ func newEndpointFixture(t *testing.T) (*pg.EndpointRepository, *pg.RoutingReposi
 	pool, _ := testpg.Start(t)
 	ctx := context.Background()
 	accounts := pg.NewAccountRepository(pool)
-	user, err := accounts.CreateUser(ctx, "endpoints@example.test")
+	user, err := accounts.CreateUserWithKey(ctx, "endpoints@example.test", "default", "fixture-key-hash")
 	require.NoError(t, err)
 	return pg.NewEndpointRepository(pool), pg.NewRoutingRepository(pool), user.ID, ctx
 }

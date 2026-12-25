@@ -48,8 +48,13 @@ type APIKey struct {
 
 // Repository is the persistence this use case needs for users and keys.
 type Repository interface {
-	// CreateUser returns ErrEmailTaken if email is already registered.
-	CreateUser(ctx context.Context, email string) (User, error)
+	// CreateUserWithKey registers email together with its first key, as one
+	// write: either both exist afterwards or neither does. A user with no
+	// key holds its email and can never be reached, so there is no method
+	// that creates one. It returns ErrEmailTaken if email is already
+	// registered.
+	CreateUserWithKey(ctx context.Context, email, keyName, keyHash string) (User, error)
+	// CreateKey adds a further key to an existing user.
 	CreateKey(ctx context.Context, userID, name, hash string) (APIKey, error)
 	// FindByKeyHash returns ErrKeyNotFound for an unknown hash and for a
 	// revoked key alike: a revoked key must be indistinguishable from one
@@ -83,17 +88,17 @@ func (uc *UseCase) Register(ctx context.Context, email string) (User, string, er
 		return User{}, "", ErrInvalidEmail
 	}
 
-	user, err := uc.repo.CreateUser(ctx, normalized)
-	if err != nil {
-		return User{}, "", err
-	}
-
+	// The key is minted before anything is written, so that the user and
+	// the key go to the repository as a single write. Creating the user
+	// first left it behind whenever the key could not be made or stored: an
+	// account nobody could sign in to, holding its email against a retry.
 	plaintext, hash, err := newKey()
 	if err != nil {
 		return User{}, "", err
 	}
 
-	if _, err := uc.repo.CreateKey(ctx, user.ID, "default", hash); err != nil {
+	user, err := uc.repo.CreateUserWithKey(ctx, normalized, "default", hash)
+	if err != nil {
 		return User{}, "", err
 	}
 

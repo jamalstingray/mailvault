@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
@@ -13,19 +14,32 @@ import (
 
 type memRepo struct {
 	lookupErr error
-	users     map[string]User   // by email
-	keys      map[string]APIKey // by hash
-	touched   []string
+	// keyWriteErrs is consumed one error per key write, so a test can fail
+	// the first attempt and let the retry through.
+	keyWriteErrs []error
+	users        map[string]User   // by email
+	keys         map[string]APIKey // by hash
+	touched      []string
 }
 
 func newMem() *memRepo { return &memRepo{users: map[string]User{}, keys: map[string]APIKey{}} }
 
-func (m *memRepo) CreateUser(_ context.Context, email string) (User, error) {
+// CreateUserWithKey is all or nothing, like the real one: a key write that
+// fails leaves no user.
+func (m *memRepo) CreateUserWithKey(_ context.Context, email, keyName, keyHash string) (User, error) {
 	if _, ok := m.users[email]; ok {
 		return User{}, ErrEmailTaken
 	}
+	if len(m.keyWriteErrs) > 0 {
+		err := m.keyWriteErrs[0]
+		m.keyWriteErrs = m.keyWriteErrs[1:]
+		if err != nil {
+			return User{}, err
+		}
+	}
 	u := User{ID: "u-" + email, Email: email}
 	m.users[email] = u
+	m.keys[keyHash] = APIKey{ID: "k-" + keyHash[:8], UserID: u.ID, Name: keyName}
 	return u, nil
 }
 func (m *memRepo) CreateKey(_ context.Context, userID, name, hash string) (APIKey, error) {
@@ -87,6 +101,27 @@ func TestRegister_ReturnsUserAndAPrefixedKeyStoredOnlyAsHash(t *testing.T) {
 	_, plain := m.keys[key]
 	assert.False(t, plain)
 	assert.Equal(t, "default", m.keys[HashKey(key)].Name)
+}
+
+// TestRegister_AFailedKeyWriteLeavesNothingBehind: registration writes a
+// user and its first key. If the key cannot be written, the caller is told
+// registration failed and has no key, so an account must not exist either:
+// it would hold the email, with no credential that could ever reach it, and
+// trying again would say the email is taken.
+func TestRegister_AFailedKeyWriteLeavesNothingBehind(t *testing.T) {
+	m := newMem()
+	m.keyWriteErrs = []error{errors.New("connection reset")}
+
+	_, _, err := uc(m).Register(context.Background(), "a@b.test")
+	require.Error(t, err)
+	assert.Empty(t, m.users, "no user without a key")
+	assert.Empty(t, m.keys)
+
+	user, key, err := uc(m).Register(context.Background(), "a@b.test")
+	require.NoError(t, err, "the same email must be registrable once the fault has passed")
+	gotUser, _, err := uc(m).Authenticate(context.Background(), key)
+	require.NoError(t, err)
+	assert.Equal(t, user.ID, gotUser.ID)
 }
 
 func TestRegister_RejectsInvalidEmail(t *testing.T) {

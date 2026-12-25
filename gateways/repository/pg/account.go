@@ -31,21 +31,32 @@ func NewAccountRepository(pool *pgxpool.Pool) *AccountRepository {
 	return &AccountRepository{pool: pool}
 }
 
-const createUserSQL = `
-INSERT INTO users (email)
-VALUES ($1)
-RETURNING id::text, email, created_at`
+// One statement, so one atomic write: Postgres applies both inserts or
+// neither, with no transaction for this code to forget to roll back. The
+// user never exists without the key, not even for the duration of a second
+// round trip.
+const createUserWithKeySQL = `
+WITH new_user AS (
+    INSERT INTO users (email)
+    VALUES ($1)
+    RETURNING id, email, created_at
+), first_key AS (
+    INSERT INTO api_keys (user_id, name, hash)
+    SELECT id, $2, $3 FROM new_user
+)
+SELECT id::text, email, created_at FROM new_user`
 
-// CreateUser registers a new user. It maps a violation of users_email_key to
-// account.ErrEmailTaken.
-func (r *AccountRepository) CreateUser(ctx context.Context, email string) (account.User, error) {
+// CreateUserWithKey registers a new user together with its first API key.
+// It maps a violation of users_email_key to account.ErrEmailTaken; any other
+// failure, including one writing the key, leaves neither row.
+func (r *AccountRepository) CreateUserWithKey(ctx context.Context, email, keyName, keyHash string) (account.User, error) {
 	var u account.User
-	err := r.pool.QueryRow(ctx, createUserSQL, email).Scan(&u.ID, &u.Email, &u.CreatedAt)
+	err := r.pool.QueryRow(ctx, createUserWithKeySQL, email, keyName, keyHash).Scan(&u.ID, &u.Email, &u.CreatedAt)
 	switch {
 	case isUniqueViolation(err, "users_email_key"):
 		return account.User{}, account.ErrEmailTaken
 	case err != nil:
-		return account.User{}, fmt.Errorf("creating user: %w", err)
+		return account.User{}, fmt.Errorf("creating user with its first key: %w", err)
 	}
 	return u, nil
 }
