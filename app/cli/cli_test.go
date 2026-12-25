@@ -564,3 +564,68 @@ func TestExecute_TheErrorLineEscapesControlCharacters(t *testing.T) {
 	assert.Equal(t, 6, code)
 	assert.Equal(t, `Error: bad \x1b[31mname\nError: forged`+"\n", stderr)
 }
+
+// The JSON error envelope has to be JSON whatever the message contains. Go's
+// %q writes Go escapes, and several of them (\x1b, \a, \U0001f600) are not
+// JSON at all, so a caller parsing stderr got a syntax error in place of the
+// error it was trying to read. A server message and a usage error that
+// quotes the caller's own argument both reach the envelope.
+func TestErrorJSONEnvelope_IsValidJSONWhateverTheMessageContains(t *testing.T) {
+	messages := map[string]string{
+		"an escape sequence": "no \x1b[31mred\x1b[0m domain",
+		"a NUL":              "no \x00 domain",
+		"a bell":             "no \a domain",
+		"quotes and slashes": `no "quoted" \ domain`,
+		"non-ASCII text":     "domínio não encontrado: 例え.jp",
+		"an astral rune":     "no 😀 domain",
+		"line separators":    "no \u2028 and \u2029 domain\nsecond line",
+		"markup":             "no <b>&</b> domain",
+	}
+	for name, message := range messages {
+		t.Run("from the server/"+name, func(t *testing.T) {
+			h := newHarness(t)
+			h.registerAccount(t)
+			apiURL := h.proxy(t, func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path != "/v1/domains" {
+					return false
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "not_found", "message": message})
+				return true
+			})
+
+			code, stdout, stderr := h.run(t, "--api-url", apiURL, "--output", "json", "domain", "list")
+
+			assert.Equal(t, 4, code)
+			assert.Empty(t, stdout)
+			var got struct {
+				Error   string `json:"error"`
+				Message string `json:"message"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(stderr), &got), "stderr is not JSON: %q", stderr)
+			assert.Equal(t, "not_found", got.Error)
+			assert.Equal(t, message, got.Message)
+			assert.Equal(t, 1, strings.Count(stderr, "\n"), "the envelope is one line: %q", stderr)
+			assert.NotContains(t, stderr, "\x1b", "a raw escape must not reach the terminal")
+		})
+	}
+
+	t.Run("from the caller's own argument", func(t *testing.T) {
+		h := newHarness(t)
+		setupDomain(t, h)
+		const arg = "not\x1ban\x00address"
+
+		code, stdout, stderr := h.run(t, "--output", "json", "addr", "add", arg, "--to", "you@gmail.com")
+
+		assert.Equal(t, 2, code)
+		assert.Empty(t, stdout)
+		var got struct {
+			Error   string `json:"error"`
+			Message string `json:"message"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(stderr), &got), "stderr is not JSON: %q", stderr)
+		assert.Equal(t, "usage", got.Error)
+		assert.NotEmpty(t, got.Message)
+	})
+}

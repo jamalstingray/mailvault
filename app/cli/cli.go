@@ -7,6 +7,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -273,13 +274,31 @@ func Execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	code := exitCodeFor(err)
 	if g.output == "json" {
-		// Hand-encoded rather than through printer: this must reach stderr
+		// Written here rather than through printer: this must reach stderr
 		// even when the failure happened before a printer existed.
-		_, _ = fmt.Fprintf(stderr, "{\"error\":%q,\"message\":%q}\n", errorCodeFor(err), errorMessageFor(err))
+		writeErrorJSON(stderr, errorCodeFor(err), errorMessageFor(err))
 	} else {
 		_, _ = fmt.Fprintf(stderr, "Error: %s\n", safeText(errorMessageFor(err)))
 	}
 	return code
+}
+
+// writeErrorJSON writes the documented error envelope,
+// {"error":"<code>","message":"<message>"}, as one line. It goes through
+// encoding/json because the message is whatever a server or the caller's own
+// argument put in it: Go's %q writes Go escapes, and \x1b, \x00 and \a are
+// not JSON, so a caller parsing stderr would get a syntax error in place of
+// the error. The encoder also escapes every control character, so nothing in
+// a message can act on a terminal.
+func writeErrorJSON(w io.Writer, code, message string) {
+	enc := json.NewEncoder(w)
+	// The default turns <, > and & into \u escapes for the benefit of HTML,
+	// which stderr is not.
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}{code, message})
 }
 
 // exitCodeFor maps an error to its documented exit code.
