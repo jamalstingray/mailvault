@@ -687,10 +687,12 @@ func (s *Store) Delete(_ context.Context, userID, id string) error {
 	return nil
 }
 
-// SetState moves id to state, stamping verifiedAt. It takes no userID,
-// matching pg.EndpointRepository.SetState: it is called from the
-// verification handshake, which already holds the row.
-func (s *Store) SetState(_ context.Context, id, state string, verifiedAt *time.Time) error {
+// MarkVerified moves id to verified, provided it still stores the url and
+// token the handshake proved, and reports endpoint.ErrVerificationStale
+// otherwise. It takes no userID, matching
+// pg.EndpointRepository.MarkVerified: it is called from the verification
+// handshake, which already resolved the row.
+func (s *Store) MarkVerified(_ context.Context, id, url, token string, at time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -698,7 +700,10 @@ func (s *Store) SetState(_ context.Context, id, state string, verifiedAt *time.T
 	if !ok {
 		return endpoint.ErrNotFound
 	}
-	e.State, e.VerifiedAt = state, verifiedAt
+	if e.URL != url || e.VerifyToken != token {
+		return endpoint.ErrVerificationStale
+	}
+	e.State, e.VerifiedAt = endpoint.StateVerified, &at
 	s.endpoints[id] = e
 	return nil
 }

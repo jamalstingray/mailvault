@@ -175,24 +175,44 @@ func (r *EndpointRepository) Delete(ctx context.Context, userID, id string) erro
 	return nil
 }
 
-const setEndpointStateSQL = `
-UPDATE endpoints SET state = $2::endpoint_state, verified_at = $3, updated_at = now()
-WHERE id = $1`
+// The approval and the check that it still applies are one UPDATE: a
+// concurrent edit either commits first, and this statement re-evaluates its
+// WHERE against the new row and matches nothing, or commits second and
+// resets the row to pending itself. A read-then-write would leave a window
+// between the two for exactly the edit this guards against.
+//
+// The second column only tells the two reasons for "nothing matched" apart.
+// It reads the statement's own snapshot, so a delete racing this call may be
+// reported as stale rather than not found; nothing was written either way.
+const markEndpointVerifiedSQL = `
+WITH marked AS (
+    UPDATE endpoints
+    SET state = 'verified', verified_at = $4, updated_at = now()
+    WHERE id = $1 AND url = $2 AND verify_token = $3
+    RETURNING 1
+)
+SELECT EXISTS (SELECT 1 FROM marked), EXISTS (SELECT 1 FROM endpoints WHERE id = $1)`
 
-// SetState moves id to state. It takes no userID: it is called from the
-// verification path once the caller already resolved the endpoint via Get.
-func (r *EndpointRepository) SetState(ctx context.Context, id, state string, verifiedAt *time.Time) error {
-	tag, err := r.pool.Exec(ctx, setEndpointStateSQL, id, state, verifiedAt)
+// MarkVerified moves id to verified, provided it still stores url and token:
+// the pair a handshake just proved. It reports ErrVerificationStale when the
+// row holds anything else, and ErrNotFound when there is no such row. It
+// takes no userID: it is called from the verification path once the caller
+// already resolved the endpoint via Get.
+func (r *EndpointRepository) MarkVerified(ctx context.Context, id, url, token string, at time.Time) error {
+	var marked, exists bool
+	err := r.pool.QueryRow(ctx, markEndpointVerifiedSQL, id, url, token, at).Scan(&marked, &exists)
 	switch {
 	case isInvalidTextRepresentation(err):
 		return endpoint.ErrNotFound
 	case err != nil:
-		return fmt.Errorf("setting endpoint state: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("marking endpoint verified: %w", err)
+	case marked:
+		return nil
+	case exists:
+		return endpoint.ErrVerificationStale
+	default:
 		return endpoint.ErrNotFound
 	}
-	return nil
 }
 
 const recordEndpointOutcomeSQL = `

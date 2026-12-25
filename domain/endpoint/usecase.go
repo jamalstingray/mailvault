@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -158,7 +159,7 @@ func (uc *UseCase) Add(ctx context.Context, userID string, in Input) (Endpoint, 
 		uc.log.InfoContext(ctx, "endpoint created unverified", slog.String("endpoint_id", created.ID))
 		return created, nil
 	}
-	return uc.markVerified(ctx, created)
+	return uc.markVerifiedOrPending(ctx, created)
 }
 
 // Update replaces the mutable configuration. Changing the URL resets
@@ -197,11 +198,14 @@ func (uc *UseCase) Update(ctx context.Context, userID, id string, in Input) (End
 	if err := uc.challenge(ctx, updated); err != nil {
 		return updated, nil
 	}
-	return uc.markVerified(ctx, updated)
+	return uc.markVerifiedOrPending(ctx, updated)
 }
 
 // Verify re-runs the handshake on demand. Unlike Add it reports failure:
-// the caller asked explicitly, and needs to be told what went wrong.
+// the caller asked explicitly, and needs to be told what went wrong. That
+// includes ErrVerificationStale, when the URL was changed while the
+// handshake ran: the endpoint is still pending, and saying otherwise would
+// be reporting a proof nobody gave.
 func (uc *UseCase) Verify(ctx context.Context, userID, id string) (Endpoint, error) {
 	e, err := uc.repo.Get(ctx, userID, id)
 	if err != nil {
@@ -221,13 +225,29 @@ func (uc *UseCase) challenge(ctx context.Context, e Endpoint) error {
 	return uc.ch.Challenge(ctx, e.URL, e.VerifyToken, e.Name)
 }
 
+// markVerified records a successful handshake. e must be the endpoint as it
+// was read before the challenge went out: its URL and token are what the
+// handshake proved, and the repository approves nothing else.
 func (uc *UseCase) markVerified(ctx context.Context, e Endpoint) (Endpoint, error) {
 	at := uc.now().UTC()
-	if err := uc.repo.SetState(ctx, e.ID, StateVerified, &at); err != nil {
+	if err := uc.repo.MarkVerified(ctx, e.ID, e.URL, e.VerifyToken, at); err != nil {
 		return Endpoint{}, err
 	}
 	e.State, e.VerifiedAt = StateVerified, &at
 	return e, nil
+}
+
+// markVerifiedOrPending is markVerified for Add and Update, whose handshake
+// is a convenience on top of a write that already succeeded. A handshake
+// overtaken by a later edit is treated like one that was refused: the
+// caller gets the pending endpoint it wrote, not an error.
+func (uc *UseCase) markVerifiedOrPending(ctx context.Context, pending Endpoint) (Endpoint, error) {
+	verified, err := uc.markVerified(ctx, pending)
+	if errors.Is(err, ErrVerificationStale) {
+		uc.log.InfoContext(ctx, "endpoint changed during verification", slog.String("endpoint_id", pending.ID))
+		return pending, nil
+	}
+	return verified, err
 }
 
 // List returns every endpoint the caller owns.

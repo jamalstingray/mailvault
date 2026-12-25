@@ -605,14 +605,17 @@ func (f *fakeEndpointRepo) Delete(_ context.Context, userID, id string) error {
 	return nil
 }
 
-func (f *fakeEndpointRepo) SetState(_ context.Context, id, state string, at *time.Time) error {
+func (f *fakeEndpointRepo) MarkVerified(_ context.Context, id, url, token string, at time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	e, ok := f.items[id]
 	if !ok {
 		return endpoint.ErrNotFound
 	}
-	e.State, e.VerifiedAt = state, at
+	if e.URL != url || e.VerifyToken != token {
+		return endpoint.ErrVerificationStale
+	}
+	e.State, e.VerifiedAt = endpoint.StateVerified, &at
 	f.items[id] = e
 	return nil
 }
@@ -1876,6 +1879,85 @@ func TestEndpoints_VerifyFailureReturnsTheChallengeTextButNeverLogsIt(t *testing
 type failingChallenger struct{ err error }
 
 func (f *failingChallenger) Challenge(context.Context, string, string, string) error { return f.err }
+
+// TestEndpoints_VerifyOvertakenByAnEditIsAConflict pins what a client sees
+// when the endpoint is repointed while its handshake is in flight: the old
+// URL's answer approves nothing, the request says so with a 409 rather than
+// a 200 or a 500, and the endpoint is left pending at its new URL.
+func TestEndpoints_VerifyOvertakenByAnEditIsAConflict(t *testing.T) {
+	const oldURL, newURL = "https://old.example.test/hook", "https://new.example.test/hook"
+
+	accounts := newFakeAccounts()
+	routes := newFakeRouting()
+	challenger := &scriptedChallenger{refuse: map[string]bool{oldURL: true, newURL: true}}
+	endpoints := endpoint.New(newFakeEndpointRepo(), challenger, fakeEndpointURLChecker{}, testLogger())
+
+	srv := httptest.NewServer(NewRouter(Config{}, accounts, routes, nil, nil, endpoints, nil, testLogger()))
+	defer srv.Close()
+	ts := &testServer{Server: srv, accounts: accounts, routing: routes}
+
+	key := ts.registerUser(t, "overtaken@example.test")
+	status, created := ts.do(t, http.MethodPost, "/v1/endpoints", key, map[string]any{
+		"name": "prod", "url": oldURL, "encrypt": false,
+	})
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, endpoint.StatePending, created["state"])
+	id, _ := created["id"].(string)
+	require.NotEmpty(t, id)
+
+	// From here the old URL answers its challenge, but only after a second
+	// request has moved the endpoint to the new URL, which never answers.
+	challenger.answer(oldURL, func() {
+		status, _ := ts.do(t, http.MethodPatch, "/v1/endpoints/"+id, key, map[string]any{
+			"url": newURL, "encrypt": false,
+		})
+		assert.Equal(t, http.StatusOK, status)
+	})
+
+	status, body := ts.do(t, http.MethodPost, "/v1/endpoints/"+id+"/verify", key, nil)
+	assert.Equal(t, http.StatusConflict, status)
+	assert.Equal(t, "conflict", body["error"])
+
+	status, got := ts.do(t, http.MethodGet, "/v1/endpoints/"+id, key, nil)
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, newURL, got["url"])
+	assert.Equal(t, endpoint.StatePending, got["state"])
+	assert.Nil(t, got["verified_at"])
+}
+
+// scriptedChallenger refuses the URLs it was told to refuse and accepts the
+// rest, optionally running a step in the middle of one URL's handshake.
+type scriptedChallenger struct {
+	mu     sync.Mutex
+	refuse map[string]bool
+	during map[string]func()
+}
+
+// answer makes url accept its next challenge, after running during.
+func (c *scriptedChallenger) answer(url string, during func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.refuse, url)
+	if c.during == nil {
+		c.during = map[string]func(){}
+	}
+	c.during[url] = during
+}
+
+func (c *scriptedChallenger) Challenge(_ context.Context, url, _, _ string) error {
+	c.mu.Lock()
+	refused, during := c.refuse[url], c.during[url]
+	delete(c.during, url)
+	c.mu.Unlock()
+
+	if during != nil {
+		during()
+	}
+	if refused {
+		return errors.New("refused")
+	}
+	return nil
+}
 
 // --- well-known signing keys --------------------------------------------------
 

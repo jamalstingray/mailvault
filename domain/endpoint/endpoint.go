@@ -71,7 +71,18 @@ type Repository interface {
 	// set together because changing the URL must reset both.
 	Update(ctx context.Context, userID, id string, e Endpoint) (Endpoint, error) // ErrNotFound
 	Delete(ctx context.Context, userID, id string) error                         // ErrNotFound
-	SetState(ctx context.Context, id, state string, verifiedAt *time.Time) error
+
+	// MarkVerified records that url echoed token back, and must do so only
+	// if id still stores exactly that pair, checked in the same write. A
+	// handshake is a network round trip: by the time it returns, the
+	// endpoint may have been repointed at a URL that proved nothing.
+	//
+	// It reports ErrVerificationStale when the stored URL or token differ,
+	// leaving the row untouched, and ErrNotFound when id is gone. Marking
+	// the same pair twice succeeds: two handshakes proved the same thing.
+	// It takes no userID: the caller resolved the endpoint through an
+	// ownership-checked read, and the pair it passes came from that read.
+	MarkVerified(ctx context.Context, id, url, token string, at time.Time) error
 
 	// RecordOutcome updates the health columns. It takes no userID: it is
 	// called from the delivery path, which has an endpoint id and no user

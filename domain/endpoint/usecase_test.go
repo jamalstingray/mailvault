@@ -112,14 +112,17 @@ func (f *fakeRepo) Delete(_ context.Context, userID, id string) error {
 	return nil
 }
 
-func (f *fakeRepo) SetState(_ context.Context, id, state string, at *time.Time) error {
+func (f *fakeRepo) MarkVerified(_ context.Context, id, url, token string, at time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	e, ok := f.items[id]
 	if !ok {
 		return endpoint.ErrNotFound
 	}
-	e.State, e.VerifiedAt = state, at
+	if e.URL != url || e.VerifyToken != token {
+		return endpoint.ErrVerificationStale
+	}
+	e.State, e.VerifiedAt = endpoint.StateVerified, &at
 	f.items[id] = e
 	return nil
 }
@@ -146,14 +149,34 @@ type fakeChallenger struct {
 	err                error
 	calls              int
 	lastURL, lastToken string
+
+	// refuse fails the handshake for specific URLs only, so one endpoint
+	// can answer while another stays silent within the same test.
+	refuse map[string]error
+	// during runs once, in the middle of the first handshake against its
+	// URL: after the challenge was issued and before the use case learns
+	// the answer. It is where a test interleaves a concurrent request.
+	during map[string]func()
 }
 
 func (f *fakeChallenger) Challenge(_ context.Context, url, token, _ string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.calls++
 	f.lastURL, f.lastToken = url, token
-	return f.err
+	err := f.err
+	if e, ok := f.refuse[url]; ok {
+		err = e
+	}
+	hook := f.during[url]
+	delete(f.during, url)
+	f.mu.Unlock()
+
+	// Outside the lock: the hook calls back into the use case, which may
+	// challenge again.
+	if hook != nil {
+		hook()
+	}
+	return err
 }
 
 type fakeURLChecker struct{ err error }
@@ -348,4 +371,106 @@ func TestGetAndDelete_EnforceOwnership(t *testing.T) {
 	_, err = uc.Get(context.Background(), "user-2", created.ID)
 	assert.ErrorIs(t, err, endpoint.ErrNotFound)
 	assert.ErrorIs(t, uc.Delete(context.Background(), "user-2", created.ID), endpoint.ErrNotFound)
+}
+
+// --- a handshake proves one URL, not whatever is stored when it returns -----
+
+const (
+	urlA = "https://hooks.example.test/mail"
+	urlB = "https://other.example.test/mail"
+	urlC = "https://third.example.test/mail"
+)
+
+func inputFor(url string) endpoint.Input {
+	in := validInput()
+	in.URL = url
+	return in
+}
+
+// stored reads the endpoint back from the repository: the assertions below
+// are about what was persisted, not about what a use case method returned.
+func stored(t *testing.T, repo *fakeRepo, id string) endpoint.Endpoint {
+	t.Helper()
+	e, err := repo.Get(context.Background(), "user-1", id)
+	require.NoError(t, err)
+	return e
+}
+
+func TestVerify_DoesNotApproveAURLChangedDuringTheHandshake(t *testing.T) {
+	uc, repo, ch := newUseCase(t)
+	ctx := context.Background()
+
+	// B never answers a challenge. A does, but only once the test lets it.
+	ch.refuse = map[string]error{urlA: errors.New("refused"), urlB: errors.New("refused")}
+	created, err := uc.Add(ctx, "user-1", inputFor(urlA))
+	require.NoError(t, err)
+	require.Equal(t, endpoint.StatePending, created.State)
+	delete(ch.refuse, urlA)
+
+	// While A's handshake is in flight, the owner repoints the endpoint at
+	// B. A then echoes its token: a correct answer, about a URL that is no
+	// longer the one stored.
+	ch.during = map[string]func(){urlA: func() {
+		_, err := uc.Update(ctx, "user-1", created.ID, inputFor(urlB))
+		require.NoError(t, err)
+	}}
+	_, err = uc.Verify(ctx, "user-1", created.ID)
+	assert.ErrorIs(t, err, endpoint.ErrVerificationStale)
+
+	got := stored(t, repo, created.ID)
+	assert.Equal(t, urlB, got.URL)
+	assert.Equal(t, endpoint.StatePending, got.State, "B never completed a handshake")
+	assert.Nil(t, got.VerifiedAt)
+}
+
+func TestAdd_DoesNotApproveAURLChangedDuringTheHandshake(t *testing.T) {
+	uc, repo, ch := newUseCase(t)
+	ctx := context.Background()
+	ch.refuse = map[string]error{urlB: errors.New("refused")}
+
+	// Add's own handshake against A is still in flight when a second
+	// request, which found the new endpoint by name, repoints it at B.
+	ch.during = map[string]func(){urlA: func() {
+		e, err := uc.GetByName(ctx, "user-1", "prod")
+		require.NoError(t, err)
+		_, err = uc.Update(ctx, "user-1", e.ID, inputFor(urlB))
+		require.NoError(t, err)
+	}}
+	got, err := uc.Add(ctx, "user-1", inputFor(urlA))
+
+	// Like a refused handshake, a superseded one is not a failed Add: the
+	// endpoint exists, and what Add reports about it is that it is pending.
+	require.NoError(t, err)
+	assert.Equal(t, endpoint.StatePending, got.State)
+	assert.Nil(t, got.VerifiedAt)
+
+	persisted := stored(t, repo, got.ID)
+	assert.Equal(t, urlB, persisted.URL)
+	assert.Equal(t, endpoint.StatePending, persisted.State, "B never completed a handshake")
+	assert.Nil(t, persisted.VerifiedAt)
+}
+
+func TestUpdate_DoesNotApproveAURLChangedDuringTheHandshake(t *testing.T) {
+	uc, repo, ch := newUseCase(t)
+	ctx := context.Background()
+	created, err := uc.Add(ctx, "user-1", inputFor(urlA))
+	require.NoError(t, err)
+	require.Equal(t, endpoint.StateVerified, created.State)
+
+	// The move to B is being verified when a second edit moves it to C.
+	ch.refuse = map[string]error{urlC: errors.New("refused")}
+	ch.during = map[string]func(){urlB: func() {
+		_, err := uc.Update(ctx, "user-1", created.ID, inputFor(urlC))
+		require.NoError(t, err)
+	}}
+	got, err := uc.Update(ctx, "user-1", created.ID, inputFor(urlB))
+
+	require.NoError(t, err)
+	assert.Equal(t, endpoint.StatePending, got.State)
+	assert.Nil(t, got.VerifiedAt)
+
+	persisted := stored(t, repo, created.ID)
+	assert.Equal(t, urlC, persisted.URL)
+	assert.Equal(t, endpoint.StatePending, persisted.State, "C never completed a handshake")
+	assert.Nil(t, persisted.VerifiedAt)
 }

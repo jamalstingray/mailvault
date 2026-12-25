@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mailvault/mailvault/domain/endpoint"
 	"github.com/mailvault/mailvault/domain/forward"
 	"github.com/mailvault/mailvault/domain/routing"
 	"github.com/stretchr/testify/assert"
@@ -80,7 +79,7 @@ func TestForwardRepository_ResolveReturnsOnlyVerifiedEndpoints(t *testing.T) {
 	verified, err := endpoints.Create(ctx, sampleTestEndpoint(userID, "prod"))
 	require.NoError(t, err)
 	at := time.Now().UTC()
-	require.NoError(t, endpoints.SetState(ctx, verified.ID, endpoint.StateVerified, &at))
+	require.NoError(t, endpoints.MarkVerified(ctx, verified.ID, verified.URL, verified.VerifyToken, at))
 
 	pending, err := endpoints.Create(ctx, sampleTestEndpoint(userID, "pending"))
 	require.NoError(t, err)
@@ -150,7 +149,7 @@ func TestForwardRepository_ResolveCatchAllCarriesEndpoints(t *testing.T) {
 	verified, err := endpoints.Create(ctx, sampleTestEndpoint(userID, "prod"))
 	require.NoError(t, err)
 	at := time.Now().UTC()
-	require.NoError(t, endpoints.SetState(ctx, verified.ID, endpoint.StateVerified, &at))
+	require.NoError(t, endpoints.MarkVerified(ctx, verified.ID, verified.URL, verified.VerifyToken, at))
 
 	routingRepo := NewRoutingRepository(pool)
 	dom, err := routingRepo.CreateDomain(ctx, userID, "example.test", "token")

@@ -543,6 +543,11 @@ Notes that matter:
   only thing that distinguishes an endpoint from a bystander.
 - Changing the URL resets the endpoint to pending and mints a new token.
   Changing the key or the format does not.
+- **An answer approves only the URL that gave it.** If the URL is changed
+  while a verification is still in flight, that verification is discarded:
+  `endpoint verify` fails with a conflict (HTTP `409 conflict`, exit code 5)
+  and the endpoint stays pending until the new URL answers its own challenge.
+  Run `endpoint verify` again.
 
 A one-line handler for it, wired into the Go receiver above:
 

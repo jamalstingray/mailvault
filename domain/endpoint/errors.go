@@ -12,4 +12,9 @@ var (
 	ErrKeyRequired = errors.New("endpoint: an age recipient is required unless encryption is disabled")
 	// ErrNotVerified: an explicit verification attempt did not succeed.
 	ErrNotVerified = errors.New("endpoint: endpoint did not complete verification")
+	// ErrVerificationStale: a handshake succeeded, but the endpoint's URL
+	// was changed while it ran. The answer was about the old URL, so it
+	// approves nothing; the current URL stays pending until it is verified
+	// itself.
+	ErrVerificationStale = errors.New("endpoint: endpoint changed while it was being verified")
 )

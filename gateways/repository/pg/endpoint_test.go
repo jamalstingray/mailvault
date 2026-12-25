@@ -2,6 +2,8 @@ package pg_test
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -156,7 +158,13 @@ func TestEndpointHealth_RecordOutcomeWritesTheUnderlyingRepository(t *testing.T)
 	assert.NotNil(t, got.LastSuccessAt)
 }
 
-func TestEndpointRepository_SetStateVerifies(t *testing.T) {
+// The MarkVerified tests pin the consent guarantee behind verification: an
+// endpoint becomes verified only for the URL that actually echoed its token.
+// The handshake is a network round trip during which the row can be edited,
+// deleted or verified by someone else, so the approval is conditional on the
+// row still holding the pair the handshake proved, in one statement.
+
+func TestEndpointRepository_MarkVerifiedApprovesTheChallengedConfiguration(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires docker")
 	}
@@ -164,13 +172,155 @@ func TestEndpointRepository_SetStateVerifies(t *testing.T) {
 	created, err := repo.Create(ctx, sampleEndpoint(userID))
 	require.NoError(t, err)
 
-	at := time.Now().UTC()
-	require.NoError(t, repo.SetState(ctx, created.ID, endpoint.StateVerified, &at))
+	at := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, repo.MarkVerified(ctx, created.ID,
+		"https://hooks.example.test/mail", "tok-0000000000000000000000000000", at))
 
 	got, err := repo.Get(ctx, userID, created.ID)
 	require.NoError(t, err)
 	assert.Equal(t, endpoint.StateVerified, got.State)
 	require.NotNil(t, got.VerifiedAt)
+	assert.True(t, got.VerifiedAt.Equal(at))
+
+	// A second handshake against the same configuration, finishing later,
+	// proved the same thing: it is not a conflict.
+	later := at.Add(time.Minute)
+	require.NoError(t, repo.MarkVerified(ctx, created.ID,
+		"https://hooks.example.test/mail", "tok-0000000000000000000000000000", later))
+	got, err = repo.Get(ctx, userID, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, endpoint.StateVerified, got.State)
+}
+
+func TestEndpointRepository_MarkVerifiedRefusesAConfigurationThatIsNoLongerStored(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	const (
+		oldURL, oldToken = "https://hooks.example.test/mail", "tok-0000000000000000000000000000"
+		newURL, newToken = "https://hooks.example.test/new-mail", "tok-1111111111111111111111111111"
+	)
+	tests := []struct {
+		name string
+		// what the edit that raced the handshake left in the row
+		storedURL, storedToken string
+		// what the handshake proved
+		provenURL, provenToken string
+	}{
+		{"url and token replaced", newURL, newToken, oldURL, oldToken},
+		// Moved away and back: the URL matches again, but the proof on hand
+		// predates the edits, and each edit asked for a fresh one.
+		{"url restored under a new token", oldURL, newToken, oldURL, oldToken},
+		// The token alone must not carry an approval over to another URL.
+		{"url replaced under the same token", newURL, oldToken, oldURL, oldToken},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, _, userID, ctx := newEndpointFixture(t)
+			created, err := repo.Create(ctx, sampleEndpoint(userID))
+			require.NoError(t, err)
+
+			edit := sampleEndpoint(userID)
+			edit.URL, edit.VerifyToken, edit.State = tc.storedURL, tc.storedToken, endpoint.StatePending
+			_, err = repo.Update(ctx, userID, created.ID, edit)
+			require.NoError(t, err)
+
+			err = repo.MarkVerified(ctx, created.ID, tc.provenURL, tc.provenToken, time.Now().UTC())
+			assert.ErrorIs(t, err, endpoint.ErrVerificationStale)
+
+			got, err := repo.Get(ctx, userID, created.ID)
+			require.NoError(t, err)
+			assert.Equal(t, endpoint.StatePending, got.State)
+			assert.Nil(t, got.VerifiedAt)
+			assert.Equal(t, tc.storedURL, got.URL)
+
+			// The stored configuration is still verifiable on its own proof.
+			require.NoError(t, repo.MarkVerified(ctx, created.ID, tc.storedURL, tc.storedToken, time.Now().UTC()))
+			got, err = repo.Get(ctx, userID, created.ID)
+			require.NoError(t, err)
+			assert.Equal(t, endpoint.StateVerified, got.State)
+		})
+	}
+}
+
+func TestEndpointRepository_MarkVerifiedOnADeletedEndpointIsNotFound(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	repo, _, userID, ctx := newEndpointFixture(t)
+	created, err := repo.Create(ctx, sampleEndpoint(userID))
+	require.NoError(t, err)
+	require.NoError(t, repo.Delete(ctx, userID, created.ID))
+
+	// Deleted and created again under the same name, URL and token: a new
+	// endpoint, which the old handshake says nothing about.
+	recreated, err := repo.Create(ctx, sampleEndpoint(userID))
+	require.NoError(t, err)
+
+	err = repo.MarkVerified(ctx, created.ID, created.URL, created.VerifyToken, time.Now().UTC())
+	assert.ErrorIs(t, err, endpoint.ErrNotFound)
+
+	got, err := repo.Get(ctx, userID, recreated.ID)
+	require.NoError(t, err)
+	assert.Equal(t, endpoint.StatePending, got.State)
+	assert.Nil(t, got.VerifiedAt)
+
+	// An id Postgres cannot even parse is the same answer, not a 500.
+	err = repo.MarkVerified(ctx, "not-a-uuid", created.URL, created.VerifyToken, time.Now().UTC())
+	assert.ErrorIs(t, err, endpoint.ErrNotFound)
+}
+
+// TestEndpointRepository_MarkVerifiedRacingAnEditNeverApprovesTheNewURL runs
+// the two writes for real, on separate connections. Whichever lands first,
+// the row must end pending at the new URL: an approval that lands first is
+// reset by the edit, and one that lands second must find the pair gone. A
+// check made in a separate read before the write would pass every test above
+// and fail this one.
+func TestEndpointRepository_MarkVerifiedRacingAnEditNeverApprovesTheNewURL(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	repo, _, userID, ctx := newEndpointFixture(t)
+
+	const rounds = 100
+	for i := 0; i < rounds; i++ {
+		e := sampleEndpoint(userID)
+		e.Name = fmt.Sprintf("race-%d", i)
+		created, err := repo.Create(ctx, e)
+		require.NoError(t, err)
+
+		edit := e
+		edit.URL, edit.VerifyToken, edit.State = "https://hooks.example.test/new-mail", "tok-1111111111111111111111111111", endpoint.StatePending
+
+		var (
+			wg                 sync.WaitGroup
+			start              = make(chan struct{})
+			markErr, updateErr error
+		)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			markErr = repo.MarkVerified(ctx, created.ID, created.URL, created.VerifyToken, time.Now().UTC())
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, updateErr = repo.Update(ctx, userID, created.ID, edit)
+		}()
+		close(start)
+		wg.Wait()
+
+		require.NoError(t, updateErr)
+		if markErr != nil {
+			require.ErrorIs(t, markErr, endpoint.ErrVerificationStale)
+		}
+		got, err := repo.Get(ctx, userID, created.ID)
+		require.NoError(t, err)
+		require.Equal(t, "https://hooks.example.test/new-mail", got.URL)
+		require.Equal(t, endpoint.StatePending, got.State, "round %d: the new URL never answered a challenge", i)
+		require.Nil(t, got.VerifiedAt)
+	}
 }
 
 // TestEndpointRepository_UpdateResetsVerificationWhenStateIsPending pins the
@@ -189,7 +339,7 @@ func TestEndpointRepository_UpdateResetsVerificationWhenStateIsPending(t *testin
 	require.NoError(t, err)
 
 	at := time.Now().UTC()
-	require.NoError(t, repo.SetState(ctx, created.ID, endpoint.StateVerified, &at))
+	require.NoError(t, repo.MarkVerified(ctx, created.ID, created.URL, created.VerifyToken, at))
 
 	toUpdate := sampleEndpoint(userID)
 	toUpdate.URL = "https://hooks.example.test/new-mail"
@@ -222,7 +372,7 @@ func TestEndpointRepository_UpdateKeepsVerificationWhenStateStaysVerified(t *tes
 	require.NoError(t, err)
 
 	at := time.Now().UTC()
-	require.NoError(t, repo.SetState(ctx, created.ID, endpoint.StateVerified, &at))
+	require.NoError(t, repo.MarkVerified(ctx, created.ID, created.URL, created.VerifyToken, at))
 	verified, err := repo.Get(ctx, userID, created.ID)
 	require.NoError(t, err)
 	require.NotNil(t, verified.VerifiedAt)
