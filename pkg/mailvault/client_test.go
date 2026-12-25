@@ -151,6 +151,8 @@ func TestDo_MapsEveryStableErrorCode(t *testing.T) {
 		{http.StatusMethodNotAllowed, CodeMethodNotAllowed},
 		{http.StatusConflict, CodeConflict},
 		{http.StatusUnprocessableEntity, CodeVerificationFailed},
+		{http.StatusUnprocessableEntity, CodeEndpointNotVerified},
+		{http.StatusTooManyRequests, CodeTooManyRequests},
 		{http.StatusServiceUnavailable, CodeDNSUnavailable},
 		{http.StatusInternalServerError, CodeInternal},
 	}

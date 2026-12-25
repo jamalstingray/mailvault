@@ -19,6 +19,14 @@ const (
 	CodeDNSUnavailable     = "dns_unavailable"
 	CodeInternal           = "internal"
 	CodeTooManyRequests    = "too_many_requests"
+
+	// CodeEndpointNotVerified is VerifyEndpoint's failure: the endpoint did
+	// not complete the handshake, because it was unreachable, answered
+	// outside 2xx or did not echo the challenge token. Error.Message says
+	// which. It is deliberately not CodeVerificationFailed, which is a
+	// domain's TXT record not being found: the two are waited on, and
+	// retried, differently.
+	CodeEndpointNotVerified = "endpoint_not_verified"
 )
 
 // ErrNoAPIKey is returned before any request is sent when an authenticated

@@ -110,7 +110,9 @@ func (c *Client) UpdateEndpoint(ctx context.Context, id string, in AddEndpointIn
 	return out, nil
 }
 
-// VerifyEndpoint re-runs the verification handshake.
+// VerifyEndpoint re-runs the verification handshake. A handshake that fails
+// is an *Error with Code CodeEndpointNotVerified (HTTP 422) whose Message
+// names what went wrong; the endpoint stays pending.
 func (c *Client) VerifyEndpoint(ctx context.Context, id string) (Endpoint, error) {
 	var out Endpoint
 	err := c.do(ctx, request{

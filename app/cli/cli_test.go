@@ -265,6 +265,7 @@ func TestExitCodeFor(t *testing.T) {
 		{"conflict", &mailvault.Error{StatusCode: 409, Code: mailvault.CodeConflict}, 5},
 		{"validation", &mailvault.Error{StatusCode: 400, Code: mailvault.CodeValidation}, 6},
 		{"verification failed", &mailvault.Error{StatusCode: 422, Code: mailvault.CodeVerificationFailed}, 8},
+		{"endpoint not verified", &mailvault.Error{StatusCode: 422, Code: mailvault.CodeEndpointNotVerified}, 10},
 		{"dns unavailable", &mailvault.Error{StatusCode: 503, Code: mailvault.CodeDNSUnavailable}, 7},
 		{"server error", &mailvault.Error{StatusCode: 500, Code: mailvault.CodeInternal}, 7},
 		{"method not allowed", &mailvault.Error{StatusCode: 405, Code: mailvault.CodeMethodNotAllowed}, 1},

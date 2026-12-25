@@ -173,6 +173,7 @@ payload (the `json` format of [docs/webhooks.md](docs/webhooks.md) §2) with
 | 7 | network failure, server error, or DNS lookup unavailable — retryable |
 | 8 | the domain's verification TXT record was not found |
 | 9 | nothing arrived in the inbox before `--wait` passed |
+| 10 | the endpoint did not complete its verification handshake |
 
 Code 8 is separate from 6 so a script polling `domain verify` can tell "DNS
 has not propagated yet" from "that domain name is wrong":
@@ -183,6 +184,11 @@ until mailvault domain verify example.com; do
   sleep 60
 done
 ```
+
+Code 10 is separate from 8 for the same reason: `endpoint verify` failing
+means your own HTTP endpoint was unreachable or did not echo the challenge,
+which waiting for DNS will not fix. With `--output json` the two are
+`verification_failed` and `endpoint_not_verified`.
 
 Removing a domain or address asks for confirmation on a terminal and requires
 `--force` without one, so a script has to state its intent.

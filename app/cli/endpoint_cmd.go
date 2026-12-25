@@ -242,7 +242,8 @@ func newEndpointCmd(g *globals) *cobra.Command {
 		Short: "Re-run the verification handshake",
 		Long: "Re-run the verification handshake against the endpoint's own URL.\n\n" +
 			"A failed handshake is reported as an error naming what went wrong - unreachable, " +
-			"wrong status, or a reply that did not echo the challenge token.",
+			"wrong status, or a reply that did not echo the challenge token - and exits 10; " +
+			"with --output json the error is endpoint_not_verified. The endpoint stays pending.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := g.client()

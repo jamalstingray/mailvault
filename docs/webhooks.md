@@ -531,6 +531,12 @@ Then run:
 $ mailvault endpoint verify prod
 ```
 
+A handshake that fails leaves the endpoint pending. The API answers
+`422 endpoint_not_verified` (`CodeEndpointNotVerified` in the Go SDK) with a
+message naming what went wrong; the CLI prints that message and exits 10. It
+is not `verification_failed` (exit 8), which is a domain whose TXT record was
+not found.
+
 Notes that matter:
 
 - **The challenge is never encrypted**, whatever the endpoint's `encrypt`

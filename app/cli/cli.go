@@ -38,6 +38,10 @@ const (
 	exitUnavailable  = 7 // network failure, server error, DNS outage: retryable
 	exitUnverified   = 8 // the domain's TXT record was not found
 	exitNoMail       = 9 // nothing arrived before --wait passed
+	// exitEndpointUnverified is not exitUnverified: that one is DNS that may
+	// not have propagated yet, this one is the caller's own HTTP endpoint
+	// not answering its challenge.
+	exitEndpointUnverified = 10 // the endpoint did not complete its verification handshake
 )
 
 // codedError is an error whose exit code the CLI chose, rather than one
@@ -364,6 +368,8 @@ func exitCodeFor(err error) int {
 			return exitValidation
 		case mailvault.CodeVerificationFailed:
 			return exitUnverified
+		case mailvault.CodeEndpointNotVerified:
+			return exitEndpointUnverified
 		case mailvault.CodeDNSUnavailable, mailvault.CodeInternal, mailvault.CodeTooManyRequests:
 			return exitUnavailable
 		default:

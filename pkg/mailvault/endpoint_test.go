@@ -194,3 +194,23 @@ func TestAddEndpoint_NeverSendsAVersion(t *testing.T) {
 	assert.NotContains(t, got, "version")
 	assert.Equal(t, "prod", got["name"])
 }
+
+func TestVerifyEndpoint_AFailedHandshakeIsItsOwnCode(t *testing.T) {
+	const message = "endpoint: endpoint is not verified: the endpoint answered 503"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "endpoint_not_verified", "message": message})
+	}))
+	defer srv.Close()
+
+	c, err := New(srv.URL, WithAPIKey("key"), WithHTTPClient(srv.Client()))
+	require.NoError(t, err)
+	_, err = c.VerifyEndpoint(context.Background(), "ep-1")
+
+	var apiErr *Error
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, CodeEndpointNotVerified, apiErr.Code)
+	assert.Equal(t, http.StatusUnprocessableEntity, apiErr.StatusCode)
+	assert.Equal(t, message, apiErr.Message)
+	assert.NotEqual(t, CodeVerificationFailed, apiErr.Code, "a domain's missing TXT record is a different failure")
+}
