@@ -6,7 +6,7 @@
 // line this package writes, sees only the SHA-256 hash.
 //
 // The package knows nothing about HTTP and nothing about SQL. The protocol
-// layer (app/api) translates Authenticate's outcome into a 401; the gateway
+// layer (app/api) translates rejected credentials into a 401; the gateway
 // layer (gateways/repository/pg) implements Repository. This mirrors
 // domain/forward: a data provider or transport can change without touching
 // this package.
@@ -14,6 +14,7 @@ package account
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -100,11 +101,8 @@ func (uc *UseCase) Register(ctx context.Context, email string) (User, string, er
 	return user, plaintext, nil
 }
 
-// Authenticate resolves a bearer key to its User and APIKey. Every failure —
-// a missing prefix, an unknown hash, or a revoked key — returns the same
-// ErrUnauthorized with no distinguishable difference in the returned error;
-// the underlying cause is logged at Debug only, never returned, so callers
-// can't use response shape to probe which keys exist.
+// Authenticate returns ErrUnauthorized for malformed, unknown or revoked keys.
+// Repository failures propagate so callers can retry the lookup.
 func (uc *UseCase) Authenticate(ctx context.Context, key string) (User, APIKey, error) {
 	if !strings.HasPrefix(key, KeyPrefix) {
 		uc.log.DebugContext(ctx, "authenticate: missing key prefix")
@@ -112,9 +110,11 @@ func (uc *UseCase) Authenticate(ctx context.Context, key string) (User, APIKey, 
 	}
 
 	user, apiKey, err := uc.repo.FindByKeyHash(ctx, HashKey(key))
-	if err != nil {
-		uc.log.DebugContext(ctx, "authenticate: key not found", "error", err)
+	if errors.Is(err, ErrKeyNotFound) {
 		return User{}, APIKey{}, ErrUnauthorized
+	}
+	if err != nil {
+		return User{}, APIKey{}, err
 	}
 
 	return user, apiKey, nil

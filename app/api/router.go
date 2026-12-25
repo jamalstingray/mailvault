@@ -193,7 +193,7 @@ func NewRouter(cfg Config, accounts Accounts, routes Routing, resolver forward.R
 	r.Get("/.well-known/mailvault-webhook-keys", h.webhookKeys)
 
 	r.Group(func(r chi.Router) {
-		r.Use(requireAuth(accounts))
+		r.Use(requireAuth(accounts, log))
 
 		r.Get("/v1/me", h.me)
 

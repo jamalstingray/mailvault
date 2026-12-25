@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mailvault/mailvault/domain/account"
+	"github.com/mailvault/mailvault/internal/safecause"
 )
 
 // touchTimeout bounds the asynchronous last-used update. It is short on
@@ -54,12 +55,12 @@ func bearerToken(header string) (string, bool) {
 // requireAuth authenticates the bearer key and puts the user in the request
 // context.
 //
-// Every failure — missing header, malformed header, unknown key, revoked key
+// Every credential failure — missing header, malformed header, unknown key, revoked key
 // — produces the identical 401 body, so the response cannot be used to probe
 // which keys exist. On success TouchKey runs in its own goroutine on a
 // background context: recording last-used is bookkeeping, and it must never
 // add latency to, or fail, the request that triggered it.
-func requireAuth(accounts Accounts) func(http.Handler) http.Handler {
+func requireAuth(accounts Accounts, log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token, ok := bearerToken(r.Header.Get("Authorization"))
@@ -69,8 +70,13 @@ func requireAuth(accounts Accounts) func(http.Handler) http.Handler {
 			}
 
 			user, key, err := accounts.Authenticate(r.Context(), token)
-			if err != nil {
+			if errors.Is(err, account.ErrUnauthorized) {
 				writeError(w, http.StatusUnauthorized, codeUnauthorized, msgUnauthorized)
+				return
+			}
+			if err != nil {
+				log.ErrorContext(r.Context(), "api key lookup failed", "cause", safecause.Label(err))
+				writeError(w, http.StatusInternalServerError, codeInternal, msgInternal)
 				return
 			}
 

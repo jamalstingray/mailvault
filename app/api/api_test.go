@@ -855,6 +855,26 @@ func TestRegister_TokenGateRequiresHeader(t *testing.T) {
 	})
 }
 
+type unavailableAccounts struct{ Accounts }
+
+func (unavailableAccounts) Authenticate(_ context.Context, key string) (account.User, account.APIKey, error) {
+	return account.User{}, account.APIKey{}, fmt.Errorf("lookup failed for %s", key)
+}
+
+func TestAuth_LookupFailureReturnsInternalWithoutCredentials(t *testing.T) {
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	router := NewRouter(Config{}, unavailableAccounts{}, nil, nil, nil, nil, nil, log)
+	req := httptest.NewRequest(http.MethodGet, "/v1/me", nil)
+	req.Header.Set("Authorization", "Bearer mv_private")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.JSONEq(t, `{"error":"internal","message":"`+msgInternal+`"}`, w.Body.String())
+	assert.Contains(t, logs.String(), "level=ERROR")
+	assert.NotContains(t, logs.String(), "mv_private")
+}
+
 func TestAuth_MissingOrBadBearerIs401(t *testing.T) {
 	ts := newTestServer(t, Config{})
 

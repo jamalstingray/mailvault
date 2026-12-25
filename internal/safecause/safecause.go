@@ -1,5 +1,4 @@
-// Package safecause names why storing inbox mail failed without repeating what
-// the error says, which may quote a recipient.
+// Package safecause classifies failures without logging sensitive error text.
 package safecause
 
 import (

@@ -12,9 +12,10 @@ import (
 )
 
 type memRepo struct {
-	users   map[string]User   // by email
-	keys    map[string]APIKey // by hash
-	touched []string
+	lookupErr error
+	users     map[string]User   // by email
+	keys      map[string]APIKey // by hash
+	touched   []string
 }
 
 func newMem() *memRepo { return &memRepo{users: map[string]User{}, keys: map[string]APIKey{}} }
@@ -33,6 +34,9 @@ func (m *memRepo) CreateKey(_ context.Context, userID, name, hash string) (APIKe
 	return k, nil
 }
 func (m *memRepo) FindByKeyHash(_ context.Context, hash string) (User, APIKey, error) {
+	if m.lookupErr != nil {
+		return User{}, APIKey{}, m.lookupErr
+	}
 	k, ok := m.keys[hash]
 	if !ok || k.RevokedAt != nil {
 		return User{}, APIKey{}, ErrKeyNotFound
@@ -96,6 +100,13 @@ func TestRegister_PassesEmailTakenThrough(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = uc(m).Register(context.Background(), "A@B.test")
 	assert.ErrorIs(t, err, ErrEmailTaken)
+}
+
+func TestAuthenticate_PreservesLookupFailure(t *testing.T) {
+	m := newMem()
+	m.lookupErr = context.DeadlineExceeded
+	_, _, err := uc(m).Authenticate(t.Context(), KeyPrefix+"test")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func TestAuthenticate_AcceptsAValidKey(t *testing.T) {
