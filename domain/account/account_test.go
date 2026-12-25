@@ -181,6 +181,32 @@ func TestCreateKey_ValidatesNameAndReturnsPlaintextOnce(t *testing.T) {
 	assert.Len(t, keys, 2)
 }
 
+// A key's name is a label for a person to read. A control character in one
+// has no use, and two of them cannot even be stored: Postgres refuses a NUL
+// and bytes that are not UTF-8, which reached the caller as a server error.
+func TestCreateKey_RefusesANameThatIsNotPrintableText(t *testing.T) {
+	m := newMem()
+	u, _, _ := uc(m).Register(context.Background(), "a@b.test")
+	for name, in := range map[string]string{
+		"a NUL":                    "lap\x00top",
+		"only a NUL":               "\x00",
+		"an escape":                "\x1b[31mred",
+		"a newline":                "one\ntwo",
+		"a C1 control":             "csi\u009b",
+		"a byte that is not UTF-8": "lap\xfftop",
+	} {
+		_, _, err := uc(m).CreateKey(context.Background(), u.ID, in)
+		assert.ErrorIs(t, err, ErrInvalidKeyName, name)
+	}
+	keys, _ := uc(m).ListKeys(context.Background(), u.ID)
+	assert.Len(t, keys, 1, "a refused name must not create a key")
+
+	for _, in := range []string{"laptop", "CI — produção", "ノート", "a b"} {
+		_, _, err := uc(m).CreateKey(context.Background(), u.ID, in)
+		assert.NoError(t, err, in)
+	}
+}
+
 func TestNewKey_IsUniqueAndHighEntropy(t *testing.T) {
 	a, ha, err := newKey()
 	require.NoError(t, err)

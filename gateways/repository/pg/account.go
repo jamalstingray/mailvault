@@ -114,7 +114,7 @@ const touchKeySQL = `UPDATE api_keys SET last_used_at = now() WHERE id = $1`
 func (r *AccountRepository) TouchKey(ctx context.Context, keyID string) error {
 	_, err := r.pool.Exec(ctx, touchKeySQL, keyID)
 	switch {
-	case isInvalidTextRepresentation(err):
+	case isUnreadableID(err):
 		return account.ErrKeyNotFound
 	case err != nil:
 		return fmt.Errorf("touching key: %w", err)
@@ -159,7 +159,7 @@ WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`
 func (r *AccountRepository) RevokeKey(ctx context.Context, userID, keyID string) error {
 	tag, err := r.pool.Exec(ctx, revokeKeySQL, keyID, userID)
 	switch {
-	case isInvalidTextRepresentation(err):
+	case isUnreadableID(err):
 		return account.ErrKeyNotFound
 	case err != nil:
 		return fmt.Errorf("revoking key: %w", err)

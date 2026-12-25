@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/mailvault/mailvault/internal/mailaddr"
@@ -130,11 +131,19 @@ func (uc *UseCase) TouchKey(ctx context.Context, keyID string) error {
 	return uc.repo.TouchKey(ctx, keyID)
 }
 
+// printableText reports whether s is valid UTF-8 with no control character
+// in it. A key's name is a label people read, so a control character has no
+// place in one; and two of them, NUL and bytes that are not UTF-8, cannot be
+// stored at all, which the caller used to learn as a server error.
+func printableText(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsFunc(s, unicode.IsControl)
+}
+
 // CreateKey adds a new named API key for userID. The plaintext key is
 // returned exactly once; only its hash reaches repo.
 func (uc *UseCase) CreateKey(ctx context.Context, userID, name string) (APIKey, string, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > maxKeyNameRunes {
+	if name == "" || utf8.RuneCountInString(name) > maxKeyNameRunes || !printableText(name) {
 		return APIKey{}, "", ErrInvalidKeyName
 	}
 

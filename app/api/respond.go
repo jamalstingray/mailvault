@@ -118,7 +118,7 @@ func mapError(err error) (status int, code, msg string) {
 	case errors.Is(err, account.ErrUnauthorized):
 		return http.StatusUnauthorized, codeUnauthorized, msgUnauthorized
 	case errors.Is(err, account.ErrInvalidKeyName):
-		return http.StatusBadRequest, codeValidation, "name must be 1-100 characters"
+		return http.StatusBadRequest, codeValidation, "name must be 1-100 characters, none of them a control character"
 
 	// routing
 	case errors.Is(err, routing.ErrNotFound):

@@ -3,6 +3,7 @@ package mailaddr
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/net/idna"
 )
@@ -41,7 +42,16 @@ func NormalizeDomain(domain string) (string, error) {
 // case-sensitive local parts, but treating them case-insensitively matches
 // universal practice and prevents two spellings of one mailbox deriving two
 // different keys.
+//
+// A local part that holds a NUL, or bytes that are not UTF-8, is refused
+// with ErrInvalidLocalPart. Neither can be stored or looked up as text, so
+// letting one through turns "no such address" into a database error
+// wherever it lands. The check comes before lowercasing, which would
+// quietly replace bytes that are not UTF-8 instead of refusing them.
 func NormalizeLocalPart(localPart string) (string, error) {
+	if !utf8.ValidString(localPart) || strings.ContainsRune(localPart, 0) {
+		return "", ErrInvalidLocalPart
+	}
 	lp := strings.ToLower(strings.TrimSpace(localPart))
 	if lp == "" {
 		return "", ErrEmptyLocalPart

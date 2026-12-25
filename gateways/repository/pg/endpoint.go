@@ -127,7 +127,7 @@ func (r *EndpointRepository) GetByName(ctx context.Context, userID, name string)
 func (r *EndpointRepository) getOne(ctx context.Context, q, userID, key string) (endpoint.Endpoint, error) {
 	e, err := scanEndpoint(r.pool.QueryRow(ctx, q, userID, key))
 	switch {
-	case errors.Is(err, pgx.ErrNoRows), isInvalidTextRepresentation(err):
+	case errors.Is(err, pgx.ErrNoRows), isUnreadableID(err):
 		return endpoint.Endpoint{}, endpoint.ErrNotFound
 	case err != nil:
 		return endpoint.Endpoint{}, fmt.Errorf("reading endpoint: %w", err)
@@ -166,7 +166,7 @@ func (r *EndpointRepository) Update(ctx context.Context, userID, id string, c en
 	out, err := scanEndpoint(r.pool.QueryRow(ctx, updateEndpointSQL, userID, id,
 		c.URL, nullableString(c.AgeRecipient), c.Encrypt, c.Format, c.Token, c.IfVersion))
 	switch {
-	case isInvalidTextRepresentation(err):
+	case isUnreadableID(err):
 		return endpoint.Endpoint{}, endpoint.ErrNotFound
 	case errors.Is(err, pgx.ErrNoRows):
 		return endpoint.Endpoint{}, r.whyNotUpdated(ctx, userID, id, c.IfVersion)
@@ -199,7 +199,7 @@ const deleteEndpointSQL = `DELETE FROM endpoints WHERE user_id = $1 AND id = $2`
 func (r *EndpointRepository) Delete(ctx context.Context, userID, id string) error {
 	tag, err := r.pool.Exec(ctx, deleteEndpointSQL, userID, id)
 	switch {
-	case isInvalidTextRepresentation(err):
+	case isUnreadableID(err):
 		return endpoint.ErrNotFound
 	case err != nil:
 		return fmt.Errorf("deleting endpoint: %w", err)
@@ -237,7 +237,7 @@ func (r *EndpointRepository) MarkVerified(ctx context.Context, id, url, token st
 	var marked, exists bool
 	err := r.pool.QueryRow(ctx, markEndpointVerifiedSQL, id, url, token, at).Scan(&marked, &exists)
 	switch {
-	case isInvalidTextRepresentation(err):
+	case isUnreadableID(err):
 		return endpoint.ErrNotFound
 	case err != nil:
 		return fmt.Errorf("marking endpoint verified: %w", err)
@@ -264,9 +264,11 @@ WHERE id = $1`
 // than history. reason must never be a response body — see the migration
 // comment on last_error.
 func (r *EndpointRepository) RecordOutcome(ctx context.Context, id string, ok bool, reason string, at time.Time) error {
-	tag, err := r.pool.Exec(ctx, recordEndpointOutcomeSQL, id, ok, reason, at)
+	// reason is made storable first, which leaves id as the only parameter
+	// Postgres can refuse to read.
+	tag, err := r.pool.Exec(ctx, recordEndpointOutcomeSQL, id, ok, storableText(reason), at)
 	switch {
-	case isInvalidTextRepresentation(err):
+	case isUnreadableID(err):
 		return endpoint.ErrNotFound
 	case err != nil:
 		return fmt.Errorf("recording endpoint outcome: %w", err)

@@ -109,7 +109,7 @@ WHERE user_id = $1 AND id = $2`
 func (r *RoutingRepository) GetDomain(ctx context.Context, userID, id string) (routing.Domain, error) {
 	d, err := scanDomain(r.pool.QueryRow(ctx, getDomainSQL, userID, id))
 	switch {
-	case errors.Is(err, pgx.ErrNoRows), isInvalidTextRepresentation(err):
+	case errors.Is(err, pgx.ErrNoRows), isUnreadableID(err):
 		return routing.Domain{}, routing.ErrNotFound
 	case err != nil:
 		return routing.Domain{}, fmt.Errorf("getting domain: %w", err)
@@ -124,7 +124,7 @@ const deleteDomainSQL = `DELETE FROM domains WHERE user_id = $1 AND id = $2`
 func (r *RoutingRepository) DeleteDomain(ctx context.Context, userID, id string) error {
 	tag, err := r.pool.Exec(ctx, deleteDomainSQL, userID, id)
 	switch {
-	case isInvalidTextRepresentation(err):
+	case isUnreadableID(err):
 		return routing.ErrNotFound
 	case err != nil:
 		return fmt.Errorf("deleting domain: %w", err)
@@ -155,7 +155,7 @@ func (r *RoutingRepository) SetDomainStatus(ctx context.Context, id, status stri
 	switch {
 	case isUniqueViolation(err, "idx_domains_one_verified"):
 		return routing.ErrDomainTaken
-	case isInvalidTextRepresentation(err):
+	case isUnreadableID(err):
 		return routing.ErrNotFound
 	case err != nil:
 		return fmt.Errorf("setting domain status: %w", err)
@@ -233,7 +233,7 @@ func attachEndpoints(ctx context.Context, tx pgx.Tx, addressID, userID string, e
 	for _, id := range endpointIDs {
 		tag, err := tx.Exec(ctx, insertAddressEndpointSQL, addressID, id, userID)
 		switch {
-		case isInvalidTextRepresentation(err):
+		case isUnreadableID(err):
 			return routing.ErrNotFound
 		case err != nil:
 			return fmt.Errorf("attaching endpoint: %w", err)
@@ -291,7 +291,7 @@ func (r *RoutingRepository) CreateAddress(ctx context.Context, userID, domainID 
 	var domainName string
 	err = tx.QueryRow(ctx, domainOwnerNameSQL, domainID, userID).Scan(&domainName)
 	switch {
-	case errors.Is(err, pgx.ErrNoRows), isInvalidTextRepresentation(err):
+	case errors.Is(err, pgx.ErrNoRows), isUnreadableID(err):
 		return routing.Address{}, routing.ErrNotFound
 	case err != nil:
 		return routing.Address{}, fmt.Errorf("checking domain ownership: %w", err)
@@ -353,7 +353,7 @@ func (r *RoutingRepository) ListAddresses(ctx context.Context, userID string, do
 		rows, err = r.pool.Query(ctx, listAddressesByDomainSQL, userID, *domainID)
 	}
 	switch {
-	case isInvalidTextRepresentation(err):
+	case isUnreadableID(err):
 		return nil, routing.ErrNotFound
 	case err != nil:
 		return nil, fmt.Errorf("listing addresses: %w", err)
@@ -374,7 +374,7 @@ func (r *RoutingRepository) ListAddresses(ctx context.Context, userID string, do
 	// the driver, not a property worth depending on.
 	err = rows.Err()
 	switch {
-	case isInvalidTextRepresentation(err):
+	case isUnreadableID(err):
 		return nil, routing.ErrNotFound
 	case err != nil:
 		return nil, fmt.Errorf("listing addresses: %w", err)
@@ -393,7 +393,7 @@ WHERE d.user_id = $1 AND a.id = $2`
 func (r *RoutingRepository) GetAddress(ctx context.Context, userID, id string) (routing.Address, error) {
 	a, err := scanAddress(r.pool.QueryRow(ctx, getAddressSQL, userID, id))
 	switch {
-	case errors.Is(err, pgx.ErrNoRows), isInvalidTextRepresentation(err):
+	case errors.Is(err, pgx.ErrNoRows), isUnreadableID(err):
 		return routing.Address{}, routing.ErrNotFound
 	case err != nil:
 		return routing.Address{}, fmt.Errorf("getting address: %w", err)
@@ -432,7 +432,7 @@ func (r *RoutingRepository) UpdateAddress(ctx context.Context, userID, id string
 
 	tag, err := tx.Exec(ctx, updateAddressSQL, userID, id, emptyIfNil(destinations), enabled, ifVersion)
 	switch {
-	case isInvalidTextRepresentation(err):
+	case isUnreadableID(err):
 		return routing.Address{}, routing.ErrNotFound
 	case err != nil:
 		return routing.Address{}, fmt.Errorf("updating address: %w", err)
@@ -481,7 +481,7 @@ WHERE a.domain_id = d.id AND d.user_id = $1 AND a.id = $2`
 func (r *RoutingRepository) DeleteAddress(ctx context.Context, userID, id string) error {
 	tag, err := r.pool.Exec(ctx, deleteAddressSQL, userID, id)
 	switch {
-	case isInvalidTextRepresentation(err):
+	case isUnreadableID(err):
 		return routing.ErrNotFound
 	case err != nil:
 		return fmt.Errorf("deleting address: %w", err)

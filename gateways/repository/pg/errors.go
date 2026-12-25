@@ -2,6 +2,7 @@ package pg
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -28,25 +29,37 @@ func isUniqueViolation(err error, constraint string) bool {
 	return isPgCode(err, uniqueViolation, constraint)
 }
 
-// isInvalidTextRepresentation reports whether err is Postgres 22P02.
+// isUnreadableID reports whether err is Postgres refusing an id: 22P02 for
+// text that is not a UUID, or 22021 for text it cannot even decode, a NUL or
+// bytes that are not UTF-8.
 //
-// Every id in this schema is a UUID column, so a caller passing a non-UUID
-// string — a path parameter, a ?domain= query value, a JSON field — makes
+// Every id in this schema is a UUID column, so a caller passing anything
+// else — a path parameter, a ?domain= query value, a JSON field — makes
 // Postgres refuse to parse it before the WHERE clause ever runs. Repositories
 // map this to their package's not-found sentinel rather than letting it
 // escape as an infrastructure error: a value that cannot name any row names
 // no row this user owns, and the alternative is a 500 whose log line carries
-// a string an unauthenticated caller chose.
-func isInvalidTextRepresentation(err error) bool {
-	return isPgCode(err, invalidTextRepresentation, "")
+// a string an unauthenticated caller chose. Both codes are needed. Matching
+// 22P02 alone made "not-a-uuid" a 404 and the same id with a NUL in it a 500.
+//
+// Neither code says which parameter was refused, so use it only where an id
+// is the one parameter that can hold such text. Where a statement also takes
+// text the caller chose — a name, an address, a URL — that text must have
+// been validated before it gets here (mailaddr.NormalizeLocalPart, the
+// endpoint and inbox name rules, account.CreateKey) or made storable here
+// (storableText), or a bad value there would be reported as a missing row.
+func isUnreadableID(err error) bool {
+	return isPgCode(err, invalidTextRepresentation, "") || isPgCode(err, characterNotInRepertoire, "")
 }
 
-// isUnreadableID reports whether err is Postgres refusing an id: 22P02 for text
-// that is not a UUID, or 22021 for text it cannot even decode. Use it only
-// where the id is the one parameter that can hold such text, or a bad value
-// elsewhere would be reported as not found.
-func isUnreadableID(err error) bool {
-	return isInvalidTextRepresentation(err) || isPgCode(err, characterNotInRepertoire, "")
+// storableText returns s as Postgres can store it in a text column: without
+// NULs, and with bytes that are not UTF-8 replaced by U+FFFD. It is for
+// diagnostic text this server writes down about something else, such as why
+// a delivery failed, where refusing the write over one byte of the reason
+// would lose the fact being recorded. Never use it on a name or an address:
+// those are refused, not altered.
+func storableText(s string) string {
+	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD")
 }
 
 // isForeignKeyViolation reports whether err is Postgres 23503.

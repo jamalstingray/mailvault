@@ -65,3 +65,30 @@ func TestNormalizeReassemblesNormalisedParts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "me@xn--bcher-kva.example", got)
 }
+
+// A local part is stored and looked up as text. A NUL, or bytes that are
+// not UTF-8, cannot be either: the database refuses them, and a lookup that
+// fails that way looks like the server breaking rather than like an address
+// that does not exist. They are refused here, where every address passes.
+func TestNormalizeLocalPartRejectsWhatCannotBeStoredAsText(t *testing.T) {
+	for name, in := range map[string]string{
+		"a NUL":                    "\x00",
+		"a NUL inside":             "hel\x00lo",
+		"a byte that is not UTF-8": "hel\xfflo",
+		"a truncated sequence":     "hello\xc3",
+	} {
+		_, err := NormalizeLocalPart(in)
+		assert.ErrorIs(t, err, ErrInvalidLocalPart, name)
+
+		_, _, err = Split(in + "@example.com")
+		assert.ErrorIs(t, err, ErrInvalidAddress, "Split: %s", name)
+		_, err = Normalize(in + "@example.com")
+		assert.ErrorIs(t, err, ErrInvalidAddress, "Normalize: %s", name)
+	}
+
+	// Text that is merely unusual is still a local part.
+	for _, in := range []string{"josé", "用户", "o'brien+tag", "tab\there"} {
+		_, err := NormalizeLocalPart(in)
+		assert.NoError(t, err, in)
+	}
+}

@@ -10,5 +10,7 @@ var (
 	ErrEmptyDomain    = errors.New("mailaddr: domain must not be empty")
 	ErrInvalidDomain  = errors.New("mailaddr: invalid domain")
 	ErrEmptyLocalPart = errors.New("mailaddr: local part must not be empty")
-	ErrInvalidAddress = errors.New("mailaddr: invalid address")
+	// ErrInvalidLocalPart: the local part is not text. See NormalizeLocalPart.
+	ErrInvalidLocalPart = errors.New("mailaddr: invalid local part")
+	ErrInvalidAddress   = errors.New("mailaddr: invalid address")
 )
