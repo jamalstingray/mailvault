@@ -750,7 +750,8 @@ mail, direct-to-MX delivery, and scoped API keys are deferred.
 ## Contributing
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the build, the checks CI runs and how
-to send a change.
+to send a change. To report a vulnerability, follow
+[SECURITY.md](SECURITY.md): privately, never in a public issue.
 
 ## License
 

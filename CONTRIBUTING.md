@@ -6,7 +6,7 @@ build it, test it and send a change.
 ## Reporting a vulnerability
 
 Do not report a suspected vulnerability in an issue or a pull request: both
-are public. Report it privately, as `SECURITY.md` describes.
+are public. Report it privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## What you need
 

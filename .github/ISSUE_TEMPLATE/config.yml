@@ -1,0 +1,8 @@
+# Blank issues stay available: there are no issue forms yet. The link below is
+# listed beside them, so that someone about to report a vulnerability in
+# public is shown the private way first.
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/mailvault/mailvault/security/advisories/new
+    about: Do not open a public issue for a vulnerability. Report it privately here, as SECURITY.md describes.
