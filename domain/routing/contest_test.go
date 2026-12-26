@@ -27,6 +27,9 @@ func (m *memRepo) VerifiedDomain(_ context.Context, name string) (Domain, error)
 }
 
 func (m *memRepo) RecordTXTCheck(_ context.Context, id string, present bool, at time.Time) error {
+	if err := m.failRecord[id]; err != nil {
+		return err
+	}
 	d, ok := m.domains[id]
 	if !ok {
 		return ErrNotFound
@@ -103,6 +106,7 @@ func (m *memRepo) DomainsToRecheck(_ context.Context, checkedBefore, now time.Ti
 }
 
 func (m *memRepo) ClaimantWithRecord(_ context.Context, name string, tokens []string) (Domain, error) {
+	m.askedTokens = append(m.askedTokens, tokens)
 	var found []Domain
 	for _, d := range m.domains {
 		if d.Name == name && d.Status != StatusVerified && slices.Contains(tokens, d.VerificationToken) {

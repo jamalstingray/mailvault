@@ -33,6 +33,11 @@ type memRepo struct {
 	// takes effect: what another request, or the recheck job, did between
 	// this request's read and its write.
 	meanwhile map[string]func()
+
+	// askedTokens is every token list ClaimantWithRecord was given.
+	askedTokens [][]string
+	// failRecord makes RecordTXTCheck fail for a domain id.
+	failRecord map[string]error
 }
 
 // interleave runs and forgets what was set to happen before call.

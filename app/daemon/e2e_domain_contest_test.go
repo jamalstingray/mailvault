@@ -239,7 +239,11 @@ func TestEndToEndDomainContest(t *testing.T) {
 	// It takes the record down again and this time does not come back. The
 	// rival asks once; when the window ends the server settles it without
 	// being asked again.
-	dns.publish(txtName, rivalRecord)
+	//
+	// Whoever controls the zone can put anything beside the record. Values
+	// that only look like one, with bytes no token has and a database would
+	// refuse, must not keep the contest from being settled.
+	dns.publish(txtName, rivalRecord, "mailvault-verify=\xff\xfe", "mailvault-verify=a\x00b", "mailvault-verify=")
 	code, _, stderr = rival("domain", "verify", domain)
 	require.Equal(t, 11, code, stderr)
 	status, _, _ = domainRow(t, pool, rivalID)

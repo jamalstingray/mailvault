@@ -2,8 +2,10 @@ package routing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -161,4 +163,69 @@ func TestRecheckDomains_AContestSettledMeanwhileIsNotAnError(t *testing.T) {
 	require.NoError(t, c.uc().RecheckDomains(context.Background()))
 
 	assert.Equal(t, StatusVerified, c.get(t, c.rival).Status)
+}
+
+// The values at a domain's verification name are whatever the zone's owner
+// put there. Only those with the exact shape of a token this server issues
+// are worth asking the repository about; the rest could not be anyone's, and
+// some of them (bytes that are not text) the database would refuse outright.
+func TestRecheckDomains_OnlyValuesShapedLikeATokenAreLookedUp(t *testing.T) {
+	c := newContest(t)
+	until := c.open(t)
+	token := c.rival.VerificationToken
+	c.publish(
+		"mailvault-verify=\xff\xfe",
+		"mailvault-verify=a\x00b",
+		"mailvault-verify=",
+		"mailvault-verify=short",
+		"mailvault-verify="+strings.ToUpper(token),
+		"mailvault-verify="+strings.Repeat("z", len(token)),
+		"mailvault-verify="+token+"0",
+		"v=spf1 -all",
+		"  "+c.rivalRecord+" ", // DNS panels add spaces
+	)
+
+	c.now = until
+	require.NoError(t, c.uc().RecheckDomains(context.Background()))
+
+	require.Len(t, c.m.askedTokens, 1)
+	assert.Equal(t, []string{token}, c.m.askedTokens[0])
+	assert.Equal(t, StatusVerified, c.get(t, c.rival).Status)
+}
+
+// A run looks at many accounts' domains. One that cannot be dealt with, for
+// whatever reason, is left for the next run and reported; the others are
+// still looked at.
+func TestRecheckDomains_OneDomainThatFailsDoesNotStopTheRun(t *testing.T) {
+	c := newContest(t)
+	ctx := context.Background()
+	other, err := c.uc().AddDomain(ctx, "holder", "other.example")
+	require.NoError(t, err)
+	c.dns.records[TXTName("other.example")] = []string{TXTValue(other.VerificationToken)}
+	_, err = c.uc().VerifyDomain(ctx, "holder", other.ID)
+	require.NoError(t, err)
+	require.Less(t, c.holder.ID, other.ID, "the one that fails has to come first for this to show anything")
+
+	c.now = t0.Add(25 * time.Hour)
+	delete(c.dns.records, TXTName("other.example"))
+	c.m.failRecord = map[string]error{c.holder.ID: errors.New("connection reset")}
+
+	err = c.uc().RecheckDomains(ctx)
+
+	require.ErrorContains(t, err, "connection reset")
+	require.ErrorContains(t, err, "1 of 2")
+	assert.NotNil(t, c.get(t, other).TXTMissingSince, "the second domain was still looked at")
+}
+
+// When the run is being shut down there is no point going through the rest.
+func TestRecheckDomains_StopsWhenItsContextEnds(t *testing.T) {
+	c := newContest(t)
+	c.now = t0.Add(25 * time.Hour)
+	c.dns.lookups = 0
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_ = c.uc().RecheckDomains(ctx)
+
+	assert.Zero(t, c.dns.lookups)
 }

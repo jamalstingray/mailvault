@@ -3,6 +3,7 @@ package routing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 )
@@ -29,17 +30,35 @@ const recheckLookupTimeout = 10 * time.Second
 // closes and the holder keeps the domain.
 //
 // A claim whose lookup fails is left as it was and comes up again on the
-// next run. The error returned is the repository's: one that stops the run.
+// next run. So is one the repository fails on: a run goes through the
+// domains of many accounts, and what goes wrong with one of them must not
+// decide whether the others are looked at. Those failures are counted and
+// returned as one error when the run is over.
 func (uc *UseCase) RecheckDomains(ctx context.Context) error {
 	now := uc.now()
 	due, err := uc.repo.DomainsToRecheck(ctx, now.Add(-uc.recheckInterval), now, recheckBatch)
 	if err != nil {
 		return err
 	}
+
+	var (
+		failed  int
+		first   error
+		firstID string
+	)
 	for _, holder := range due {
-		if err := uc.recheck(ctx, holder, now); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if err := uc.recheck(ctx, holder, now); err != nil {
+			if failed == 0 {
+				first, firstID = err, holder.ID
+			}
+			failed++
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("rechecking %d of %d domains failed, the first of them %s: %w", failed, len(due), firstID, first)
 	}
 	return nil
 }

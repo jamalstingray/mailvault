@@ -47,16 +47,37 @@ func published(recs []string, token string) bool {
 	return false
 }
 
-// publishedTokens returns the verification tokens among recs: the values
-// that have the shape of a verification record, whoever's they are.
+// publishedTokens returns the verification tokens among recs, whoever's
+// they are.
+//
+// recs is what the owner of a DNS zone chose to publish, and what comes out
+// of here is handed to the repository to look claims up by. So only a value
+// with the exact shape of a token this server issues gets through. Anything
+// else could not be a claim's token, and need not even be text: a TXT string
+// is bytes, and a database asked to compare a column with bytes that are
+// not valid text answers with an error, not with "no match".
 func publishedTokens(recs []string) []string {
 	var tokens []string
 	for _, r := range recs {
-		if token, ok := strings.CutPrefix(strings.TrimSpace(r), TXTValue("")); ok && token != "" {
+		if token, ok := strings.CutPrefix(strings.TrimSpace(r), TXTValue("")); ok && isToken(token) {
 			tokens = append(tokens, token)
 		}
 	}
 	return tokens
+}
+
+// isToken reports whether s has the shape newVerificationToken gives one:
+// tokenBytes bytes in lower-case hex.
+func isToken(s string) bool {
+	if len(s) != 2*tokenBytes {
+		return false
+	}
+	for i := range len(s) {
+		if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // VerifyDomain looks up the domain's verification TXT record and acts on
