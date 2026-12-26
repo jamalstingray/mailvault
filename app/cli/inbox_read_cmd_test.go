@@ -469,17 +469,25 @@ func isTooManyRequests(err error) bool {
 
 // holdWait takes the account's only wait slot and returns once it is held.
 // release gives it back.
+//
+// The only way to see from outside that the slot is held is to ask for it
+// and be refused, so the helper probes with a wait of its own, and a probe
+// can win the slot from the holder. Two things keep a refusal from meaning
+// anything but "the holder has it". A probe is never cancelled: it runs
+// until the server answers, and the server gives a slot back before it
+// answers, so a probe that has returned holds nothing. And there is one
+// probe at a time, so a probe is never refused by another probe.
 func holdWait(t *testing.T, h *harness, box mailvault.Inbox) (release func()) {
 	t.Helper()
 	c := h.client(t)
-	opts := mailvault.ListInboxMessagesOptions{Wait: 30 * time.Second}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		// The probe below may be holding the slot.
+		hold := mailvault.ListInboxMessagesOptions{Wait: 30 * time.Second}
+		// A probe may be holding the slot.
 		for {
-			if _, err := c.ListInboxMessages(ctx, box.ID, opts); !isTooManyRequests(err) {
+			if _, err := c.ListInboxMessages(ctx, box.ID, hold); !isTooManyRequests(err) {
 				return
 			}
 			time.Sleep(5 * time.Millisecond)
@@ -487,13 +495,22 @@ func holdWait(t *testing.T, h *harness, box mailvault.Inbox) (release func()) {
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 
-	require.Eventually(t, func() bool {
-		probe, stop := context.WithTimeout(context.Background(), 50*time.Millisecond)
-		defer stop()
-		_, err := c.ListInboxMessages(probe, box.ID, opts)
-		return isTooManyRequests(err)
-	}, 10*time.Second, 50*time.Millisecond)
-	return cancel
+	// The shortest wait there is: a probe that wins the slot keeps it this
+	// long. So the holder gets a head start. A probe that still gets there
+	// first is not wrong, only slow.
+	probe := mailvault.ListInboxMessagesOptions{Wait: time.Second}
+	time.Sleep(20 * time.Millisecond)
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		_, err := c.ListInboxMessages(context.Background(), box.ID, probe)
+		if isTooManyRequests(err) {
+			return cancel
+		}
+		require.NoError(t, err)
+		require.True(t, time.Now().Before(deadline), "the holder never took the wait slot")
+		// The probe had the slot and has given it back. Leave it to the
+		// holder, which asks again every few milliseconds.
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 func TestInboxWait_RetriesTooManyRequestsInsideTheBudget(t *testing.T) {

@@ -58,6 +58,31 @@ A test that needs PostgreSQL skips itself under `-short`, so `make test`
 passing says nothing about the repositories or the end-to-end tests: run
 `make test-full` before you open a pull request.
 
+Tests sit beside the code, one file for each thing the package does, named
+for it: in `app/smtpd`, `session_test.go` is the SMTP conversation,
+`listener_test.go` the connection limits and `require_tls_test.go` the TLS
+requirement. A regression test goes in the file of the behaviour it
+protects, in the same commit as the fix. What several of a package's test
+files share (fakes, a server to talk to) is in the one named for the
+package, such as `api_test.go`, or in a `_harness_test.go`.
+
+A test that depends on timing is worth running many times, with the machine
+busy, before it is trusted:
+
+```bash
+go test ./app/cli/ -run TestInboxWait_RetriesTooManyRequestsInsideTheBudget -count=100
+```
+
+A test that fails one time in a few hundred has a cause. Find it before
+changing a deadline: a longer one usually hides the race.
+
+`internal/mailaddr` has fuzz targets. `make test` runs them on their saved
+inputs; to let one search for new ones:
+
+```bash
+go test ./internal/mailaddr -run '^$' -fuzz FuzzNormalizeDomain -fuzztime 1m
+```
+
 ## Where things are
 
 ```
