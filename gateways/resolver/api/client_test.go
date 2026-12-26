@@ -77,7 +77,7 @@ func TestResolve_SuccessDecodesRoute(t *testing.T) {
 }
 
 // TestResolve_DecodesEndpoints pins the other half of the resolve wire
-// contract this task adds: an endpoint's public key, URL, format, id and
+// contract: an endpoint's public key, URL, format, id and
 // encrypt flag all survive the round trip through resolveResponse, and land
 // on the exact forward.Endpoint the poster needs.
 func TestResolve_DecodesEndpoints(t *testing.T) {

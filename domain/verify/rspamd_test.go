@@ -14,7 +14,7 @@ import (
 // rspamdStubServer starts an httptest server that always responds to
 // POST /checkv2 with the given JSON body. It fails the test if the request
 // doesn't land on /checkv2, or if the raw message wasn't streamed as the
-// request body — pinning property 2.
+// request body.
 func rspamdStubServer(t *testing.T, wantRaw []byte, jsonBody string) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +36,7 @@ func rspamdStubServer(t *testing.T, wantRaw []byte, jsonBody string) *httptest.S
 	}))
 }
 
-// TestCheckRspamd_SpamVerdict pins property 2: a "reject" action from
+// TestCheckRspamd_SpamVerdict pins that a "reject" action from
 // rspamd's JSON verdict maps onto RspamdResult with Status = StatusFail, the
 // raw action preserved, and rspamd's own score copied through.
 func TestCheckRspamd_SpamVerdict(t *testing.T) {
@@ -57,7 +57,7 @@ func TestCheckRspamd_SpamVerdict(t *testing.T) {
 	}
 }
 
-// TestCheckRspamd_HamVerdict pins the "no action" side of property 2.
+// TestCheckRspamd_HamVerdict pins the "no action" side of the same mapping.
 func TestCheckRspamd_HamVerdict(t *testing.T) {
 	raw := []byte("From: friend@example.com\r\n\r\nhello")
 	srv := rspamdStubServer(t, raw, `{"score":0.5,"required_score":15.0,"action":"no action"}`)
@@ -73,8 +73,8 @@ func TestCheckRspamd_HamVerdict(t *testing.T) {
 	}
 }
 
-// TestCheckRspamd_ConnectionFailure pins property 3 for a connection that
-// cannot be established at all: it must yield StatusTempError, never an
+// TestCheckRspamd_ConnectionFailure pins the failure rule for a connection
+// that cannot be established at all: it must yield StatusTempError, never an
 // error CheckRspamd panics or crashes on, and never anything that looks like
 // a confident verdict.
 func TestCheckRspamd_ConnectionFailure(t *testing.T) {
@@ -95,7 +95,7 @@ func TestCheckRspamd_ConnectionFailure(t *testing.T) {
 	}
 }
 
-// TestCheckRspamd_Timeout pins property 3 for a slow rspamd: the call must
+// TestCheckRspamd_Timeout pins the same rule for a slow rspamd: the call must
 // yield StatusTempError once ctx's deadline passes, not block forever and
 // not surface a context error as a crash.
 func TestCheckRspamd_Timeout(t *testing.T) {
@@ -124,7 +124,7 @@ func TestCheckRspamd_Timeout(t *testing.T) {
 	}
 }
 
-// TestCheckRspamd_MalformedJSON pins property 3 for a response that isn't
+// TestCheckRspamd_MalformedJSON pins the same rule for a response that isn't
 // valid JSON at all.
 func TestCheckRspamd_MalformedJSON(t *testing.T) {
 	srv := rspamdStubServer(t, nil, `{not json`)
@@ -140,7 +140,7 @@ func TestCheckRspamd_MalformedJSON(t *testing.T) {
 	}
 }
 
-// TestCheckRspamd_NonOKStatus pins property 3 for a non-200 HTTP response
+// TestCheckRspamd_NonOKStatus pins the same rule for a non-200 HTTP response
 // (e.g. rspamd itself erroring, or a misconfigured URL landing on the wrong
 // service entirely).
 func TestCheckRspamd_NonOKStatus(t *testing.T) {
@@ -159,7 +159,7 @@ func TestCheckRspamd_NonOKStatus(t *testing.T) {
 	}
 }
 
-// TestCheckRspamd_ResponseBodyIsBounded pins the review's finding 3: the
+// TestCheckRspamd_ResponseBodyIsBounded pins that the
 // response body read must be bounded (io.LimitReader over
 // rspamdMaxResponseBytes), not merely hoped to be small in practice.
 // RSPAMD_URL is operator configuration rather than attacker input, but a
@@ -196,7 +196,7 @@ func TestCheckRspamd_ResponseBodyIsBounded(t *testing.T) {
 	}
 }
 
-// TestCheckRspamd_ContentQuotingSymbolsNotStored pins property 6: rspamd's
+// TestCheckRspamd_ContentQuotingSymbolsNotStored pins that rspamd's
 // "symbols" map, which quotes matched message content, must not survive into
 // RspamdResult in any form. This is the property most likely to be violated
 // by the "obvious" implementation (json.Unmarshal into a map, or logging the
@@ -253,7 +253,7 @@ func TestCheckRspamd_EmptyURL(t *testing.T) {
 	}
 }
 
-// TestVerify_RspamdURLUnset_NoClientNoCall pins property 1 directly: with
+// TestVerify_RspamdURLUnset_NoClientNoCall pins the opt-in directly: with
 // RspamdURL unset, New must not construct an HTTP client at all (checked via
 // the unexported field — this test lives in the same package precisely so it
 // can), and Verify must never dial out, not just "return an empty result by
@@ -326,7 +326,7 @@ func TestVerify_RspamdURLSet_ClientConstructedAndCalled(t *testing.T) {
 	}
 }
 
-// TestVerify_RspamdTimeoutShorterThanPipeline pins property 4: a slow
+// TestVerify_RspamdTimeoutShorterThanPipeline pins that a slow
 // rspamd must degrade to "no opinion" (StatusTempError, absorbed by Decide's
 // rspamd rule as "no signal") well before cfg.Timeout, the pipeline's own
 // deadline, would have fired — not consume the whole verification budget.
@@ -362,9 +362,9 @@ func TestVerify_RspamdTimeoutShorterThanPipeline(t *testing.T) {
 		t.Errorf("Result.Rspamd.Status = %q, want %q", res.Rspamd.Status, StatusTempError)
 	}
 	// A temp-erroring, optional rspamd must never turn into ActionTempFail
-	// on its own — property 3, pinned again here at the Verify level (not
-	// just Decide's unit tests) because this is the path production
-	// actually calls.
+	// on its own — pinned again here at the Verify level (not just
+	// Decide's unit tests) because this is the path production actually
+	// calls.
 	if res.Action == ActionTempFail {
 		t.Errorf("Action = %q — an rspamd timeout must never defer delivery on its own", res.Action)
 	}

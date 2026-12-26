@@ -30,7 +30,7 @@ const (
 // request. "dev" is what an unstamped build of the CLI reports too.
 const Version = "dev"
 
-// defaultUserAgent names the client and its version, per spec 4.1.
+// defaultUserAgent names the client and its version.
 const defaultUserAgent = "mailvault-go/" + Version
 
 // Client talks to one MailVault API.

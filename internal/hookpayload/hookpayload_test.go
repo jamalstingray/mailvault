@@ -141,7 +141,7 @@ func TestBuild_JSONSplitsMultipartIntoTextHTMLAndAttachments(t *testing.T) {
 }
 
 func TestBuild_JSONNeverLeavesTheBodyOutsideTheObject(t *testing.T) {
-	// The legacy failure this guards against: shipping subject, sender and
+	// The failure this guards against: shipping subject, sender and
 	// recipient in a plaintext envelope around an encrypted body. Here the
 	// whole object is one blob, so the test simply asserts the object is
 	// self-contained and nothing is emitted beside it.

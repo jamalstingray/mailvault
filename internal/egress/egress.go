@@ -45,8 +45,8 @@ type Config struct {
 	AllowInsecure bool
 	// AllowPrivate disables the address screening entirely. It exists so
 	// tests can reach an httptest.Server on 127.0.0.1 without the production
-	// path carrying a test-mode branch, which is how the legacy client ended
-	// up with one. Turning it on in production removes the SSRF defence.
+	// path carrying a test-mode branch. Turning it on in production removes
+	// the SSRF defence.
 	AllowPrivate bool
 	// Timeout bounds one request end to end. Zero means 10s.
 	Timeout time.Duration

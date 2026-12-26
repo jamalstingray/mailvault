@@ -29,8 +29,9 @@ const (
 
 // Status is the outcome of one check. The values are the RFC 7208 §8 /
 // RFC 8601 names, so they can be used directly in an Authentication-Results
-// header and stored verbatim in auth_results, with no mapping table between
-// "what the check decided" and "what gets written down".
+// header and written verbatim into a delivery payload's authentication
+// block, with no mapping table between "what the check decided" and "what
+// gets written down".
 type Status string
 
 const (
@@ -108,8 +109,8 @@ type DNSBLResult struct {
 	Err      string
 }
 
-// RspamdResult is L3's outcome: the optional, external content filter that
-// replaces the deleted content scorer. Unlike the other three
+// RspamdResult is rspamd's outcome: the optional, external content filter.
+// Unlike the other three
 // Result fields, RspamdResult's zero value is meaningful on its own — it is
 // exactly what a message carries when RSPAMD_URL is unset (Status ""
 // matches none of the Status constants Decide checks for), so no separate

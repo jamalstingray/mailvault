@@ -161,11 +161,11 @@ func testConfig() Config {
 //
 // It binds through Listen(cfg) — the same path production uses via
 // Server.Listen — rather than a bare net.Listen, so every test built on this
-// helper exercises the real L0 accept-time controls (rate limit, concurrency
+// helper exercises the real accept-time controls (rate limit, concurrency
 // caps, connection lifetime) with whatever values cfg sets. A bare
 // net.Listen here would leave testConfig()'s RatePerMinute/RateBurst dead on
 // every test that uses this helper — exactly the gap that let a future
-// Server.Serve(someListener) silently drop L0 with no compile error and no
+// Server.Serve(someListener) silently drop them with no compile error and no
 // failing test.
 func startServer(t *testing.T, cfg Config, d Deliverer) string {
 	t.Helper()
@@ -311,7 +311,7 @@ func TestSessionDedupesDistinctCatchAllLocalPartsByAddressID(t *testing.T) {
 }
 
 func TestSessionRejectsAnUnknownRecipientAtRcptTo(t *testing.T) {
-	// The L0 control. Rejecting here — before DATA — is what stops
+	// The first control. Rejecting here — before DATA — is what stops
 	// a dictionary attack from costing bandwidth.
 	fake := &fakeDeliverer{known: map[string]forward.Route{}}
 	addr := startServer(t, testConfig(), fake)
@@ -653,12 +653,12 @@ func TestRejectReasonCoversEverySentinel(t *testing.T) {
 	}
 }
 
-// --- Task 10: wiring the anti-spam pipeline into inbound SMTP ---
+// --- Wiring the anti-spam pipeline into inbound SMTP ---
 //
-// Properties 1-10 from task-10-brief.md. Each test names the property it
-// pins in its own doc comment.
+// Each test names the property it pins in its own doc comment.
 
-// TestVerifyActionAcceptIsDeliveredAndTaggedAccept pins property 1.
+// TestVerifyActionAcceptIsDeliveredAndTaggedAccept pins the accept path: an
+// accepted message is delivered, and its envelope is tagged ActionAccept.
 func TestVerifyActionAcceptIsDeliveredAndTaggedAccept(t *testing.T) {
 	fv := &fakeVerifier{result: verify.Result{Action: verify.ActionAccept}}
 	fd := &fakeDeliverer{known: map[string]forward.Route{
@@ -680,13 +680,13 @@ func TestVerifyActionAcceptIsDeliveredAndTaggedAccept(t *testing.T) {
 	assert.Equal(t, verify.ActionAccept, fd.deliveredEnv[0].Action)
 }
 
-// TestVerifyActionQuarantineIsStillForwarded pins property 2 — the property
-// most likely to be got wrong: quarantine is not a synonym for "drop". A
-// quarantined message must still reach the deliverer, still be forwarded,
-// and be tagged ActionQuarantine (which forward.Deliver turns into an
-// X-MailVault-Action header) rather than rejected or silently dropped. Spec
-// §6.4: an agent waiting on a signup confirmation must never have it
-// silently vanish because a spam filter tagged it.
+// TestVerifyActionQuarantineIsStillForwarded pins the property most likely
+// to be got wrong: quarantine is not a synonym for "drop". A quarantined
+// message must still reach the deliverer, still be forwarded, and be tagged
+// ActionQuarantine (which forward.Deliver turns into an X-MailVault-Action
+// header) rather than rejected or silently dropped: an agent waiting on a
+// signup confirmation must never have it silently vanish because a spam
+// filter tagged it.
 func TestVerifyActionQuarantineIsStillForwarded(t *testing.T) {
 	fv := &fakeVerifier{result: verify.Result{Action: verify.ActionQuarantine, Score: 0.7}}
 	fd := &fakeDeliverer{known: map[string]forward.Route{
@@ -709,7 +709,7 @@ func TestVerifyActionQuarantineIsStillForwarded(t *testing.T) {
 	assert.Equal(t, verify.ActionQuarantine, fd.deliveredEnv[0].Action)
 }
 
-// TestVerifyActionRejectReturns550AndRelaysNothing pins property 3: a
+// TestVerifyActionRejectReturns550AndRelaysNothing pins that a
 // rejected message is refused at DATA and never reaches the deliverer, so
 // nothing is ever relayed onward.
 func TestVerifyActionRejectReturns550AndRelaysNothing(t *testing.T) {
@@ -730,7 +730,7 @@ func TestVerifyActionRejectReturns550AndRelaysNothing(t *testing.T) {
 	assert.Empty(t, delivered, "a rejected message must never reach the deliverer")
 }
 
-// TestVerifyActionTempFailReturns451AndRelaysNothing pins property 4: a
+// TestVerifyActionTempFailReturns451AndRelaysNothing pins that a
 // message the pipeline could not resolve is asked to be retried, and
 // nothing is relayed onward in the meantime.
 func TestVerifyActionTempFailReturns451AndRelaysNothing(t *testing.T) {
@@ -751,14 +751,14 @@ func TestVerifyActionTempFailReturns451AndRelaysNothing(t *testing.T) {
 	assert.Empty(t, delivered, "a tempfailed message must never reach the deliverer")
 }
 
-// TestVerifyHeaderIsHandedToTheDelivererNotPrepended pins the cutover's
-// half of property 5: the session no longer prepends
-// Authentication-Results itself, it hands the header text to the deliverer
-// in forward.Envelope.AuthResultsHeader and forward.Deliver puts it
-// underneath its own Received: line (RFC 5321 §4.4 wants the newest trace
-// field on top). Prepending it here again would leave the relayed message
-// with Authentication-Results ABOVE the Received: field that describes the
-// hop which produced it.
+// TestVerifyHeaderIsHandedToTheDelivererNotPrepended pins where the header
+// is added: the session does not prepend Authentication-Results itself, it
+// hands the header text to the deliverer in
+// forward.Envelope.AuthResultsHeader and forward.Deliver puts it underneath
+// its own Received: line (RFC 5321 §4.4 wants the newest trace field on
+// top). Prepending it here would leave the relayed message with
+// Authentication-Results ABOVE the Received: field that describes the hop
+// which produced it.
 func TestVerifyHeaderIsHandedToTheDelivererNotPrepended(t *testing.T) {
 	fv := &fakeVerifier{result: verify.Result{
 		Action: verify.ActionAccept,
@@ -792,12 +792,12 @@ func TestVerifyHeaderIsHandedToTheDelivererNotPrepended(t *testing.T) {
 // TestVerifyResultIsFlattenedOntoTheEnvelopeForEndpoints pins the other
 // consumer of the same verdict. A `raw` endpoint gets the
 // Authentication-Results header above; a `json` endpoint has only
-// Envelope.Auth, and until the session filled it in every real delivery
-// shipped the documented "authentication" block as
-// {"action":"","spf":{"result":""},...} — while docs/webhooks.md and spec
-// §9 both show it populated. A receiver gating on dmarc.result == "pass"
-// would have seen "" forever: it either rejects all legitimate mail or
-// silently loses the anti-spoofing signal it was told it had.
+// Envelope.Auth, and if the session did not fill it in every real delivery
+// would ship the documented "authentication" block as
+// {"action":"","spf":{"result":""},...} — while docs/webhooks.md shows it
+// populated. A receiver gating on dmarc.result == "pass" would see ""
+// forever: it either rejects all legitimate mail or silently loses the
+// anti-spoofing signal it was told it had.
 //
 // ReceivedAt is pinned here too. forward.post falls back to its own clock
 // when the envelope carries no time, so a payload's received_at looks
@@ -878,9 +878,9 @@ func TestVerifySanitizesAForgedHeaderNamingOurIdentity(t *testing.T) {
 		"no field still claiming our identity may survive")
 }
 
-// TestVerifyEnvelopeCarriesTheActionAndEveryCheckOutcome pins the cutover's
-// half of property 6. There is no stored verdict any more — nothing is
-// stored at all — so the complete shape the pipeline produced travels to
+// TestVerifyEnvelopeCarriesTheActionAndEveryCheckOutcome pins how the
+// verdict travels. There is no stored verdict — nothing is stored at all —
+// so the complete shape the pipeline produced travels to
 // the destination in the Authentication-Results header, and the one field
 // the forwarding path itself acts on (quarantine tagging) travels beside it
 // as forward.Envelope.Action.
@@ -913,7 +913,7 @@ func TestVerifyEnvelopeCarriesTheActionAndEveryCheckOutcome(t *testing.T) {
 	}
 }
 
-// TestVerifyRejectAndTempFailRepliesLeakNothing pins property 7: neither
+// TestVerifyRejectAndTempFailRepliesLeakNothing pins that neither
 // reply names which check failed. Fixed text only, like resolveError/
 // tempFail/permanentFail — a reply that named the failing check would tell a
 // spammer precisely what to fix.
@@ -948,7 +948,7 @@ func TestVerifyRejectAndTempFailRepliesLeakNothing(t *testing.T) {
 	}
 }
 
-// TestVerifyTempFailNeverReadsAsASilentAccept pins property 8: whatever
+// TestVerifyTempFailNeverReadsAsASilentAccept pins that whatever
 // caused the pipeline to hand back ActionTempFail — a DNS timeout, a
 // resolver outage — the SMTP layer must answer 451 and store nothing. It
 // must never fall through to ActionAccept's path just because verification
@@ -974,13 +974,13 @@ func TestVerifyTempFailNeverReadsAsASilentAccept(t *testing.T) {
 	assert.Empty(t, delivered, "a timed-out verification must never silently accept")
 }
 
-// TestVerifyRunsOncePerMessageNotOncePerRecipient pins property 9's ordering
-// half: verification is a per-message decision, run exactly once regardless
-// of how many recipients the message has — never once per recipient, which
-// would be both wasteful (repeated DNS lookups for one message) and
-// incoherent (allowing different recipients to see different verdicts for
-// the identical bytes). This is correct precisely because Rcpt already
-// dedupes recipients by AddressID (Phase 2a).
+// TestVerifyRunsOncePerMessageNotOncePerRecipient pins the ordering of the
+// call site: verification is a per-message decision, run exactly once
+// regardless of how many recipients the message has — never once per
+// recipient, which would be both wasteful (repeated DNS lookups for one
+// message) and incoherent (allowing different recipients to see different
+// verdicts for the identical bytes). This is correct precisely because Rcpt
+// already dedupes recipients by AddressID.
 func TestVerifyRunsOncePerMessageNotOncePerRecipient(t *testing.T) {
 	fv := &fakeVerifier{result: verify.Result{Action: verify.ActionAccept}}
 	fd := &fakeDeliverer{known: map[string]forward.Route{
@@ -1021,7 +1021,7 @@ func TestVerifyRunsOncePerMessageNotOncePerRecipient(t *testing.T) {
 // TestVerifyInputCarriesEnvelopeAndMessage checks the Input assembled for
 // the pipeline: the exact remote IP (unmasked — see rawRemoteIP), the HELO
 // domain, the envelope sender, and the raw message. Supporting detail for
-// property 9/the call-site placement, not a numbered property of its own.
+// the call-site placement.
 func TestVerifyInputCarriesEnvelopeAndMessage(t *testing.T) {
 	fv := &fakeVerifier{result: verify.Result{Action: verify.ActionAccept}}
 	fd := &fakeDeliverer{known: map[string]forward.Route{
@@ -1054,16 +1054,16 @@ func TestVerifyInputCarriesEnvelopeAndMessage(t *testing.T) {
 	assert.True(t, in.RemoteIP.IsLoopback(), "remote IP must be the exact peer address, unmasked; got %v", in.RemoteIP)
 }
 
-// TestVerifyNilVerifierPreservesPhase2aBehaviour and
-// TestVerifyDisabledVerifierStillTagsAccept together pin property 10: both
-// halves of "nil or disabled" must leave every message accepted and tagged
+// TestVerifyNilVerifierAcceptsEveryMessage and
+// TestVerifyDisabledVerifierStillTagsAccept together pin both halves of
+// "nil or disabled": each must leave every message accepted and tagged
 // "accept".
-func TestVerifyNilVerifierPreservesPhase2aBehaviour(t *testing.T) {
+func TestVerifyNilVerifierAcceptsEveryMessage(t *testing.T) {
 	fd := &fakeDeliverer{known: map[string]forward.Route{
 		"hello@example.com": {AddressID: "a1", Destinations: []string{"x@dest.test"}},
 	}}
 	cfg := testConfig()
-	cfg.Verifier = nil // explicit: the default Phase 2a wiring
+	cfg.Verifier = nil // explicit: the default, no pipeline wired
 	addr := startServer(t, cfg, fd)
 
 	require.NoError(t, sendOne(t, addr, "hello@example.com"))
@@ -1102,8 +1102,8 @@ func TestVerifyDisabledVerifierStillTagsAccept(t *testing.T) {
 	assert.Equal(t, verify.ActionAccept, fd.deliveredEnv[0].Action)
 }
 
-// TestVerifyRealVerifierWithEveryCheckDisabledStillTagsAccept is review
-// finding 4: TestVerifyDisabledVerifierStillTagsAccept above is
+// TestVerifyRealVerifierWithEveryCheckDisabledStillTagsAccept covers what
+// TestVerifyDisabledVerifierStillTagsAccept above cannot: that test is
 // scenario-identical to the plain accept test — it never actually
 // constructs a fully-disabled pipeline. The behaviour holds today, but by
 // arithmetic accident: SPF-disabled(+0.1) + DKIM-disabled(+0.2) = a 0.3
@@ -1117,10 +1117,9 @@ func TestVerifyDisabledVerifierStillTagsAccept(t *testing.T) {
 func TestVerifyRealVerifierWithEveryCheckDisabledStillTagsAccept(t *testing.T) {
 	realVerifier := verify.New(verify.Config{
 		// Every check off. &net.Resolver{} is safe to use unstarted here:
-		// domain/verify's own property 3
-		// (TestVerify_DisabledChecksCostNoDNSQuery) guarantees zero DNS
-		// calls when every check is disabled, so this never actually
-		// dials anything.
+		// domain/verify's own TestVerify_DisabledChecksCostNoDNSQuery
+		// guarantees zero DNS calls when every check is disabled, so this
+		// never actually dials anything.
 		EnableSPF: false, EnableDKIM: false, EnableDMARC: false, EnableDNSBL: false,
 		MaxDKIMSignatures: 10,
 		DNSBLRejectAt:     2,
@@ -1147,11 +1146,11 @@ func TestVerifyRealVerifierWithEveryCheckDisabledStillTagsAccept(t *testing.T) {
 	assert.Equal(t, verify.ActionAccept, fd.deliveredEnv[0].Action)
 }
 
-// TestVerifyUnrecognisedActionTempFailsRatherThanAccepting is review finding
-// 5: an Action value the session's switch doesn't recognise — a zero value
-// from some other Verifier implementation, or a future Decide branch that
-// forgets to set one — must never fall through to delivery. This pins the
-// default arm added to that switch.
+// TestVerifyUnrecognisedActionTempFailsRatherThanAccepting pins the default
+// arm of the session's switch: an Action value the switch doesn't recognise
+// — a zero value from some other Verifier implementation, or a future
+// Decide branch that forgets to set one — must never fall through to
+// delivery.
 func TestVerifyUnrecognisedActionTempFailsRatherThanAccepting(t *testing.T) {
 	fv := &fakeVerifier{result: verify.Result{Action: verify.Action("bogus-action-value")}}
 	fd := &fakeDeliverer{known: map[string]forward.Route{
@@ -1279,11 +1278,11 @@ func dialAndGreet(t *testing.T, addr string) net.Conn {
 }
 
 func TestListenRefusesAnIPOverTheRateLimitBeforeAnyGreeting(t *testing.T) {
-	// Property 1. This differs from the old EHLO-time rejection (which sent
-	// the 220 banner, let the client speak EHLO, and only then replied 421):
-	// here the offending peer must get nothing at all, because the check now
-	// happens at Accept, before go-smtp — and therefore before any SMTP
-	// dialogue — ever starts.
+	// This is not an EHLO-time rejection (which would send the 220 banner,
+	// let the client speak EHLO, and only then reply 421): here the
+	// offending peer must get nothing at all, because the check happens at
+	// Accept, before go-smtp — and therefore before any SMTP dialogue — ever
+	// starts.
 	cfg := testConfig()
 	cfg.RatePerMinute = 60
 	cfg.RateBurst = 1
@@ -1301,11 +1300,11 @@ func TestListenRefusesAnIPOverTheRateLimitBeforeAnyGreeting(t *testing.T) {
 }
 
 func TestListenAdmitsUpToMaxConcurrentConnectionsThenRefusesTheNextOne(t *testing.T) {
-	// Property 2. RatePerMinute is disabled so only the concurrency cap is
-	// under test. The first N connections are held open CONCURRENTLY — not
-	// opened and closed in sequence — which is what distinguishes this from
-	// the rate limiter: a sequential test would pass even if only the rate
-	// limiter, not a real concurrency cap, were enforced.
+	// RatePerMinute is disabled so only the concurrency cap is under test.
+	// The first N connections are held open CONCURRENTLY — not opened and
+	// closed in sequence — which is what distinguishes this from the rate
+	// limiter: a sequential test would pass even if only the rate limiter,
+	// not a real concurrency cap, were enforced.
 	cfg := testConfig()
 	cfg.RatePerMinute = 0
 	cfg.MaxConcurrentConnections = 2
@@ -1340,7 +1339,7 @@ func TestListenAdmitsUpToMaxConcurrentConnectionsThenRefusesTheNextOne(t *testin
 }
 
 func TestListenMaxConcurrentConnectionsZeroDisablesTheCap(t *testing.T) {
-	// Property 3.
+	// MaxConcurrentConnections == 0 disables the cap.
 	cfg := testConfig()
 	cfg.RatePerMinute = 0
 	cfg.MaxConcurrentConnections = 0
@@ -1348,7 +1347,7 @@ func TestListenMaxConcurrentConnectionsZeroDisablesTheCap(t *testing.T) {
 	fake := &fakeDeliverer{known: map[string]forward.Route{}}
 	addr := startServer(t, cfg, fake)
 
-	// Comfortably more connections than any earlier property's cap (2), held
+	// Comfortably more connections than any earlier test's cap (2), held
 	// open concurrently, all admitted.
 	const n = 20
 	conns := make([]net.Conn, 0, n)
@@ -1364,14 +1363,14 @@ func TestListenMaxConcurrentConnectionsZeroDisablesTheCap(t *testing.T) {
 }
 
 func TestRateLimiterIsConsultedOnceAtAcceptNotOncePerCommand(t *testing.T) {
-	// Property 6. RateBurst=1 means exactly one connection's worth of budget
-	// exists for this IP. A single connection then issues many commands
-	// (well under session.go's own maxFailedRecipients cap, which would
-	// otherwise confound the result). If the rate limiter were wrongly
-	// consulted per command instead of once at accept, repeated commands on
-	// this one already-admitted connection would risk tripping it and
-	// producing a 421 mid-transaction — which must never happen here, because
-	// the connection already spent its only token getting in.
+	// RateBurst=1 means exactly one connection's worth of budget exists for
+	// this IP. A single connection then issues many commands (well under
+	// session.go's own maxFailedRecipients cap, which would otherwise
+	// confound the result). If the rate limiter were wrongly consulted per
+	// command instead of once at accept, repeated commands on this one
+	// already-admitted connection would risk tripping it and producing a 421
+	// mid-transaction — which must never happen here, because the connection
+	// already spent its only token getting in.
 	cfg := testConfig()
 	cfg.RatePerMinute = 60
 	cfg.RateBurst = 1
@@ -1401,9 +1400,9 @@ func TestRateLimiterIsConsultedOnceAtAcceptNotOncePerCommand(t *testing.T) {
 }
 
 func TestListenCapsConnectionsPerIPButAdmitsADifferentIP(t *testing.T) {
-	// Finding 5 (Task 2 review): MaxConcurrentConnections alone is a single
-	// global budget, so one IP that fills it starves every other sender. This
-	// is the per-source floor beneath that backstop.
+	// MaxConcurrentConnections alone is a single global budget, so one IP
+	// that fills it starves every other sender. This is the per-source floor
+	// beneath that backstop.
 	cfg := testConfig()
 	cfg.RatePerMinute = 0
 	cfg.MaxConcurrentConnections = 0
@@ -1439,12 +1438,12 @@ func TestListenCapsConnectionsPerIPButAdmitsADifferentIP(t *testing.T) {
 }
 
 func TestListenClosesAConnectionOnceItsLifetimeElapses(t *testing.T) {
-	// Finding 5 (Task 2 review): ReadTimeout/WriteTimeout bound each
-	// operation, not the connection, and go-smtp refreshes both on every read
-	// and write — so ReadTimeout alone cannot bound a peer that stays just
-	// inside its window. ReadTimeout is set far longer than
-	// MaxConnectionLifetime here specifically so that if the connection
-	// closes anyway, it can only be MaxConnectionLifetime that did it.
+	// ReadTimeout/WriteTimeout bound each operation, not the connection, and
+	// go-smtp refreshes both on every read and write — so ReadTimeout alone
+	// cannot bound a peer that stays just inside its window. ReadTimeout is
+	// set far longer than MaxConnectionLifetime here specifically so that if
+	// the connection closes anyway, it can only be MaxConnectionLifetime
+	// that did it.
 	cfg := testConfig()
 	cfg.RatePerMinute = 0
 	cfg.ReadTimeout = 5 * time.Second
@@ -1476,11 +1475,10 @@ func TestListenClosesAConnectionOnceItsLifetimeElapses(t *testing.T) {
 }
 
 func TestLimitedListenerLogsAnAcceptTimeRefusal(t *testing.T) {
-	// Finding 1 (Task 2 review): a refused peer gets no SMTP-level diagnostic
-	// (see limitedListener's doc comment for why), so the log line is the
-	// only signal an operator has that mail is being refused at all. This
-	// pins that the line actually gets written, not just that the connection
-	// gets closed.
+	// A refused peer gets no SMTP-level diagnostic (see limitedListener's
+	// doc comment for why), so the log line is the only signal an operator
+	// has that mail is being refused at all. This pins that the line
+	// actually gets written, not just that the connection gets closed.
 	//
 	// Built directly rather than via startServer: New always sets its stored
 	// cfg.Logger from its own log parameter (see New's doc comment on why),
@@ -1543,13 +1541,13 @@ func (b *syncLogBuffer) String() string {
 }
 
 func TestCountingConnDoubleCloseReleasesItsSlotExactlyOnce(t *testing.T) {
-	// Minor 7 (Task 2 review): nothing else in this suite calls Close twice on
-	// an accepted connection, but go-smtp genuinely does — both
-	// smtp.Server.Close and handleConn's own deferred close call Close on
-	// every live connection. Without the CAS guard in countingConn.Close,
-	// this would double-decrement current and silently raise the effective
-	// cap. Exercised directly against limitedListener/countingConn rather
-	// than through a full server, since that is the unit the guard lives on.
+	// Nothing else in this suite calls Close twice on an accepted
+	// connection, but go-smtp genuinely does — both smtp.Server.Close and
+	// handleConn's own deferred close call Close on every live connection.
+	// Without the CAS guard in countingConn.Close, this would
+	// double-decrement current and silently raise the effective cap.
+	// Exercised directly against limitedListener/countingConn rather than
+	// through a full server, since that is the unit the guard lives on.
 	base, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer func() { _ = base.Close() }()
@@ -2068,10 +2066,8 @@ func TestRequireTLS_RepeatedPlaintextMailFromIsAlways530(t *testing.T) {
 	// 25 deliberately exceeds maxFailedRecipients (20). That budget lives in
 	// Rcpt and only counts failed RCPT TOs — a refusal in Mail never touches
 	// it — so this pins that a plaintext MAIL FROM never degrades to 421 no
-	// matter how many times it is retried on one connection. This replaces a
-	// brief test that would have asserted the same thing via failedRcpts,
-	// which Mail's 530 path never increments and so cannot demonstrate
-	// (controller ruling, deploy-split task 2).
+	// matter how many times it is retried on one connection. failedRcpts
+	// cannot demonstrate that: Mail's 530 path never increments it.
 	fake := &fakeDeliverer{known: map[string]forward.Route{}}
 
 	cfg := testConfig()

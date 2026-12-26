@@ -85,17 +85,17 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// 1. no_signature.eml: the base message, never signed. Pins property 3
-	// (StatusNone for a message with no DKIM-Signature header at all).
+	// 1. no_signature.eml: the base message, never signed: StatusNone for a
+	// message with no DKIM-Signature header at all.
 	writeFile(filepath.Join(testdataDir, "no_signature.eml"), []byte(mailString))
 
-	// 2. valid_single.eml: one genuine signature. Pins property 1.
+	// 2. valid_single.eml: one genuine signature, which must verify.
 	validSingle := sign(mailString, alphaDomain, selector, key)
 	writeFile(filepath.Join(testdataDir, "valid_single.eml"), []byte(validSingle))
 
 	// 3. body_modified.eml: the same signed message, with the body changed
 	// after signing. The signature (and its body hash) is left untouched, so
-	// verification must fail on the body hash comparison. Pins property 2.
+	// verification must fail on the body hash comparison.
 	bodyModified := strings.Replace(validSingle, mailBody,
 		mailBody+"This line was added after the message was signed.\r\n", 1)
 	if bodyModified == validSingle {
@@ -105,7 +105,7 @@ func main() {
 
 	// 4. two_signatures.eml: alpha's signature (valid, left alone) plus a
 	// second signature from beta signed on top of it, then corrupted so it
-	// fails to verify. Pins property 4 (mixed valid/invalid signatures).
+	// fails to verify: mixed valid and invalid signatures.
 	twoSigned := sign(validSingle, betaDomain, selector, key)
 	twoSignatures := corruptFirstSignature(twoSigned)
 	writeFile(filepath.Join(testdataDir, "two_signatures.eml"), []byte(twoSignatures))
@@ -113,7 +113,7 @@ func main() {
 	// 5. many_signatures.eml: 15 chained signatures, all for domains not
 	// present in the fake resolver's map, so each verified signature costs
 	// exactly one DNS lookup and fails quickly (no key found) without ever
-	// reaching the cryptographic steps. Pins property 6: with
+	// reaching the cryptographic steps. With
 	// Config.MaxDKIMSignatures = 10, no more than 10 lookups may happen even
 	// though 15 signatures are present.
 	many := mailString

@@ -18,7 +18,7 @@ func dnsblConfig(ipZones, domainZones []string) Config {
 	return cfg
 }
 
-// TestCheckDNSBL_IPv4ListedYieldsFailWithZone pins property 1: an IPv4
+// TestCheckDNSBL_IPv4ListedYieldsFailWithZone pins that an IPv4
 // address listed in one configured zone yields StatusFail, that zone named
 // in Listings, and the query name is the address reversed byte-wise plus
 // the zone — "1.2.3.4" in "zen.spamhaus.org" is
@@ -44,7 +44,7 @@ func TestCheckDNSBL_IPv4ListedYieldsFailWithZone(t *testing.T) {
 	}
 }
 
-// TestCheckDNSBL_IPv6ReversalIsNibbleWise pins property 2: IPv6 reversal is
+// TestCheckDNSBL_IPv6ReversalIsNibbleWise pins that IPv6 reversal is
 // nibble-wise, not byte-wise. The expected query name below is derived
 // independently from RFC 3596 §2.5's worked example (address
 // 4321:0000:0001:0002:0003:0004:0567:89ab reverses, under ip6.arpa, to
@@ -75,7 +75,7 @@ func TestCheckDNSBL_IPv6ReversalIsNibbleWise(t *testing.T) {
 	}
 }
 
-// TestCheckDNSBL_UnlistedYieldsPass pins property 3: an unlisted address
+// TestCheckDNSBL_UnlistedYieldsPass pins that an unlisted address
 // (the fake has no canned answer, so the lookup fails with NXDOMAIN) yields
 // StatusPass with no listings.
 func TestCheckDNSBL_UnlistedYieldsPass(t *testing.T) {
@@ -93,10 +93,10 @@ func TestCheckDNSBL_UnlistedYieldsPass(t *testing.T) {
 	}
 }
 
-// TestCheckDNSBL_MultipleZonesAllListed pins property 4: listings in
-// multiple zones all appear in Listings, so Task 8 can count them. Zone
+// TestCheckDNSBL_MultipleZonesAllListed pins that listings in multiple
+// zones all appear in Listings, so Decide (action.go) can count them. Zone
 // names are deliberately out of alphabetical order in cfg to also exercise
-// the deterministic-sort guarantee the concurrency section requires.
+// the deterministic-sort guarantee concurrent lookups require.
 func TestCheckDNSBL_MultipleZonesAllListed(t *testing.T) {
 	ip := "1.2.3.4"
 	rev := "4.3.2.1"
@@ -119,7 +119,7 @@ func TestCheckDNSBL_MultipleZonesAllListed(t *testing.T) {
 		t.Fatalf("Listings = %v, want %v", got.Listings, want)
 	}
 	if !sort.StringsAreSorted(got.Listings) {
-		t.Fatalf("Listings = %v, not sorted — Task 8/table-driven tests need deterministic order", got.Listings)
+		t.Fatalf("Listings = %v, not sorted — table-driven tests need deterministic order", got.Listings)
 	}
 	for i, z := range want {
 		if got.Listings[i] != z {
@@ -128,8 +128,8 @@ func TestCheckDNSBL_MultipleZonesAllListed(t *testing.T) {
 	}
 }
 
-// TestCheckDNSBL_PrivateOrLoopbackSourceSkipsOnlyIPZones pins property 5 as
-// a *partial* exemption, not a full one: a private or loopback source
+// TestCheckDNSBL_PrivateOrLoopbackSourceSkipsOnlyIPZones pins the exemption
+// as a *partial* one, not a full one: a private or loopback source
 // address is never queried against the IP zones — blocklists never list
 // RFC 1918 / loopback space, and sending that query at all would leak
 // internal topology to the blocklist operator — but the domain-zone check
@@ -213,7 +213,7 @@ func TestCheckDNSBL_PrivateOrLoopbackSourceSkipsOnlyIPZones(t *testing.T) {
 	})
 }
 
-// TestCheckDNSBL_OneZoneDownDoesNotBlockOthers pins property 6: a DNS
+// TestCheckDNSBL_OneZoneDownDoesNotBlockOthers pins that a DNS
 // failure yields StatusTempError, and a lookup failure for one zone does
 // not prevent the others from being consulted. Both zones must be queried
 // (the call counter proves it) even though one of them fails.
@@ -239,12 +239,13 @@ func TestCheckDNSBL_OneZoneDownDoesNotBlockOthers(t *testing.T) {
 }
 
 // TestCheckDNSBL_ListingWinsOverTempErrorFromOtherZone pins the priority
-// this task's implementation chose for mixed results (an explicit design
-// decision, not stated verbatim in the brief): a real listing from one zone
-// must not be masked just because another configured zone is unreachable —
-// otherwise property 6's "does not prevent the others from being
-// consulted" would be worthless in practice, since the useful result (the
-// listing) would be thrown away anyway.
+// for mixed results (an explicit design decision): a real listing from one
+// zone must not be masked just because another configured zone is
+// unreachable — otherwise "a lookup failure for one zone does not prevent
+// the others from being consulted"
+// (TestCheckDNSBL_OneZoneDownDoesNotBlockOthers) would be worthless in
+// practice, since the useful result (the listing) would be thrown away
+// anyway.
 func TestCheckDNSBL_ListingWinsOverTempErrorFromOtherZone(t *testing.T) {
 	rev := "4.3.2.1"
 	f := &fakeResolver{
@@ -266,7 +267,7 @@ func TestCheckDNSBL_ListingWinsOverTempErrorFromOtherZone(t *testing.T) {
 	}
 }
 
-// TestCheckDNSBL_SenderDomainCheckedAgainstDomainZones pins property 7: the
+// TestCheckDNSBL_SenderDomainCheckedAgainstDomainZones pins that the
 // sender's domain is checked against DNSBLDomainZones when configured, and
 // its listings are merged into the same Listings slice as IP-zone hits —
 // with, in this test, no IP zones configured at all, so any listing can only
@@ -293,10 +294,10 @@ func TestCheckDNSBL_SenderDomainCheckedAgainstDomainZones(t *testing.T) {
 	}
 }
 
-// TestCheckDNSBL_DomainZoneFallsBackToHeloWhenNoMailFrom exercises property
-// 7's domain resolution for a bounce (empty MailFrom, legal per Input's
-// doc comment): the domain checked against DNSBLDomainZones falls back to
-// HeloDomain, the same fallback CheckSPF uses (spfDomain).
+// TestCheckDNSBL_DomainZoneFallsBackToHeloWhenNoMailFrom exercises the
+// domain-zone check's domain resolution for a bounce (empty MailFrom, legal
+// per Input's doc comment): the domain checked against DNSBLDomainZones
+// falls back to HeloDomain, the same fallback CheckSPF uses (spfDomain).
 func TestCheckDNSBL_DomainZoneFallsBackToHeloWhenNoMailFrom(t *testing.T) {
 	f := &fakeResolver{
 		ipAddr: map[string][]net.IPAddr{
@@ -320,7 +321,7 @@ func TestCheckDNSBL_DomainZoneFallsBackToHeloWhenNoMailFrom(t *testing.T) {
 	}
 }
 
-// TestCheckDNSBL_EmptyZoneListsDisableCorrespondingLookups pins property 8:
+// TestCheckDNSBL_EmptyZoneListsDisableCorrespondingLookups pins that
 // empty zone lists disable the corresponding lookups entirely, with no DNS
 // queries — checked independently for DNSBLZones and DNSBLDomainZones, and
 // jointly for both empty at once.
@@ -374,17 +375,17 @@ func TestCheckDNSBL_EmptyZoneListsDisableCorrespondingLookups(t *testing.T) {
 	})
 }
 
-// TestCheckDNSBL_ErrorCodeAnswerIsNotAListing pins Finding C1 of the Phase
-// 2b review: a provider's error-code reply (127.255.255.0/24 — Spamhaus ZEN
-// documents 127.255.255.254 explicitly as "query came from a public/open
-// resolver") must NOT be counted as a listing, unlike an ordinary listing
-// answer such as 127.0.0.2. Before the fix, this file discarded the
-// returned address entirely and treated any successful LookupIPAddr as a
-// listing — so this exact reply, the provider refusing to answer at all,
-// silently became "this sender is listed" on every message. This test is
-// deliberately structured so that reverting the address check (treating any
-// err == nil as a listing again) makes it fail: Status must be
-// StatusTempError, not StatusFail, and Listings must be empty.
+// TestCheckDNSBL_ErrorCodeAnswerIsNotAListing pins that a provider's
+// error-code reply (127.255.255.0/24 — Spamhaus ZEN documents
+// 127.255.255.254 explicitly as "query came from a public/open resolver")
+// must NOT be counted as a listing, unlike an ordinary listing
+// answer such as 127.0.0.2. Discarding the returned address and treating
+// any successful LookupIPAddr as a listing would make this exact reply, the
+// provider refusing to answer at all, silently become "this sender is
+// listed" on every message. This test is deliberately structured so that
+// removing the address check (treating any err == nil as a listing) makes
+// it fail: Status must be StatusTempError, not StatusFail, and Listings
+// must be empty.
 func TestCheckDNSBL_ErrorCodeAnswerIsNotAListing(t *testing.T) {
 	f := &fakeResolver{
 		ipAddr: map[string][]net.IPAddr{
@@ -458,9 +459,9 @@ func TestCheckDNSBL_DuplicateZoneNameAcrossIPAndDomainListsIsCompacted(t *testin
 	}
 }
 
-// TestCheckDNSBL_DomainZoneQueryNameIsNormalised pins Finding M2 of the
-// Phase 2b review: the domain-zone query name must be normalised the same
-// way aligned() (dmarc.go) normalises a domain before comparing — lowercase,
+// TestCheckDNSBL_DomainZoneQueryNameIsNormalised pins that the domain-zone
+// query name must be normalised the same way aligned() (dmarc.go)
+// normalises a domain before comparing — lowercase,
 // trailing dot trimmed. Without it, "MAIL FROM:<a@EXAMPLE.COM.>" builds the
 // query name "EXAMPLE.COM..dbl.zone" (an empty label from the untrimmed
 // dot), which can never match a real record. The fake's canned answer is
@@ -488,7 +489,7 @@ func TestCheckDNSBL_DomainZoneQueryNameIsNormalised(t *testing.T) {
 	}
 }
 
-// TestCheckDNSBL_DisabledYieldsNoneWithNoQuery pins property 9:
+// TestCheckDNSBL_DisabledYieldsNoneWithNoQuery pins that
 // Config.EnableDNSBL == false yields StatusNone with no DNS query at all,
 // even when zones are configured and the source address would otherwise be
 // queried.

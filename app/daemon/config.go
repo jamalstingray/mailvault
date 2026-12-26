@@ -1,5 +1,5 @@
 // Package daemon wires and runs the MailVault server process, which hosts both
-// the HTTP API and (from Phase 2) the SMTP listener in a single binary.
+// the HTTP API and the SMTP listener in a single binary.
 package daemon
 
 import (
@@ -130,7 +130,7 @@ type Config struct {
 
 	// DatabaseURL is a libpq/pgx connection string. Required by every role
 	// that serves the API; the smtp role never opens a pool and must not be
-	// given one (spec §3: the internet-facing pod holds no credentials).
+	// given one: the internet-facing process holds no credentials.
 	DatabaseURL string `conf:"env:DATABASE_URL,default:postgres://postgres:postgres@localhost:5432/mailvault?sslmode=disable"`
 
 	// DatabaseMigrate applies the embedded migrations at startup. It defaults
@@ -177,12 +177,12 @@ type Config struct {
 	SMTPReadTimeout     time.Duration `conf:"env:SMTP_READ_TIMEOUT,default:60s"`
 	SMTPWriteTimeout    time.Duration `conf:"env:SMTP_WRITE_TIMEOUT,default:60s"`
 
-	// SMTPRatePerMinute and SMTPRateBurst are the L0 per-IP connection limit.
+	// SMTPRatePerMinute and SMTPRateBurst are the per-IP connection rate limit.
 	// Zero disables it.
 	SMTPRatePerMinute int `conf:"env:SMTP_RATE_PER_MINUTE,default:60"`
 	SMTPRateBurst     int `conf:"env:SMTP_RATE_BURST,default:20"`
 
-	// SMTPMaxConcurrentConnections is the L0 global concurrency cap: the
+	// SMTPMaxConcurrentConnections is the global concurrency cap: the
 	// maximum number of SMTP connections open at once, across all source
 	// IPs. Zero disables it. It exists alongside the per-IP rate limit
 	// above because that limit bounds admission *rate*, not how long an
@@ -220,7 +220,7 @@ type Config struct {
 	// gateways/depositor.
 	SMTPMaxConcurrentConnections int `conf:"env:SMTP_MAX_CONCURRENT_CONNECTIONS,default:10"`
 
-	// SMTPMaxConnectionsPerIP is the L0 per-IP concurrency cap: the maximum
+	// SMTPMaxConnectionsPerIP is the per-IP concurrency cap: the maximum
 	// number of connections a single source IP may hold open at once,
 	// bucketed the same way as the rate limiter (IPv6 masked to its /64).
 	// Zero disables it. Without this, SMTPMaxConcurrentConnections alone is a
@@ -314,7 +314,7 @@ type Config struct {
 	VerifyDNSResolver string `conf:"env:VERIFY_DNS_RESOLVER"`
 
 	// VerifyRspamdURL is the base URL of an rspamd instance (e.g.
-	// "http://127.0.0.1:11334"). Empty (the default) disables L3 entirely:
+	// "http://127.0.0.1:11334"). Empty (the default) disables it entirely:
 	// no HTTP client is ever constructed and rspamd is never called, so a
 	// fresh single-binary deployment runs on authentication and reputation
 	// alone — this is the only switch controlling it, unlike
@@ -1029,7 +1029,7 @@ func (c *Config) egressConfig() egress.Config {
 }
 
 // validateRole checks ROLE and the four settings that only mean anything
-// once a deployment is split (spec §4's validation matrix). It is separate
+// once a deployment is split. It is separate
 // from Validate purely so neither function becomes a wall.
 func (c *Config) validateRole() error {
 	switch c.role() {
@@ -1125,7 +1125,7 @@ func (c *Config) validateRole() error {
 // RequireTLS is the one field that is not a straight copy: it is projected
 // as SMTPRequireTLS AND a TLS mode that actually offers TLS. app/smtpd.New
 // rejects "require TLS with TLSMode off" unconditionally and has no notion
-// of environment, while spec §4 tolerates exactly that pair in development,
+// of environment, while Validate tolerates exactly that pair in development,
 // where it must degrade to a warning with enforcement inert. Reconciling the
 // two here is what lets both be true: the daemon simply never hands smtpd a
 // combination it would refuse.

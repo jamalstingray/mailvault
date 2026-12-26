@@ -10,8 +10,8 @@ import (
 )
 
 // fakeResolver is the DNS test double shared by every check's tests in this
-// package. Tasks 4-7 each add their own *_test.go file under package verify
-// (not verify_test) precisely so they can see this unexported type without
+// package. Each check has its own *_test.go file under package verify
+// (not verify_test) precisely so it can see this unexported type without
 // four near-identical fakes drifting apart.
 //
 // It answers from canned maps keyed by query name — the same keys a real
@@ -23,15 +23,14 @@ import (
 //   - a name listed in tempFail is a transient failure: Temporary() is true.
 //   - a name listed in refused is a resolver-level refusal (REFUSED, NOTIMP,
 //     FORMERR): neither IsNotFound nor Temporary is set — the shape a real
-//     *net.DNSError takes for these RCODEs, which is why Task 6's DMARC/DKIM
+//     *net.DNSError takes for these RCODEs, which is why the DMARC/DKIM
 //     DNS-failure classification (wrapDNSErr) has to recognise it explicitly
 //     rather than relying on Temporary() alone.
 //
-// That distinction is the whole point (see plan-context.md and the task
-// brief): several later properties require telling "this domain published
-// no SPF record" apart from "the resolver could not be reached", because
-// treating a DNS outage as a forgery would turn an infrastructure problem
-// into a false spam verdict.
+// That distinction is the whole point: the checks have to tell "this domain
+// published no SPF record" apart from "the resolver could not be reached",
+// because treating a DNS outage as a forgery would turn an infrastructure
+// problem into a false spam verdict.
 type fakeResolver struct {
 	txt    map[string][]string
 	mx     map[string][]*net.MX
@@ -56,17 +55,17 @@ type fakeResolver struct {
 	refused map[string]bool
 
 	// calls counts every Lookup* invocation, across all four methods, so a
-	// test can assert a DNS-lookup budget was respected (e.g. Task 4's SPF
-	// 10-lookup limit, Task 5's MaxDKIMSignatures cap). It is an
+	// test can assert a DNS-lookup budget was respected (e.g. SPF's
+	// 10-lookup limit, DKIM's MaxDKIMSignatures cap). It is an
 	// atomic.Int64 rather than a plain int guarded by a mutex because SPF
 	// and DNSBL checks may issue lookups concurrently.
 	calls atomic.Int64
 }
 
 // var _ Resolver = (*fakeResolver)(nil) pins the fake to the same contract
-// production passes a *net.Resolver through: if a later task changes the
+// production passes a *net.Resolver through: if a later change takes the
 // fake's method set out of step with Resolver, this fails to compile instead
-// of failing four tasks' tests with a confusing error.
+// of failing four checks' tests with a confusing error.
 var _ Resolver = (*fakeResolver)(nil)
 
 func (f *fakeResolver) LookupTXT(_ context.Context, name string) ([]string, error) {
@@ -169,10 +168,11 @@ func refusedDNSError(name string) *net.DNSError {
 	}
 }
 
-// TestNetResolverSatisfiesResolverInterface is the smoke test for property 2,
-// alongside the compile-time assertion in resolver.go. It only assigns and
-// asserts the concrete type back out — never calls a method — because this
-// package's tests must never touch the network.
+// TestNetResolverSatisfiesResolverInterface is the smoke test that
+// *net.Resolver satisfies Resolver, alongside the compile-time assertion in
+// resolver.go. It only assigns and asserts the concrete type back out —
+// never calls a method — because this package's tests must never touch the
+// network.
 func TestNetResolverSatisfiesResolverInterface(t *testing.T) {
 	nr := &net.Resolver{}
 	var r Resolver = nr
@@ -181,7 +181,7 @@ func TestNetResolverSatisfiesResolverInterface(t *testing.T) {
 	}
 }
 
-// TestFakeResolverReturnsCannedAnswers exercises property 3's first
+// TestFakeResolverReturnsCannedAnswers exercises the fake's first
 // behaviour — a canned answer keyed by query name — for all four Lookup*
 // methods, checking the actual returned records rather than just the
 // absence of an error.
@@ -215,7 +215,7 @@ func TestFakeResolverReturnsCannedAnswers(t *testing.T) {
 	}
 }
 
-// TestFakeResolverUnknownNameIsNotFound exercises property 3's second
+// TestFakeResolverUnknownNameIsNotFound exercises the fake's second
 // behaviour, for all four Lookup* methods: a name absent from the canned
 // map fails with a *net.DNSError carrying IsNotFound, never a generic error
 // a caller would have to string-match to interpret.
@@ -250,7 +250,7 @@ func TestFakeResolverUnknownNameIsNotFound(t *testing.T) {
 	}
 }
 
-// TestFakeResolverTempFailNameIsTemporary exercises property 3's third
+// TestFakeResolverTempFailNameIsTemporary exercises the fake's third
 // behaviour: a name listed in tempFail fails with a temporary error — the
 // signal that keeps a resolver outage from being mistaken for "no record" —
 // regardless of which Lookup* method is asked, and regardless of whether a
@@ -290,9 +290,9 @@ func TestFakeResolverTempFailNameIsTemporary(t *testing.T) {
 	}
 }
 
-// TestFakeResolverCountsCalls pins the call counter that Task 4 (SPF's
-// lookup-budget property) and Task 5 (DKIM's MaxDKIMSignatures property)
-// both assert against.
+// TestFakeResolverCountsCalls pins the call counter that the SPF tests
+// (the lookup budget) and the DKIM tests (the MaxDKIMSignatures cap) both
+// assert against.
 func TestFakeResolverCountsCalls(t *testing.T) {
 	f := &fakeResolver{txt: map[string][]string{"a.": {"x"}}}
 	ctx := context.Background()
@@ -314,7 +314,7 @@ func TestFakeResolverCountsCalls(t *testing.T) {
 // TestFakeResolverCallCountIsRaceSafe exercises the fake under concurrent
 // use with go test -race: SPF and DNSBL checks may issue lookups from
 // multiple goroutines, and a fake that data-races on its own call counter
-// would make every later task's -race run flaky for a reason that has
+// would make every check's -race run flaky for a reason that has
 // nothing to do with the code under test.
 func TestFakeResolverCallCountIsRaceSafe(t *testing.T) {
 	f := &fakeResolver{txt: map[string][]string{"a.": {"x"}}}

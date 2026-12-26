@@ -27,7 +27,7 @@ type Config struct {
 	MaxDKIMSignatures int
 
 	// QuarantineAt and RejectAt are the score thresholds used only when DMARC
-	// publishes no enforcing policy. See Task 8.
+	// publishes no enforcing policy. See Decide.
 	QuarantineAt float64
 	RejectAt     float64
 
@@ -39,7 +39,7 @@ type Config struct {
 	Timeout time.Duration
 
 	// RspamdURL is the base URL of an rspamd instance (e.g.
-	// "http://127.0.0.1:11334"). Empty (the default) means L3 is disabled:
+	// "http://127.0.0.1:11334"). Empty (the default) means rspamd is off:
 	// no HTTP client is ever constructed and CheckRspamd is never called, so
 	// a fresh single-binary deployment runs on authentication and reputation
 	// alone. Setting it is the only way to opt into content-aware
@@ -70,8 +70,8 @@ func DefaultConfig() Config {
 		// including Spamhaus, restrict free public use for commercial
 		// senders), not something this package should bake in as a compiled-
 		// in default. With EnableDNSBL true and no zones configured, the
-		// check runs and costs nothing (Task 7 property 8) until an operator
-		// opts into specific zones.
+		// check runs and costs nothing — no DNS query is made — until an
+		// operator opts into specific zones.
 		DNSBLRejectAt: 2,
 
 		// go-msgauth treats zero as "unlimited", turning a message with
@@ -85,12 +85,12 @@ func DefaultConfig() Config {
 
 		// A fresh deployment has not yet seen its own traffic patterns, so a
 		// published DMARC p=reject is honoured as a quarantine, not a bounce,
-		// until an operator explicitly opts in (Task 8, rules 4-5).
+		// until an operator explicitly opts in (Decide, rules 5 and 6).
 		RejectOnPolicy: false,
 
 		Timeout: 10 * time.Second,
 
-		// RspamdURL empty is the default: L3 is opt-in (see its own doc
+		// RspamdURL empty is the default: rspamd is opt-in (see its own doc
 		// comment above), not something a fresh deployment gets by default.
 		RspamdURL: "",
 

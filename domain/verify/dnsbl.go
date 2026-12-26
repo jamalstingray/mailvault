@@ -13,18 +13,14 @@ import (
 
 // CheckDNSBL queries DNS blocklists for the connecting IP address and,
 // separately, for the sender's domain — two independently-configurable
-// lookups (property 8) that share one result. This is L1 (reputation) in
-// spec §6.2.
+// lookups that share one result. This is the pipeline's reputation check.
 //
-// Only the DNSBL lookup itself is carried over from legacy reputation.go.
-// That file's checkDomainAge did not check domain age: it was MX presence,
-// a count of A records, and a hardcoded suspicious-TLD list (.tk .ml .ga
-// .cf .bit .onion), and its own comment admitted it was a placeholder. The
-// Freenom TLDs in that list stopped being freely registrable in 2023-24,
-// and .onion cannot reach an SMTP server at all, so none of that heuristic
-// is reimplemented here — by explicit decision, not by oversight. If a
-// change to this file starts looking like a TLD list or an MX-presence
-// score, that is a sign something has gone wrong.
+// Reputation here means blocklists and nothing else, by explicit decision:
+// no "domain age" guess from MX presence or A-record counts, and no list of
+// suspicious TLDs. Such lists age badly (the Freenom TLDs stopped being
+// freely registrable in 2023-24) and assert nothing a blocklist does not
+// assert better. If a change to this file starts looking like a TLD list or
+// an MX-presence score, that is a sign something has gone wrong.
 //
 // Zones are queried concurrently: several blocklists at ~100ms of network
 // latency each would otherwise make DNSBL the slowest stage of the
@@ -65,7 +61,7 @@ func CheckDNSBL(ctx context.Context, r Resolver, cfg Config, in Input) DNSBLResu
 	// IP-zone exemption above is applied there is nothing left to query
 	// regardless. That is "did not run" (StatusNone), the same as the
 	// disabled case, not the trivial "ran, found nothing" StatusPass an
-	// empty configuration gets under property 8 — the difference being
+	// empty configuration gets — the difference being
 	// that here a real IP-zone query was suppressed for this input
 	// specifically, rather than never having been configured.
 	if privateSource && len(cfg.DNSBLDomainZones) == 0 {
@@ -101,7 +97,7 @@ func CheckDNSBL(ctx context.Context, r Resolver, cfg Config, in Input) DNSBLResu
 		// it, "MAIL FROM:<a@EXAMPLE.COM.>" builds the query name
 		// "EXAMPLE.COM..dbl.zone" (an empty label from the untrimmed dot),
 		// which can never match a real record: silent under-blocking, not
-		// a crash (Finding M2, Phase 2b review).
+		// a crash.
 		if domain := strings.ToLower(strings.TrimSuffix(spfDomain(in.MailFrom, in.HeloDomain), ".")); domain != "" {
 			for _, zone := range cfg.DNSBLDomainZones {
 				jobs = append(jobs, job{zone: zone, name: domain + "." + zone})
@@ -112,7 +108,7 @@ func CheckDNSBL(ctx context.Context, r Resolver, cfg Config, in Input) DNSBLResu
 	// Empty (or unusable — no RemoteIP, no resolvable domain) zone lists, or
 	// a private/loopback source whose IP-zone jobs were exempted above
 	// while domain zones happened to resolve to nothing, leave nothing to
-	// look up: property 8 requires zero DNS queries in that case. With
+	// look up, and zero DNS queries are made in that case. With
 	// nothing queried there is also nothing listed, so the result is a
 	// (trivial) pass, not StatusNone — StatusNone is reserved for "this
 	// check did not run at all" (disabled, or the private-source-with-no-
@@ -151,12 +147,12 @@ func CheckDNSBL(ctx context.Context, r Resolver, cfg Config, in Input) DNSBLResu
 			// LookupIPAddr is the method that shape belongs to, not
 			// LookupTXT (some lists also carry a TXT explanation, but the
 			// listing itself is the A record). The returned addresses are
-			// captured (not discarded, as this file used to) because
+			// captured, not discarded, because
 			// *which* addresses came back is the whole signal — see
 			// classifyDNSBLAnswer below.
 			addrs, err := r.LookupIPAddr(ctx, j.name)
 
-			// wrapDNSErr (dmarc.go, added in Task 6) is the shared
+			// wrapDNSErr (dmarc.go) is the shared
 			// DNS-failure classifier: it promotes REFUSED/NOTIMP/FORMERR
 			// answers and a canceled/expired context — none of which Go
 			// marks Temporary() on their own — into a recognisable
@@ -175,7 +171,7 @@ func CheckDNSBL(ctx context.Context, r Resolver, cfg Config, in Input) DNSBLResu
 					listings = append(listings, j.zone)
 					mu.Unlock()
 				case dnsblErrorCode:
-					// Finding C1, Phase 2b review: a provider's own
+					// A provider's own
 					// error-code reply (Spamhaus ZEN's 127.255.255.254/
 					// .252/.255, and the 127.255.255.0/24 block generally)
 					// means the query itself was refused — rate-limited,
@@ -241,9 +237,9 @@ func CheckDNSBL(ctx context.Context, r Resolver, cfg Config, in Input) DNSBLResu
 	// A listing is a positive, high-confidence signal even when some other
 	// configured zone was unreachable, so it takes priority over a temp
 	// error from a different zone: one blocklist being down must not mask
-	// a real hit from another, or property 6's "does not prevent the
-	// others from being consulted" would be worthless in practice — the one
-	// finding worth having would be thrown away anyway.
+	// a real hit from another, or consulting every zone independently
+	// would be worthless in practice — the one finding worth having would
+	// be thrown away anyway.
 	if len(listings) > 0 {
 		return DNSBLResult{Status: StatusFail, Listings: listings}
 	}
@@ -255,8 +251,7 @@ func CheckDNSBL(ctx context.Context, r Resolver, cfg Config, in Input) DNSBLResu
 
 // dnsblAnswerKind classifies what a successful (err == nil) LookupIPAddr
 // answer for a DNSBL query means, per RFC 5782 §2.1 — see
-// classifyDNSBLAnswer's doc comment for the reasoning (Finding C1, Phase 2b
-// review).
+// classifyDNSBLAnswer's doc comment for the reasoning.
 type dnsblAnswerKind int
 
 const (
@@ -276,19 +271,19 @@ const (
 // classifyDNSBLAnswer applies dnsblAnswerKind's rules to one query's
 // results.
 //
-// RFC 5782 §2.1 defines a listing as an A record in 127.0.0.0/8. This file
-// used to treat ANY successful LookupIPAddr as a listing, discarding the
-// addresses entirely — but every major DNSBL provider reserves part of that
+// RFC 5782 §2.1 defines a listing as an A record in 127.0.0.0/8. Treating
+// ANY successful LookupIPAddr as a listing, without looking at the
+// addresses, is wrong: every major DNSBL provider reserves part of that
 // same /8 for error replies, not listings: Spamhaus ZEN returns
 // 127.255.255.254 for "query came from a public/open resolver",
 // 127.255.255.252 for "unauthorised resolver", and 127.255.255.255 for
 // "excessive queries — you are blocked". A deployment querying ZEN through a
-// public resolver (a combination the config surface invites and
-// Config.Validate accepts) got 127.255.255.254 for every single query under
-// the old code — two configured zones meant two "listings" on every
-// message, tripping rule 1's unconditional hard reject on every piece of
-// inbound mail, silently, on a configuration that looked valid and logged
-// as healthy. That was Finding C1 of the Phase 2b review.
+// public resolver (a combination the configuration accepts) gets
+// 127.255.255.254 for every single query. Counted as listings, two
+// configured zones would mean two "listings" on every message, tripping
+// Decide's rule 1 and its unconditional hard reject on every piece of
+// inbound mail, silently, on a configuration that looks valid and logs as
+// healthy.
 //
 // An address outside 127.0.0.0/8 entirely (an IPv6 AAAA, or an IPv4 address
 // elsewhere) is not a listing either — RFC 5782 assigns it no meaning as

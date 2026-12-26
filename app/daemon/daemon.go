@@ -256,8 +256,9 @@ type deps struct {
 	// i.e. that build actually wires a real anti-spam pipeline into
 	// production, not just that the values Config.verifyConfig/dnsResolver
 	// project in isolation look right. Without this, the single line that
-	// makes Task 10 live in production (smtpCfg.Verifier = verify.New(...)
-	// in build, below) had no test that failed if it were deleted.
+	// turns verification on in production (m.cfg.Verifier =
+	// verify.New(...), in buildMail) would have no test that failed if it
+	// were deleted.
 	smtpCfg smtpd.Config
 	// relay is the forward.Relay build wired into the forwarding use case,
 	// kept for exactly the same reason as smtpCfg above: without it, deleting

@@ -17,7 +17,7 @@ type bucket struct {
 	last   time.Time
 }
 
-// limiter is the L0 per-IP connection control: a single host may open `burst`
+// limiter is the per-IP connection rate limit: a single host may open `burst`
 // sessions immediately, then one more per refill interval.
 //
 // Rate limiting by source IP is the cheapest filter in the pipeline

@@ -120,8 +120,8 @@ func setFlag(name string) func(*globals) {
 }
 
 // The next three tests drive globals.client() directly rather than through a
-// command. Every command that calls it is added in Tasks 7-9, but the rules it
-// enforces belong to this task, so they are tested where they live.
+// command. The rules it enforces are its own, whichever command calls it, so
+// they are tested where they live.
 
 func TestClient_MissingAPIURLIsAUsageError(t *testing.T) {
 	_, err := newTestGlobals(t, "", "").client()
@@ -454,7 +454,7 @@ func TestRootCmd_ReportsExplicitlySetFlags(t *testing.T) {
 	assert.False(t, g.flagChanged("api-url"))
 }
 
-// TestExecute_ArgumentCountViolationsAreUsageErrors covers spec 5.6: a
+// TestExecute_ArgumentCountViolationsAreUsageErrors covers one rule: a
 // command rejected before anything was sent exits 2, whether the complaint
 // came from a flag or from cobra's positional-argument validator.
 func TestExecute_ArgumentCountViolationsAreUsageErrors(t *testing.T) {
@@ -520,7 +520,7 @@ func TestErrorMessageFor(t *testing.T) {
 }
 
 // TestExecute_JSONErrorEnvelopeCarriesTheAPIMessage checks the rendered
-// envelope, not just the helper: spec 5.5 documents
+// envelope, not just the helper: the envelope is
 // {"error":"<code>","message":"<message>"}, and the message is the server's
 // own rather than a restatement of the code and status.
 func TestExecute_JSONErrorEnvelopeCarriesTheAPIMessage(t *testing.T) {

@@ -1239,7 +1239,7 @@ func TestAddresses_PutAndDelete(t *testing.T) {
 	assert.Equal(t, "not_found", body["error"])
 }
 
-// TestAddresses_EndpointIDsRoundTrip pins the wiring this task exists for:
+// TestAddresses_EndpointIDsRoundTrip pins the wiring of endpoint_ids:
 // endpoint_ids sent in the request body must reach the use case and come
 // back out in the response, on both create and update. fakeRouting stores
 // exactly what it is given, so this fails the moment the handler stops
@@ -1394,9 +1394,10 @@ func TestInternalResolve_NotMountedWithoutToken(t *testing.T) {
 }
 
 func TestInternalResolve_NotMountedWithoutResolver(t *testing.T) {
-	// A token is configured but the resolver is a literal nil: the daemon is
-	// in exactly this state until Task 5 wires a resolver in, and the route
-	// must stay unmounted rather than panic on a nil resolver at request time.
+	// A token is configured but the resolver is a literal nil: a caller that
+	// builds the API without a resolver is in exactly this state, and the
+	// route must stay unmounted rather than panic on a nil resolver at
+	// request time.
 	ts := newTestServerNoResolver(t, Config{InternalToken: testInternalToken})
 
 	status, body := ts.do(t, http.MethodGet, "/internal/v1/resolve?domain=example.test&local_part=hello", "", nil)
@@ -1540,8 +1541,8 @@ func TestInternalResolve_InternalTokenIsRejectedOnPublicRoutes(t *testing.T) {
 	assert.Equal(t, "unauthorized", body["error"])
 }
 
-// TestInternalResolve_IncludesVerifiedEndpointsAndOmitsVerifyToken is the
-// wire-shape half of Task 10: resolve must carry an endpoint's public key,
+// TestInternalResolve_IncludesVerifiedEndpointsAndOmitsVerifyToken pins the
+// wire shape of an endpoint: resolve must carry an endpoint's public key,
 // URL, format and id — everything a POST needs — and nothing a compromised
 // smtp pod could use to re-verify an endpoint or enumerate a user's estate.
 // forward.Endpoint has no field for the verification token at all, so the
@@ -1800,7 +1801,7 @@ func TestDomains_DNSOmitsTheMXHostWhenNotConfigured(t *testing.T) {
 // --- endpoints ---------------------------------------------------------------
 
 // TestEndpoints_Lifecycle exercises create, list, verify, delete and the
-// 404-after-delete, and pins the one property this whole task exists for:
+// 404-after-delete, and pins the one property that matters most here:
 // verify_token must never appear on the wire, at any level, for any request.
 func TestEndpoints_Lifecycle(t *testing.T) {
 	ts := newTestServer(t, Config{})
@@ -1878,8 +1879,8 @@ func TestEndpoints_RejectBadInput(t *testing.T) {
 // that simply does not mention encrypt would decode to false, the use case
 // would clear the stored age recipient ("never store a key we will not
 // use"), and the endpoint would start receiving customer mail in the clear
-// with a 200 in reply. Spec §10: unencrypted delivery must never be
-// selected implicitly by the absence of a key.
+// with a 200 in reply. Unencrypted delivery must never be selected
+// implicitly by the absence of a key.
 func TestEndpoints_UpdateRequiresEncryptExplicitly(t *testing.T) {
 	ts := newTestServer(t, Config{})
 	key := ts.registerUser(t, "patch@example.test")
@@ -1938,8 +1939,8 @@ func TestEndpoints_AreScopedToTheirOwner(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, status)
 }
 
-// TestEndpoints_VerifyFailureReturnsTheChallengeTextButNeverLogsIt is the
-// carried-over requirement from Task 7: Verify's failure text — which can
+// TestEndpoints_VerifyFailureReturnsTheChallengeTextButNeverLogsIt pins both
+// halves of one requirement: Verify's failure text — which can
 // legitimately embed the endpoint's own URL — must reach the operator who
 // asked, and must never reach the server log.
 func TestEndpoints_VerifyFailureReturnsTheChallengeTextButNeverLogsIt(t *testing.T) {

@@ -259,7 +259,7 @@ func TestDo_OversizedBodyIsAnError(t *testing.T) {
 	assert.Nil(t, out, "an oversized body must not be decoded into out")
 }
 
-// TestDefaultUserAgentCarriesTheVersion pins spec 4.1: the default agent is
+// TestDefaultUserAgentCarriesTheVersion pins the default agent: it is
 // "mailvault-go/<version>", so a server log says which client called.
 func TestDefaultUserAgentCarriesTheVersion(t *testing.T) {
 	assert.Equal(t, "mailvault-go/"+Version, defaultUserAgent)

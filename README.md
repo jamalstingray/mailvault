@@ -664,12 +664,14 @@ whenever the policy changes, or senders keep the old one.
 MailVault never rewrites the message body. It prepends a `Received:` trace
 line (RFC 5321 §4.4) recording the HELO name, source IP, and this server's
 `SMTP_HOSTNAME`, followed by an `Authentication-Results` header carrying the
-SPF/DKIM/DMARC/DNSBL verdicts (any pre-existing header claiming this
+SPF, DKIM and DMARC verdicts (any pre-existing header claiming this
 deployment's identity is renamed out of the way first, so a forged one can't
 be mistaken for the real one). A message the pipeline quarantines instead of
 rejecting is still forwarded, tagged with `X-MailVault-Action: quarantine`
 so the destination mailbox can filter on it — there is no server-side
-quarantine folder to hide it in. The envelope sender (`MAIL FROM`) on the
+quarantine folder to hide it in. How a message comes to be accepted,
+quarantined or rejected, and the `VERIFY_*` settings that change it, are in
+[docs/verification.md](docs/verification.md). The envelope sender (`MAIL FROM`) on the
 outbound relay leg is rewritten to `FORWARD_BOUNCE_ADDRESS` (or
 `bounces@`+`SMTP_HOSTNAME` if unset; never `mailer-daemon@`, which Postfix
 rewrites to the null sender), not the original sender. This is
@@ -689,6 +691,15 @@ has none. A message received over SMTP always ends in `CRLF` and carries no
 bare `LF` the sender did not already send as `CRLF`, so in practice the
 relayed bytes match the received ones exactly — but a caller driving the
 relay client directly should know the normalisation exists.
+
+## Documentation
+
+| Guide | For |
+| ----- | --- |
+| [docs/webhooks.md](docs/webhooks.md) | Receiving mail at your own HTTP endpoint: the payload, its signature, decrypting it, and what your reply means. |
+| [docs/inbox.md](docs/inbox.md) | Keeping mail in an encrypted inbox and reading it from the CLI or the API. |
+| [docs/verification.md](docs/verification.md) | Running the server: how a message is accepted, quarantined or rejected, and the `VERIFY_*` settings. |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Building, testing and sending a change. |
 
 ## Roadmap
 

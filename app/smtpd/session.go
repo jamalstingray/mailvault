@@ -68,8 +68,8 @@ type session struct {
 }
 
 // Mail records the return path. Nothing is validated here: the envelope sender
-// is unauthenticated by definition, and Phase 2b's SPF check is what gives it
-// meaning.
+// is unauthenticated by definition, and the SPF check at DATA is what gives
+// it meaning.
 //
 // The TLS check runs first, before anything else in this method or the rest
 // of the transaction touches the network or the database: MAIL FROM is the
@@ -98,8 +98,8 @@ func (s *session) Mail(from string, _ *smtp.MailOptions) error {
 
 // Rcpt resolves the recipient and rejects it if it does not exist.
 //
-// This is the L0 anti-spam control and the strongest single filter available
-// : a dictionary attack against the domain is refused here, before
+// This is the first anti-spam control and the strongest single filter
+// available: a dictionary attack against the domain is refused here, before
 // one byte of DATA crosses the wire.
 func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 	// Short-circuit before the lookup. go-smtp's MaxRecipients check only
@@ -235,8 +235,8 @@ func (s *session) Data(r io.Reader) error {
 		// or timeout it can encounter already resolves to ActionTempFail
 		// inside result.Action (see verify.go's own doc comment) — so a
 		// stuck or failed pipeline is handled by this same switch, not by a
-		// separate error path. That is what property 8 requires: a failed or
-		// timed-out verification produces 451, never a silent accept.
+		// separate error path. The invariant: a failed or timed-out
+		// verification produces 451, never a silent accept.
 		switch result.Action {
 		case verify.ActionAccept, verify.ActionQuarantine:
 			// Handled below, after the switch: a quarantined message is
@@ -249,9 +249,9 @@ func (s *session) Data(r io.Reader) error {
 			// the message" here would be the single most consequential
 			// mistake this switch could make.
 		case verify.ActionReject:
-			// Nothing is forwarded, and the reply is fixed text (property
-			// 7): naming which check failed would tell a spammer precisely
-			// what to fix.
+			// Nothing is forwarded, and the reply is fixed text: naming
+			// which check failed would tell a spammer precisely what to
+			// fix.
 			s.log.Warn("message rejected by verification",
 				slog.Float64("score", result.Score))
 			return messageRejected()
@@ -270,8 +270,8 @@ func (s *session) Data(r io.Reader) error {
 			// authres.go's resultValue returns ResultTempError for a Status
 			// it doesn't recognise, and spf.go's spfStatus refuses to guess
 			// at an unrecognised SPF result either. An unrecognised action
-			// gets the same 451 property 8 already requires for a failed or
-			// timed-out pipeline — never a silent accept.
+			// gets the same 451 a failed or timed-out pipeline gets — never
+			// a silent accept.
 			s.log.Warn("message tempfailed: unrecognised verification action")
 			return tempFail()
 		}
@@ -365,7 +365,7 @@ func (s *session) Logout() error {
 }
 
 // hookAuth flattens a verify.Result onto the authentication block an
-// endpoint payload carries (spec §9, docs/webhooks.md).
+// endpoint payload carries (docs/webhooks.md, "What arrives").
 //
 // It is the structured twin of verify.AuthResultsHeader: the same verdict,
 // for a reader that parses JSON instead of RFC 8601. The two deliberately

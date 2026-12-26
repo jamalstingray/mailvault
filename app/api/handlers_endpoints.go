@@ -92,10 +92,10 @@ func (req endpointRequest) input() endpoint.Input {
 // client authors, while this endpoint replaces the whole configuration: a
 // body of {"url":…,"format":…} would decode encrypt to false, the use case
 // would clear the stored age recipient, and the endpoint would start
-// receiving mail in the clear with a 200 in reply. Spec §10 says
-// unencrypted delivery "must never be the default and must never be
-// selected implicitly by the absence of a key"; an omitted field selecting
-// it is exactly that, so an omitted field is refused instead.
+// receiving mail in the clear with a 200 in reply. Unencrypted delivery
+// must never be the default and must never be selected implicitly by the
+// absence of a key; an omitted field selecting it is exactly that, so an
+// omitted field is refused instead.
 //
 // Version is the other consequence of replacing everything: a client that
 // read the endpoint, changed one field and sends the rest back as it read

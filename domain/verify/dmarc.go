@@ -15,11 +15,11 @@ import (
 // CheckDMARC implements RFC 7489. Policy lookup and record parsing are
 // go-msgauth/dmarc's job; identifier alignment is implemented in this file —
 // it is a short, well-specified comparison (aligned and organisationalDomain
-// below), not a parser, and it is the part legacy hand-rolled.
+// below), not a parser.
 //
 // DMARC's evaluation depends on the outcomes of the other two checks, so
 // CheckDMARC takes the already-computed SPFResult and DKIMResult rather than
-// re-deriving them; Task 9's Verifier is expected to run SPF and DKIM first.
+// re-deriving them; the Verifier runs SPF and DKIM first.
 func CheckDMARC(ctx context.Context, r Resolver, cfg Config, in Input, spf SPFResult, dkim DKIMResult) DMARCResult {
 	if !cfg.EnableDMARC {
 		return DMARCResult{Status: StatusNone}
@@ -31,8 +31,8 @@ func CheckDMARC(ctx context.Context, r Resolver, cfg Config, in Input, spf SPFRe
 		// evaluated at all — there is no domain to align against. That is
 		// not a DNS problem a retry would fix, so it is reported as a
 		// permanent error, distinct from the StatusTempError this function
-		// reserves for DNS outages (property 9). It must not panic and must
-		// not treat the message as authenticated.
+		// reserves for DNS outages. It must not panic and must not treat
+		// the message as authenticated.
 		return DMARCResult{Status: StatusPermError, Err: "dmarc: missing or malformed From header"}
 	}
 
@@ -50,11 +50,11 @@ func CheckDMARC(ctx context.Context, r Resolver, cfg Config, in Input, spf SPFRe
 	switch {
 	case errors.Is(err, dmarc.ErrNoPolicy):
 		// dmarc.ErrNoPolicy means no record, not a failure — most domains
-		// on the internet publish no DMARC record at all (property 1).
+		// on the internet publish no DMARC record at all.
 		// Policy stays "" (the zero value) precisely because none applies.
 		return DMARCResult{Status: StatusNone, FromDomain: from}
 	case dmarc.IsTempFail(err):
-		// A DNS failure must never be reported as StatusFail (property 9):
+		// A DNS failure must never be reported as StatusFail:
 		// that would turn a resolver outage into a false authentication
 		// failure for a domain that may well publish p=reject. wrapDNSErr
 		// (used by lookupDMARCRecord's LookupTXT bridge, below) has already
@@ -141,9 +141,9 @@ func CheckDMARC(ctx context.Context, r Resolver, cfg Config, in Input, spf SPFRe
 	// p=reject would be bounced for an infrastructure hiccup, not a real
 	// authentication failure: the leg that might have aligned and passed
 	// was never actually evaluated. RFC 7489 already prescribes reporting
-	// temperror when an underlying mechanism temp-fails, and Task 8's
-	// ladder rule 7 turns that into a deferral rather than a reject —
-	// exactly the outcome a wrong bounce should get instead.
+	// temperror when an underlying mechanism temp-fails, and Decide's rule
+	// 8 turns that into a deferral rather than a reject — exactly the
+	// outcome a wrong bounce should get instead.
 	if spf.Status == StatusTempError || dkim.Status == StatusTempError {
 		result.Status = StatusTempError
 		return result
@@ -227,9 +227,9 @@ func wrapDNSErr(err error) error {
 
 // rfc5322FromDomain extracts the domain from the message's RFC5322.From
 // header. DMARC aligns against this header, not the envelope (RFC 7489
-// §3.1) — this is the one place in the pipeline that reads a header, and it
-// is explicitly permitted (spec §6.1: the server sees plaintext exactly once,
-// in memory during DATA).
+// §3.1) — this is the one place in the pipeline that reads a header. It
+// reads it from the message as it sits in memory during DATA, the only time
+// the server has the plaintext.
 //
 // Only the domain is returned. mail.Address.Address is already just
 // "local@domain" with the display name stripped out by the parser, and this
@@ -306,8 +306,8 @@ func aligned(a, b string, mode dmarc.AlignmentMode) bool {
 // dependency.
 //
 // Relaxed alignment needs the organisational domain, and there is no
-// closed-form way to compute it without the PSL. Legacy approximated it by
-// keeping the last two dot-separated labels, which silently merges distinct
+// closed-form way to compute it without the PSL. Keeping the last two
+// dot-separated labels, the usual shortcut, silently merges distinct
 // registrants whenever the real public suffix has more than one label:
 // "a.github.io" and "b.github.io" both reduce to "github.io" under that
 // rule and would be wrongly treated as one organisation, even though

@@ -18,10 +18,10 @@ var (
 	// based on, and the address has been edited since. Nothing was written.
 	ErrVersionMismatch = errors.New("routing: address was changed since it was read")
 
-	// ErrNoSinks: an address must deliver somewhere. This invariant used to
-	// be a CHECK on addresses.destinations; it spans several columns and
-	// tables now that endpoints and inboxes exist, so it lives here. See the
-	// 000002 migration comment.
+	// ErrNoSinks: an address must deliver somewhere. The invariant spans
+	// several columns and tables (destinations, endpoints, the inbox), so it
+	// cannot be a CHECK on one column and lives here. See the 000002
+	// migration comment.
 	ErrNoSinks          = errors.New("routing: an address needs at least one destination, endpoint or inbox")
 	ErrTooManyEndpoints = errors.New("routing: too many endpoints")
 

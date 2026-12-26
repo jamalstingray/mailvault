@@ -67,7 +67,7 @@ func dkimDNSName(selector, domain string) string {
 	return selector + "._domainkey." + domain
 }
 
-// TestCheckDKIM_ValidSignaturePasses pins property 1: a message with a valid
+// TestCheckDKIM_ValidSignaturePasses pins that a message with a valid
 // signature whose public key is served by the fake resolver yields
 // StatusPass and one signature entry naming the signing domain.
 func TestCheckDKIM_ValidSignaturePasses(t *testing.T) {
@@ -93,7 +93,7 @@ func TestCheckDKIM_ValidSignaturePasses(t *testing.T) {
 	}
 }
 
-// TestCheckDKIM_ModifiedBodyFails pins property 2: a message whose body was
+// TestCheckDKIM_ModifiedBodyFails pins that a message whose body was
 // modified after signing yields StatusFail — the body hash comparison fails
 // even though the signature bytes themselves are untouched and the public
 // key is available.
@@ -114,7 +114,7 @@ func TestCheckDKIM_ModifiedBodyFails(t *testing.T) {
 	}
 }
 
-// TestCheckDKIM_NoSignatureYieldsNone pins property 3: a message with no
+// TestCheckDKIM_NoSignatureYieldsNone pins that a message with no
 // DKIM-Signature header at all yields StatusNone — absence is not failure,
 // and no DNS lookup is needed to reach that conclusion.
 func TestCheckDKIM_NoSignatureYieldsNone(t *testing.T) {
@@ -134,11 +134,11 @@ func TestCheckDKIM_NoSignatureYieldsNone(t *testing.T) {
 	}
 }
 
-// TestCheckDKIM_MixedValidInvalidSignatures pins property 4: a message with
+// TestCheckDKIM_MixedValidInvalidSignatures pins that a message with
 // two signatures, one valid (alpha) and one invalid (beta, corrupted after
 // signing), yields StatusPass overall — at least one verified — and both
 // entries appear in Signatures with their own status. DMARC alignment
-// (Task 6) needs the per-signature detail, not just the aggregate.
+// (dmarc.go) needs the per-signature detail, not just the aggregate.
 func TestCheckDKIM_MixedValidInvalidSignatures(t *testing.T) {
 	pubTXT := dkimTestPublicKeyTXT(t)
 	f := &fakeResolver{txt: map[string][]string{
@@ -218,10 +218,10 @@ func TestCheckDKIM_SomePassSomeTempFail_OverallPass(t *testing.T) {
 // least one couldn't be checked at all because of a DNS failure, the overall
 // result must be StatusTempError, not StatusFail — reporting a confident
 // forgery verdict here would be the same "resolver outage read as forgery"
-// mistake property 5 guards against for a single signature, just one level
-// up, and it is the case Task 6's DMARC alignment depends on: a domain
-// publishing p=reject must not have legitimate mail rejected over a DNS
-// blip.
+// mistake TestCheckDKIM_DNSFailureYieldsTempErrorNeverFail guards against
+// for a single signature, just one level up, and it is the case DMARC
+// alignment (dmarc.go) depends on: a domain publishing p=reject must not
+// have legitimate mail rejected over a DNS blip.
 //
 // Reuses two_signatures.eml again: alpha's key is left out of the resolver
 // entirely (a definitive "no key found" — permanent failure), and beta's
@@ -260,7 +260,7 @@ func TestCheckDKIM_MixedPermFailTempFail_OverallTempError(t *testing.T) {
 	}
 }
 
-// TestCheckDKIM_DNSFailureYieldsTempErrorNeverFail pins property 5: a
+// TestCheckDKIM_DNSFailureYieldsTempErrorNeverFail pins that a
 // transient DNS failure while fetching the signature's public key yields
 // StatusTempError for that signature — never StatusFail, which would turn a
 // resolver outage into a forged-signature verdict.
@@ -286,8 +286,9 @@ func TestCheckDKIM_DNSFailureYieldsTempErrorNeverFail(t *testing.T) {
 	}
 }
 
-// TestCheckDKIM_DNSRefusalYieldsTempErrorNotPermError extends property 5 to
-// the failure shape go-msgauth/dkim's own classifier misses: a resolver
+// TestCheckDKIM_DNSRefusalYieldsTempErrorNotPermError extends
+// TestCheckDKIM_DNSFailureYieldsTempErrorNeverFail to the failure shape
+// go-msgauth/dkim's own classifier misses: a resolver
 // refusal (REFUSED/NOTIMP/FORMERR — routine in production, e.g. a
 // rate-limited recursor or a resolver ACL) produces a *net.DNSError with
 // neither IsNotFound nor Temporary set. go-msgauth/dkim's queryDNSTXT only
@@ -320,9 +321,9 @@ func TestCheckDKIM_DNSRefusalYieldsTempErrorNotPermError(t *testing.T) {
 	}
 }
 
-// TestCheckDKIM_MaxSignaturesLimitsDNSLookups pins property 6, the DoS guard
-// the legacy code left off: a message carrying more signatures than
-// Config.MaxDKIMSignatures must not cause more than that many DNS lookups.
+// TestCheckDKIM_MaxSignaturesLimitsDNSLookups pins the DoS guard: a message
+// carrying more signatures than Config.MaxDKIMSignatures must not cause
+// more than that many DNS lookups.
 // many_signatures.eml carries 15 chained signatures, none of whose
 // selectors are present in the fake resolver's map, so every verified
 // signature costs exactly one lookup (a quick "no key found" permanent
@@ -344,7 +345,7 @@ func TestCheckDKIM_MaxSignaturesLimitsDNSLookups(t *testing.T) {
 	}
 }
 
-// TestCheckDKIM_DisabledSkipsDNS pins property 7: Config.EnableDKIM == false
+// TestCheckDKIM_DisabledSkipsDNS pins that Config.EnableDKIM == false
 // yields StatusNone with no DNS query at all, even for a message whose
 // signature and public key would otherwise verify.
 func TestCheckDKIM_DisabledSkipsDNS(t *testing.T) {
@@ -366,7 +367,7 @@ func TestCheckDKIM_DisabledSkipsDNS(t *testing.T) {
 	}
 }
 
-// TestCheckDKIM_SignatureNeverCarriesSelector pins property 8: DKIMSignature
+// TestCheckDKIM_SignatureNeverCarriesSelector pins that DKIMSignature
 // never carries a selector. go-msgauth's Verification type does not expose
 // one, so inventing a value to populate here would put a lie in the
 // Authentication-Results header. This is asserted structurally — over the

@@ -480,7 +480,7 @@ func TestPost_WritesNothingAnywhere(t *testing.T) {
 }
 
 func TestPost_RecordsExactlyOncePerDeliveryOnSuccess(t *testing.T) {
-	// The mutation the brief warns about is a duplicated or missing record
+	// The mutation this guards against is a duplicated or missing record
 	// call: a success must record exactly once too, not only a failure.
 	c := &capture{}
 	srv := httptest.NewServer(c.handler(stdhttp.StatusOK))

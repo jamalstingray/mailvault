@@ -10,16 +10,14 @@ import (
 
 // CheckSPF is a thin adapter over blitiri.com.ar/go/spf.
 //
-// The legacy codebase (mailvault-legacy) hand-rolled RFC 7208 in about 426
-// lines. It is not ported here, on purpose: its depth > 10 guard counted
-// recursion *nesting*, not the RFC's DNS-*lookup* budget, so a record with
-// many sibling include: terms could still cause unbounded lookups — an
-// amplification vector. Its macro expansion handled only %{d} and %{s}, with
-// a comment admitting it was incomplete; exists: mechanisms that rely on
-// other macros would silently misevaluate. blitiri.com.ar/go/spf enforces
-// both the lookup and void-lookup budgets itself and supports every
-// mechanism including macros, so this file adapts to it rather than
-// reimplementing SPF parsing and evaluation.
+// RFC 7208 is not implemented here, on purpose. The two things a
+// hand-rolled evaluator gets wrong are the ones that matter: the limit is
+// on DNS *lookups* (10, and 2 void), not on recursion depth, so a guard on
+// nesting still lets a record with many sibling include: terms amplify
+// lookups; and exists: mechanisms depend on the full macro language, not
+// just %{d} and %{s}. blitiri.com.ar/go/spf enforces both budgets itself
+// and supports every mechanism including macros, so this file adapts to it
+// rather than reimplementing SPF parsing and evaluation.
 func CheckSPF(ctx context.Context, r Resolver, cfg Config, in Input) SPFResult {
 	if !cfg.EnableSPF {
 		return SPFResult{Status: StatusNone}
@@ -30,8 +28,8 @@ func CheckSPF(ctx context.Context, r Resolver, cfg Config, in Input) SPFResult {
 	// r satisfies spf.DNSResolver structurally (verify.Resolver is
 	// deliberately the same shape, see resolver.go) — no adapter type needed.
 	// Deliberately not passing OverrideLookupLimit/OverrideVoidLookupLimit:
-	// the library's RFC-mandated defaults (10 and 2) are exactly what
-	// property 6 exists to protect.
+	// the library's RFC-mandated defaults (10 and 2) are exactly the
+	// lookup budget that must hold.
 	res, err := spf.CheckHostWithSender(in.RemoteIP, in.HeloDomain, in.MailFrom,
 		spf.WithContext(ctx),
 		spf.WithResolver(r),

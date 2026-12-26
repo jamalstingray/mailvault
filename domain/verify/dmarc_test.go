@@ -41,7 +41,7 @@ func rawMessageTwoFromHeaders(first, second string) []byte {
 		"body\r\n")
 }
 
-// TestCheckDMARC_NoRecordYieldsNone pins property 1: a domain publishing no
+// TestCheckDMARC_NoRecordYieldsNone pins that a domain publishing no
 // DMARC record yields StatusNone with an empty Policy. dmarc.ErrNoPolicy is
 // the signal, and it must not be mistaken for a failure — most domains on
 // the internet publish no DMARC record at all.
@@ -59,7 +59,7 @@ func TestCheckDMARC_NoRecordYieldsNone(t *testing.T) {
 	}
 }
 
-// TestCheckDMARC_PassesWhenSPFAligned pins property 2: SPF passes and the
+// TestCheckDMARC_PassesWhenSPFAligned pins the SPF leg: SPF passes and the
 // SPF domain aligns with the From domain yields StatusPass, SPFAligned true.
 func TestCheckDMARC_PassesWhenSPFAligned(t *testing.T) {
 	f := &fakeResolver{
@@ -87,7 +87,7 @@ func TestCheckDMARC_PassesWhenSPFAligned(t *testing.T) {
 	}
 }
 
-// TestCheckDMARC_PassesWhenDKIMAligned pins property 3: DKIM passes with a
+// TestCheckDMARC_PassesWhenDKIMAligned pins the DKIM leg: DKIM passes with a
 // signature whose domain aligns yields StatusPass, DKIMAligned true.
 func TestCheckDMARC_PassesWhenDKIMAligned(t *testing.T) {
 	f := &fakeResolver{
@@ -115,7 +115,7 @@ func TestCheckDMARC_PassesWhenDKIMAligned(t *testing.T) {
 	}
 }
 
-// TestCheckDMARC_PassesWhenEitherAligns_NotBoth pins property 4, the single
+// TestCheckDMARC_PassesWhenEitherAligns_NotBoth pins the single
 // most commonly mis-implemented DMARC rule: DMARC passes when *either*
 // identifier aligns, not both. An aligned, passing SPF is sufficient on its
 // own; so is one aligned, passing DKIM signature.
@@ -164,7 +164,7 @@ func TestCheckDMARC_PassesWhenEitherAligns_NotBoth(t *testing.T) {
 }
 
 // TestCheckDMARC_AlignedButFailedSignatureDoesNotPass pins the guard that
-// makes property 4 ("either identifier aligns") safe rather than a forgery
+// makes the "either identifier aligns" rule safe rather than a forgery
 // hole: an identifier only counts if it both PASSED *and* aligns — an
 // aligned domain whose SPF hard-failed, or whose DKIM signature didn't
 // cryptographically verify, must not count. Without the `Status ==
@@ -216,8 +216,8 @@ func TestCheckDMARC_AlignedButFailedSignatureDoesNotPass(t *testing.T) {
 	})
 }
 
-// TestCheckDMARC_NeitherAlignedFails pins property 5: both identifiers fail
-// to align yields StatusFail, with Policy reflecting the published p=.
+// TestCheckDMARC_NeitherAlignedFails pins the failing case: both identifiers
+// fail to align yields StatusFail, with Policy reflecting the published p=.
 func TestCheckDMARC_NeitherAlignedFails(t *testing.T) {
 	f := &fakeResolver{
 		txt: map[string][]string{
@@ -244,9 +244,10 @@ func TestCheckDMARC_NeitherAlignedFails(t *testing.T) {
 	}
 }
 
-// TestCheckDMARC_RelaxedAlignmentMatchesOrganisationalDomain pins property 6
-// (relaxed half): relaxed alignment (aspf=r, the default) matches on the
-// organisational domain, so "mail.example.com" aligns with "example.com".
+// TestCheckDMARC_RelaxedAlignmentMatchesOrganisationalDomain pins the
+// relaxed alignment mode: relaxed alignment (aspf=r, the default) matches on
+// the organisational domain, so "mail.example.com" aligns with
+// "example.com".
 func TestCheckDMARC_RelaxedAlignmentMatchesOrganisationalDomain(t *testing.T) {
 	f := &fakeResolver{
 		txt: map[string][]string{
@@ -268,9 +269,9 @@ func TestCheckDMARC_RelaxedAlignmentMatchesOrganisationalDomain(t *testing.T) {
 	}
 }
 
-// TestCheckDMARC_StrictAlignmentRequiresExactMatch pins property 6 (strict
-// half): strict alignment (aspf=s) rejects the same "mail.example.com" vs
-// "example.com" case that relaxed accepts.
+// TestCheckDMARC_StrictAlignmentRequiresExactMatch pins the strict
+// alignment mode: strict alignment (aspf=s) rejects the same
+// "mail.example.com" vs "example.com" case that relaxed accepts.
 func TestCheckDMARC_StrictAlignmentRequiresExactMatch(t *testing.T) {
 	f := &fakeResolver{
 		txt: map[string][]string{
@@ -321,7 +322,7 @@ func TestCheckDMARC_StrictDKIMAlignmentRequiresExactMatch(t *testing.T) {
 	}
 }
 
-// TestCheckDMARC_NilPercentDefaultsTo100 pins property 7: a record omitting
+// TestCheckDMARC_NilPercentDefaultsTo100 pins that a record omitting
 // pct yields Percent 100. Record.Percent is a *int and nil when pct is
 // absent — dereferencing it blindly would panic on most real records.
 func TestCheckDMARC_NilPercentDefaultsTo100(t *testing.T) {
@@ -357,7 +358,7 @@ func TestCheckDMARC_ExplicitPercentIsPreserved(t *testing.T) {
 	}
 }
 
-// TestCheckDMARC_SubdomainInheritsOrganisationalPolicy pins property 8: a
+// TestCheckDMARC_SubdomainInheritsOrganisationalPolicy pins that a
 // subdomain with no DMARC record of its own inherits the organisational
 // domain's policy, using sp= when present and falling back to p= otherwise.
 func TestCheckDMARC_SubdomainInheritsOrganisationalPolicy(t *testing.T) {
@@ -416,7 +417,7 @@ func TestCheckDMARC_SubdomainInheritsOrganisationalPolicy(t *testing.T) {
 	})
 }
 
-// TestCheckDMARC_DNSFailureYieldsTempErrorNeverFail pins property 9: a DNS
+// TestCheckDMARC_DNSFailureYieldsTempErrorNeverFail pins that a DNS
 // failure while fetching the DMARC record yields StatusTempError, never
 // StatusFail.
 func TestCheckDMARC_DNSFailureYieldsTempErrorNeverFail(t *testing.T) {
@@ -435,7 +436,7 @@ func TestCheckDMARC_DNSFailureYieldsTempErrorNeverFail(t *testing.T) {
 	}
 }
 
-// TestCheckDMARC_DisabledSkipsDNS pins property 10: Config.EnableDMARC ==
+// TestCheckDMARC_DisabledSkipsDNS pins that Config.EnableDMARC ==
 // false yields StatusNone with no DNS query at all.
 func TestCheckDMARC_DisabledSkipsDNS(t *testing.T) {
 	f := &fakeResolver{
@@ -457,11 +458,11 @@ func TestCheckDMARC_DisabledSkipsDNS(t *testing.T) {
 	}
 }
 
-// TestCheckDMARC_TempErrorLegDowngradesFailToTempError pins the eleventh
-// property (beyond the brief): if DMARC would otherwise report Fail, and its
-// evaluation depended on an SPF or DKIM result that was StatusTempError,
-// DMARC must report StatusTempError instead — never Fail. Task 5's DKIM
-// check reports an overall StatusTempError when every signature tempfails
+// TestCheckDMARC_TempErrorLegDowngradesFailToTempError pins the temperror
+// downgrade: if DMARC would otherwise report Fail, and its evaluation
+// depended on an SPF or DKIM result that was StatusTempError, DMARC must
+// report StatusTempError instead — never Fail. The DKIM check (dkim.go)
+// reports an overall StatusTempError when every signature tempfails
 // and none pass; without this rule, a domain publishing p=reject whose SPF
 // happens not to align would have a legitimate message rejected because of a
 // DNS blip during DKIM key lookup, precisely the "a wrong bounce loses the
@@ -514,7 +515,7 @@ func TestCheckDMARC_SPFTempErrorLegDowngradesFailToTempError(t *testing.T) {
 }
 
 // TestCheckDMARC_GenuineFailIsNotMaskedBySeparateTempError makes sure the
-// eleventh property's downgrade doesn't overreach: a real Fail, arrived at
+// temperror downgrade doesn't overreach: a real Fail, arrived at
 // with both legs fully evaluated (no TempError anywhere in sight), stays
 // Fail.
 func TestCheckDMARC_GenuineFailIsNotMaskedBySeparateTempError(t *testing.T) {
@@ -538,13 +539,12 @@ func TestCheckDMARC_GenuineFailIsNotMaskedBySeparateTempError(t *testing.T) {
 }
 
 // TestOrganisationalDomain pins the Public-Suffix-List-derived organisational
-// domain against the exact cases plan-context.md verified directly against
-// golang.org/x/net/publicsuffix, including the .co.uk case the brief
-// requires be pinned explicitly rather than left accidental: a last-two-
-// labels approximation gets "mail.example.co.uk" and "example.co.uk" right
-// only by coincidence, and gets "a.github.io" vs "b.github.io" wrong,
-// because it can't tell a multi-label public suffix from a real
-// registrant's domain.
+// domain against cases verified directly against
+// golang.org/x/net/publicsuffix, including the .co.uk case, pinned
+// explicitly rather than left accidental: a last-two-labels approximation
+// gets "mail.example.co.uk" and "example.co.uk" right only by coincidence,
+// and gets "a.github.io" vs "b.github.io" wrong, because it can't tell a
+// multi-label public suffix from a real registrant's domain.
 func TestOrganisationalDomain(t *testing.T) {
 	cases := []struct {
 		domain string
@@ -637,9 +637,8 @@ func TestCheckDMARC_DisplayNameAndLocalPartNotStored(t *testing.T) {
 	}
 }
 
-// TestCheckDMARC_MalformedRecordYieldsNone is a supplementary test (not one
-// of the eleven pinned properties) pinning RFC 7489 §6.6.3 step 6 literally:
-// "If the set is now empty, the Mail Receiver ... applies no DMARC
+// TestCheckDMARC_MalformedRecordYieldsNone pins RFC 7489 §6.6.3 step 6
+// literally: "If the set is now empty, the Mail Receiver ... applies no DMARC
 // processing to this message" — the RFC's explicit instruction for a
 // record missing a valid "p" tag (here, missing the mandatory p= tag
 // entirely). "No DMARC processing" is StatusNone, not a punitive verdict —
@@ -762,7 +761,7 @@ func TestCheckDMARC_DNSRefusalYieldsTempErrorNotPermError(t *testing.T) {
 	}
 }
 
-// TestCheckDMARC_MultipleFromHeadersUnevaluable pins the fix for I6: a
+// TestCheckDMARC_MultipleFromHeadersUnevaluable pins an ambiguous From: a
 // message with two separate "From:" header lines must be treated as
 // unevaluable, the same as a missing header — not silently evaluated
 // against whichever one mail.Header.AddressList happens to return (the
@@ -794,7 +793,8 @@ func TestCheckDMARC_MultipleFromHeadersUnevaluable(t *testing.T) {
 
 // TestCheckDMARC_MultipleMailboxesInFromUnevaluable pins the same
 // unevaluable treatment for a single From header listing more than one
-// mailbox — the other shape of the same ambiguity I6 covers.
+// mailbox — the other shape of the same ambiguity
+// TestCheckDMARC_MultipleFromHeadersUnevaluable covers.
 func TestCheckDMARC_MultipleMailboxesInFromUnevaluable(t *testing.T) {
 	f := &fakeResolver{}
 	in := Input{Raw: rawMessage(t, "attacker@evil.example, ceo@example.com")}

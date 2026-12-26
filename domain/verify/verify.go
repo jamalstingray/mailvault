@@ -7,8 +7,8 @@ import (
 	"sync"
 )
 
-// Verifier orchestrates the four DNS checks (Tasks 4-7), the optional
-// rspamd call (Task 11) and the decision (Task 8) into one bounded call. It
+// Verifier orchestrates the four DNS checks (SPF, DKIM, DMARC, DNSBL), the
+// optional rspamd call and the decision (Decide) into one bounded call. It
 // holds only its configuration, the shared DNS resolver, an optional rspamd
 // HTTP client and a logger — no per-message state — so a single Verifier is
 // safe to construct once at daemon startup and reused concurrently across
@@ -18,12 +18,13 @@ type Verifier struct {
 	r   Resolver
 	log *slog.Logger
 
-	// rspamdClient is nil whenever cfg.RspamdURL is empty. New constructs it
-	// exactly once, here, rather than lazily inside Verify — the property
-	// this is load-bearing for (RSPAMD_URL unset means "no HTTP client is
-	// ever constructed", not just "the client is never used") is most
-	// directly true when there simply is no code path that can build one
-	// without cfg.RspamdURL already being non-empty.
+	// rspamdClient is the package's only HTTP client, and it talks to one
+	// host: the rspamd instance the operator configured. It is nil whenever
+	// cfg.RspamdURL is empty. New constructs it exactly once, rather than
+	// lazily inside Verify, so that VERIFY_RSPAMD_URL unset means "no HTTP
+	// client is ever constructed", not just "the client is never used":
+	// there is no code path that can build one without cfg.RspamdURL
+	// already being non-empty. See CheckRspamd for what is sent through it.
 	rspamdClient *http.Client
 }
 
@@ -109,18 +110,18 @@ func (v *Verifier) Verify(ctx context.Context, in Input) Result {
 	// rspamd needs none of the other checks' results, so it runs alongside
 	// them rather than after — but only when v.rspamdClient is non-nil,
 	// which New guarantees is exactly when cfg.RspamdURL is non-empty. This
-	// if is what keeps property 1 true here, not just in New: with rspamd
-	// unset there is no fourth goroutine, no request, and rspamdRes is left
+	// if is what keeps "rspamd unset costs nothing" true here, not just in
+	// New: there is no fourth goroutine, no request, and rspamdRes is left
 	// at its zero value.
 	if v.rspamdClient != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			// Bounded by cfg.RspamdTimeout, separately from and shorter
-			// than the cfg.Timeout deadline ctx already carries (property
-			// 4) — context.WithTimeout takes the earlier of the two
-			// deadlines, so a slow rspamd is cut off well before it could
-			// consume the rest of the pipeline's budget.
+			// than the cfg.Timeout deadline ctx already carries —
+			// context.WithTimeout takes the earlier of the two deadlines,
+			// so a slow rspamd is cut off well before it could consume the
+			// rest of the pipeline's budget.
 			rspamdCtx, rspamdCancel := context.WithTimeout(ctx, v.cfg.RspamdTimeout)
 			defer rspamdCancel()
 			rspamdRes = CheckRspamd(rspamdCtx, v.rspamdClient, v.cfg.RspamdURL, in)

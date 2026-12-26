@@ -132,11 +132,11 @@ func TestForwardRepository_ResolveReturnsNoEndpointsWhenNoneAreAttached(t *testi
 	assert.Empty(t, route.Endpoints)
 }
 
-// TestForwardRepository_ResolveCatchAllCarriesEndpoints pins correctness
-// point 1: the endpoint aggregate is needed on BOTH the exact-match and the
-// catch-all branch. Only exercising the exact-match branch (as the task's
-// other endpoint test does) would leave a catch-all address that silently
-// posts to nothing uncaught.
+// TestForwardRepository_ResolveCatchAllCarriesEndpoints pins that the
+// endpoint aggregate is needed on BOTH the exact-match and the catch-all
+// branch. Only exercising the exact-match branch (as the other endpoint
+// test does) would leave a catch-all address that silently posts to
+// nothing uncaught.
 func TestForwardRepository_ResolveCatchAllCarriesEndpoints(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires docker")

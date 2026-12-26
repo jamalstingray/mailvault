@@ -34,22 +34,21 @@ type Deliverer interface {
 // Declared here, at the consumer, mirroring Deliverer above: *verify.Verifier
 // satisfies it structurally, with no adapter, so this package can be tested
 // against a fake without touching DNS. A nil Verifier is a valid Backend
-// field (see session.Data) — it disables verification entirely and preserves
-// Phase 2a's behaviour, which is what keeps rolling this out safe: a daemon
-// that never wires one up keeps working exactly as it did before this task.
+// field (see session.Data) — it disables verification entirely: a daemon
+// that never wires one up accepts every message and tags it "accept".
 type Verifier interface {
 	Verify(ctx context.Context, in verify.Input) verify.Result
 }
 
 // Backend creates one session per SMTP connection.
 //
-// The L0 rate limit and concurrency cap are no longer enforced here. They
-// used to live in NewSession, but go-smtp calls NewSession from handleGreet —
-// only once the peer has sent EHLO/HELO — so a peer that opens a connection
-// and never greets was invisible to that check, and ReadTimeout bounds each
-// read rather than the connection, so such a peer could hold a goroutine open
-// indefinitely for free. Both controls now live in limitedListener
-// (server.go), applied at Accept, before go-smtp sees the connection at all.
+// The rate limit and concurrency cap are not enforced here. go-smtp calls
+// NewSession from handleGreet — only once the peer has sent EHLO/HELO — so a
+// peer that opens a connection and never greets would be invisible to a
+// check made here, and ReadTimeout bounds each read rather than the
+// connection, so such a peer could hold a goroutine open indefinitely for
+// free. Both controls live in limitedListener (server.go), applied at
+// Accept, before go-smtp sees the connection at all.
 type Backend struct {
 	deliverer Deliverer
 	verifier  Verifier

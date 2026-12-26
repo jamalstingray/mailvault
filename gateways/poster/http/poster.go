@@ -3,8 +3,8 @@
 //
 // It performs no retries. A failed POST becomes a temporary outcome, the
 // SMTP transaction answers 451, and the sending MTA retries — a durable
-// queue this server neither operates nor can lose on a restart. The legacy
-// implementation's in-memory worker is what this deliberately does not do.
+// queue this server neither operates nor can lose on a restart. An in-memory
+// retry worker is what this deliberately does not have.
 package http
 
 import (

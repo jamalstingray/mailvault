@@ -224,7 +224,7 @@ func TestSend_CancelledContextAborts(t *testing.T) {
 	assert.Contains(t, err.Error(), "relay: ")
 }
 
-// TestSend_DotStuffedBodyRoundTripsByteIdentical pins §6.2 property 2 through
+// TestSend_DotStuffedBodyRoundTripsByteIdentical pins byte identity through
 // the transport that actually carries it, not through a fake Relay.
 //
 // SMTP's own framing is the thing most likely to break byte identity without
@@ -232,8 +232,9 @@ func TestSend_CancelledContextAborts(t *testing.T) {
 // it cannot be mistaken for the end-of-data marker, and the receiver must
 // undo exactly that. Get either side wrong and a message with a line
 // starting "." arrives with a dot added or removed — invisible in a body,
-// fatal to the sender's DKIM signature, which is the whole reason property 2
-// exists. A fake relay cannot catch this at all: it never sees the wire.
+// fatal to the sender's DKIM signature, which is the whole reason byte
+// identity matters. A fake relay cannot catch this at all: it never sees
+// the wire.
 func TestSend_DotStuffedBodyRoundTripsByteIdentical(t *testing.T) {
 	// A lone "." line is the end-of-data marker itself; "..double" checks
 	// that the un-stuffing is not applied twice; the header block is there so
@@ -263,7 +264,7 @@ func TestSend_DotStuffedBodyRoundTripsByteIdentical(t *testing.T) {
 // Neither is reachable from the inbound path — go-smtp's server reads DATA up
 // to CRLF "." CRLF and preserves CRLF exactly, so a message that arrived over
 // SMTP always ends in CRLF and carries no bare LF the sender did not send as
-// CRLF already — which is why these are documented caveats (README, spec §11)
+// CRLF already — which is why these are documented caveats (README)
 // rather than bugs. They matter to anyone calling Send directly.
 func TestSend_BareLFAndMissingFinalCRLFAreNormalised(t *testing.T) {
 	for _, tc := range []struct {

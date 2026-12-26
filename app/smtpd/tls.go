@@ -133,7 +133,7 @@ func newCertReloader(certPath, keyPath string, log *slog.Logger) (*certReloader,
 // GetCertificate implements tls.Config.GetCertificate. It stats both files on
 // every call and only re-reads them when something changed, so the common
 // case — nothing renewed since the last handshake — costs two stat(2) calls
-// and no disk read. Handshakes are bounded by the L0 connection caps (see
+// and no disk read. Handshakes are bounded by the connection caps (see
 // server.go), so paying that cost per handshake is fine.
 func (r *certReloader) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	r.mu.RLock()
@@ -219,15 +219,15 @@ func statFile(path string) (statInfo, error) {
 // and the upgrade happens inside the SMTP dialogue, which is why both modes can
 // share one certificate but not one listener.
 //
-// The L0 accept-time controls (limitedListener, server.go) are layered
+// The accept-time controls (limitedListener, server.go) are layered
 // beneath tls.NewListener, never above it. tls.NewListener.Accept wraps
 // whatever net.Conn its underlying listener returns inside a fresh *tls.Conn
 // of its own construction, so go-smtp always receives a genuine *tls.Conn in
 // implicit mode no matter what limitedListener hands it underneath. Layering
 // the other way around — accepting through the TLS listener and then
 // wrapping its output — would hide that *tls.Conn behind limitedListener's
-// wrapper and reintroduce the Phase 2a regression that let port 465
-// advertise STARTTLS on an already-encrypted connection.
+// wrapper, and port 465 would then advertise STARTTLS on an
+// already-encrypted connection.
 func Listen(cfg Config) (net.Listener, error) {
 	tlsCfg, err := buildTLSConfig(cfg)
 	if err != nil {

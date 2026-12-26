@@ -252,8 +252,8 @@ func TestResolve_PassesRepositoryErrorsThrough(t *testing.T) {
 // whose reverse-path is null (`MAIL FROM:<>`) is itself a bounce or a
 // notification, and relaying it with a real envelope sender invites the
 // destination to bounce the bounce — the loop RFC 5321 makes the null sender
-// exist to prevent. Rewriting the sender is right for ordinary mail (§6.2
-// property 4) and wrong for exactly this case.
+// exist to prevent. Rewriting the sender is right for ordinary mail and
+// wrong for exactly this case.
 func TestDeliver_NullReversePathIsPreserved(t *testing.T) {
 	relay := &fakeRelay{}
 	e := env()
@@ -266,7 +266,7 @@ func TestDeliver_NullReversePathIsPreserved(t *testing.T) {
 }
 
 // TestResolve_BounceAddressIsNeverDeliverable pins the guard that makes
-// property 4's envelope rewrite safe to combine with hosting the bounce
+// the envelope sender rewrite safe to combine with hosting the bounce
 // domain. Nothing stops an operator hosting the same domain their
 // FORWARD_BOUNCE_ADDRESS lives on, and a catch-all there would then accept
 // the bounce for a forwarded message, forward it onward, and — since that

@@ -15,8 +15,8 @@ import (
 // identity is this deployment's authserv-id, the token RFC 8601 §2.2
 // requires first in the header — typically this server's own hostname.
 //
-// The value is built exclusively through authres.Format (property 8), never
-// by string concatenation: the library already knows RFC 8601's quoting
+// The value is built exclusively through authres.Format, never by string
+// concatenation: the library already knows RFC 8601's quoting
 // rules for parameter values (see its formatValue/formatPvalue), and
 // reimplementing that by hand is exactly how header-injection bugs get
 // written.
@@ -29,8 +29,8 @@ func AuthResultsHeader(identity string, in Input, res Result) string {
 	// LF themselves (see the library's own source). So a CR/LF that
 	// reaches Format inside a quoted field comes back out still embedded,
 	// verbatim, in the string Format returns. DMARCResult.FromDomain
-	// (dmarc.go's rfc5322FromDomain) is the field property 9 calls out
-	// explicitly — parsed from the message's own RFC5322.From header, the
+	// (dmarc.go's rfc5322FromDomain) is the obvious one — parsed from the
+	// message's own RFC5322.From header, the
 	// most directly attacker-influenced string that reaches this
 	// function — but the DKIM signing domain (the "d=" tag) is also
 	// header-derived, so this guard is written to cover whatever Format
@@ -90,13 +90,12 @@ const renamedAuthResultsFieldName = "X-Original-Authentication-Results"
 //
 //	Authentication-Results: <our-identity>; spf=pass smtp.mailfrom=paypal.com; dkim=pass header.d=paypal.com; dmarc=pass header.from=paypal.com
 //
-// and it gets sealed inside the ciphertext right beside our genuine header,
-// with no way for the client — the header's intended reader, per spec §6.1
-// — to tell which of the two is ours. The stored auth_results column is
-// unforgeable and authoritative regardless (which is why this gap was
-// Important, not Critical), but the header exists precisely so a client can
-// read authentication state from the message itself, and that channel was
-// forgeable until this function ran.
+// and it is delivered right beside our genuine header, with no way for the
+// client — the header's intended reader — to tell which of the two is ours.
+// The authentication block of a delivery payload is built from the verdict
+// itself and cannot be forged this way, but the header exists precisely so
+// a client can read authentication state from the message itself, and that
+// channel is forgeable unless this function runs.
 //
 // A header naming a *different* authserv-id is left completely untouched:
 // it is another receiver's legitimate, informational header from earlier in
@@ -275,12 +274,12 @@ func unquoteAuthservID(s string) string {
 // authresResults turns a Result into the list authres.Format expects.
 //
 // A disabled or StatusNone check is omitted entirely rather than reported
-// with an explicit "none" (property 7) — CheckSPF, CheckDKIM and CheckDMARC
+// with an explicit "none" — CheckSPF, CheckDKIM and CheckDMARC
 // all return StatusNone for both "disabled" and "ran and found nothing",
 // and the header has no way to tell those apart, so it doesn't try; either
 // way there is nothing meaningful to assert about that method having run.
 // DKIM is the one exception to "one entry per check": it contributes one
-// authres.DKIMResult per signature actually verified (property 6), because
+// authres.DKIMResult per signature actually verified, because
 // DMARC alignment (and an operator reading the header) cares which
 // signature(s) passed, not just whether DKIM as a whole did. When
 // res.DKIM.Signatures is empty AND res.DKIM.Status == StatusNone (no
@@ -300,16 +299,16 @@ func unquoteAuthservID(s string) string {
 //
 // DNSBL is deliberately never represented: RFC 8601's method registry has
 // no "dnsbl" entry — this header names sender-authentication methods, and a
-// blocklist lookup isn't one. DNSBL's verdict belongs in auth_results (the
-// stored decision, Task 10) and the SMTP reply, not invented into a
-// standardised header a downstream MTA parses.
+// blocklist lookup isn't one. DNSBL's verdict shows in the action taken and
+// in the SMTP reply, not invented into a standardised header a downstream
+// MTA parses.
 //
 // If every check above is disabled or StatusNone (and DKIM carries no
 // signatures), this returns an empty slice — not a special-cased nil vs.
 // empty distinction the caller has to know about. authres.Format itself
 // turns that into the identity-only "identity; none" form (see its own
 // source: `if len(results) == 0 { return identity + "; none" }`), which is
-// what property 7's "never emitted empty" half requires; nothing in this
+// what keeps the header from ever being emitted empty; nothing in this
 // function needs to special-case that itself.
 func authresResults(in Input, res Result) []authres.Result {
 	var out []authres.Result

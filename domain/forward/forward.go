@@ -253,7 +253,7 @@ func New(repo Repository, relay Relay, poster Poster, depositor Depositor, cfg C
 // Resolve turns an SMTP recipient string into a resolved Route.
 //
 // Callers should invoke this at RCPT TO rather than at DATA: rejecting an
-// unknown recipient before any message body is transferred is the L0
+// unknown recipient before any message body is transferred is the first
 // anti-spam control, and it is what stops a dictionary attack from costing
 // bandwidth.
 func (uc *UseCase) Resolve(ctx context.Context, addr string) (Route, error) {
@@ -390,8 +390,8 @@ func (uc *UseCase) Deliver(ctx context.Context, routes []Route, raw []byte, env 
 
 	// RFC 5321 §4.5.5: a null reverse-path marks a message that must never
 	// itself generate a bounce — a delivery-status notification, most often.
-	// Rewriting it to a real sender (§6.2 property 4, which is right for
-	// ordinary mail) would invite the destination to bounce the bounce, which
+	// Rewriting it to a real sender (which is right for ordinary mail)
+	// would invite the destination to bounce the bounce, which
 	// is the loop the null sender exists to prevent. So the rewrite applies
 	// to everything except this.
 	from := uc.cfg.BounceAddress

@@ -13,8 +13,8 @@ import (
 // CheckDKIM verifies every DKIM-Signature header field on the message and
 // reports StatusPass overall if at least one signature verified, alongside
 // the individual outcome of every signature actually checked — DMARC
-// alignment (Task 6) needs to know which signing domain(s) passed, not just
-// whether "DKIM" as a whole did.
+// alignment needs to know which signing domain(s) passed, not just whether
+// "DKIM" as a whole did.
 //
 // go-msgauth/dkim does the RFC 6376 work (canonicalization, header/body hash
 // comparison, public key parsing); this file only adapts it to Resolver and
@@ -29,8 +29,8 @@ func CheckDKIM(ctx context.Context, r Resolver, cfg Config, in Input) DKIMResult
 		// context-taking Resolver by closing over ctx, rather than dropping
 		// it or substituting context.Background(). A DKIM verification that
 		// outlives its SMTP session is a resource leak, and the pipeline's
-		// overall timeout (Task 9) relies on this context reaching every DNS
-		// call CheckDKIM makes.
+		// overall timeout (Verifier.Verify) relies on this context reaching
+		// every DNS call CheckDKIM makes.
 		// wrapDNSErr (shared with dmarc.go's LookupTXT bridge) promotes a
 		// DNS transport failure — REFUSED, NOTIMP, FORMERR, a canceled
 		// context — that go-msgauth/dkim's own classifier would otherwise
@@ -43,11 +43,11 @@ func CheckDKIM(ctx context.Context, r Resolver, cfg Config, in Input) DKIMResult
 
 		// go-msgauth treats MaxVerifications == 0 as "no maximum" — this is
 		// easy to miss because it is the zero value, so an uninitialized
-		// VerifyOptions silently has no cap. The legacy codebase left it at
-		// zero: a message carrying hundreds of DKIM-Signature headers caused
-		// hundreds of DNS lookups, one per signature, from a single inbound
-		// message. cfg.MaxDKIMSignatures (10 by default, see DefaultConfig)
-		// closes that off; excess signatures are dropped, not verified.
+		// VerifyOptions silently has no cap. Left at zero, a message
+		// carrying hundreds of DKIM-Signature headers causes hundreds of
+		// DNS lookups, one per signature, from a single inbound message.
+		// cfg.MaxDKIMSignatures (10 by default, see DefaultConfig) closes
+		// that off; excess signatures are dropped, not verified.
 		MaxVerifications: cfg.MaxDKIMSignatures,
 	})
 
@@ -60,8 +60,8 @@ func CheckDKIM(ctx context.Context, r Resolver, cfg Config, in Input) DKIMResult
 		// Verification.Err, not here). in.Raw is an in-memory byte slice, so
 		// this is practically unreachable, but if it happens there is
 		// genuinely no signature outcome to report — that is different from
-		// "no signature was present" (property 3), so it is reported as
-		// uncertain rather than as a confident absence.
+		// "no signature was present", so it is reported as uncertain rather
+		// than as a confident absence.
 		return DKIMResult{Status: StatusTempError}
 	}
 	if len(verifications) == 0 {
@@ -98,8 +98,8 @@ func CheckDKIM(ctx context.Context, r Resolver, cfg Config, in Input) DKIMResult
 		// No signature verified, but at least one couldn't be checked at
 		// all because of a DNS failure. That signature might well have
 		// passed; reporting a confident Fail here would be exactly the
-		// "resolver outage read as forgery" mistake property 5 guards
-		// against for the per-signature case, just one level up.
+		// "resolver outage read as forgery" mistake the per-signature case
+		// guards against, just one level up.
 		result.Status = StatusTempError
 	default:
 		result.Status = StatusFail

@@ -10,17 +10,25 @@ import (
 	"strings"
 )
 
-// CheckRspamd is L3 in spec §6.2: the optional, external content filter that
-// replaces the deleted content scorer. Every other check in this
-// package is DNS-only and mandatory; this one is neither — client and url
-// are both nil/empty whenever RSPAMD_URL is unset (see Verifier.Verify,
-// which is the only production caller), and CheckRspamd itself refuses to
-// guess at a request in that case too, rather than trusting every caller to
-// have checked first.
+// CheckRspamd asks an rspamd instance for its opinion of the message: the
+// optional, external content filter. Every other check in this package is
+// DNS-only and on by default; this one is neither — client and url are both
+// nil/empty whenever VERIFY_RSPAMD_URL is unset (see Verifier.Verify, which
+// is the only production caller), and CheckRspamd itself refuses to guess
+// at a request in that case too, rather than trusting every caller to have
+// checked first.
 //
-// The message is streamed to rspamd's /checkv2 endpoint as the request body
-// — the same raw bytes every other check in this package is handed, and,
-// same as them, never logged or stored here.
+// client is the one HTTP client this package uses, and this call is the one
+// place the message leaves the process before it is delivered: the raw
+// bytes are POSTed to url's /checkv2 as the request body, with the
+// connecting IP, the HELO name and the envelope sender as headers. url is
+// the operator's own configuration, never something a message can
+// influence, which is why the client is a plain http.Client and not the
+// egress-restricted one used for endpoints: rspamd normally runs on a
+// private address. The client carries the timeout (Verifier.New sets it to
+// cfg.RspamdTimeout, and Verify bounds the call with a context of the same
+// length); nothing here retries, and nothing here logs or stores the
+// message.
 func CheckRspamd(ctx context.Context, client *http.Client, url string, in Input) RspamdResult {
 	if client == nil || url == "" {
 		return RspamdResult{}
@@ -32,8 +40,8 @@ func CheckRspamd(ctx context.Context, client *http.Client, url string, in Input)
 		// Only a malformed url (or a bad ctx) reaches this branch;
 		// url is operator configuration, not attacker input, but a broken
 		// build must still degrade to "no opinion" like every other failure
-		// mode here (property 3), not panic or bubble an error up through
-		// Verify, which has none to give (verify.go's own doc comment).
+		// mode here, not panic or bubble an error up through Verify, which
+		// has none to give (verify.go's own doc comment).
 		return RspamdResult{Status: StatusTempError, Err: "rspamd: building request: " + err.Error()}
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
@@ -51,7 +59,7 @@ func CheckRspamd(ctx context.Context, client *http.Client, url string, in Input)
 	if err != nil {
 		// Connection refused, DNS failure on the rspamd host, or ctx's own
 		// deadline (client's caller — Verify — bounds this with its own,
-		// shorter timeout; property 4) all land here identically: an
+		// shorter timeout) all land here identically: an
 		// optional filter that could not be reached has no opinion, full
 		// stop. This is the asymmetry the whole file exists to get right —
 		// see Decide's rspamd rule in action.go for the other half of it.
@@ -63,18 +71,17 @@ func CheckRspamd(ctx context.Context, client *http.Client, url string, in Input)
 		return RspamdResult{Status: StatusTempError, Err: fmt.Sprintf("rspamd: unexpected status %d", resp.StatusCode)}
 	}
 
-	// rspamdResponse decodes only the two fields property 6 allows to
-	// survive past this function: a score and a coarse action. rspamd's
-	// full response also carries a "symbols" map naming every rule that
-	// fired, several of which quote the triggering text verbatim (e.g.
-	// BAYES_SPAM's options list, URL-matching rules' matched URLs) — this is
-	// exactly the content-derived data that got content.go deleted (spec
-	// §6.3, plan-context.md). Decoding into a struct that simply has no
+	// rspamdResponse decodes only the two fields allowed to survive past
+	// this function: a score and a coarse action. rspamd's full response
+	// also carries a "symbols" map naming every rule that fired, several of
+	// which quote the triggering text verbatim (e.g. BAYES_SPAM's options
+	// list, URL-matching rules' matched URLs) — content-derived data this
+	// server must not keep. Decoding into a struct that simply has no
 	// field for "symbols" (rather than into a map[string]any and picking two
 	// keys back out) means there is no value anywhere in this function that
 	// ever holds that data — nothing to forget to strip before it reaches
 	// RspamdResult, because it was never captured in the first place.
-	// rspamdMaxResponseBytes bounds the read: RSPAMD_URL is operator
+	// rspamdMaxResponseBytes bounds the read: VERIFY_RSPAMD_URL is operator
 	// configuration, not attacker input, but a misbehaving rspamd — or a URL
 	// accidentally pointed at an unrelated service that happens to answer
 	// 200 with an unbounded body — must not be able to drive an unbounded
@@ -124,22 +131,17 @@ type rspamdResponse struct {
 //     ~all: "probably not us, but don't bounce it"). Mapped to
 //     StatusSoftFail.
 //
-//   - "greylist" has no home in this pipeline, but not because of anything
-//     property 3 or a missing triplet store forecloses: property 3 governs
-//     rspamd *call failures* (connection refused, timeout, bad JSON,
-//     non-200), and a well-formed "greylist" verdict is not one of those —
-//     rule 9's own "reject" case proves an rspamd opinion can already
-//     change the delivery outcome. And rspamd tracks its own greylist
-//     triplets server-side, so MailVault having no triplet store of its own
-//     doesn't actually block honouring the verdict either.
+//   - "greylist" has no home in this pipeline, but not for a technical
+//     reason: a well-formed "greylist" verdict is not a failed call, and
+//     rspamd tracks its own greylist triplets server-side, so MailVault
+//     having no triplet store of its own would not block honouring it.
 //
-//     The real reason is the plan's own rejection of greylisting (spec
-//     §6.5, plan-context.md): an actual greylist — accept nothing yet, ask
-//     the sending MTA to retry later — delays a first-time sender by
-//     minutes, which breaks the flagship use case of an agent waiting on a
-//     confirmation email. That principle applies regardless of whose
-//     infrastructure tracks the triplets, so honouring "greylist" as a
-//     delay is out even though rspamd could technically supply one. Given
+//     The reason is that this server does not greylist: an actual greylist
+//     — accept nothing yet, ask the sending MTA to retry later — delays a
+//     first-time sender by minutes, which breaks the flagship use case of
+//     an agent waiting on a confirmation email. That holds regardless of
+//     whose infrastructure tracks the triplets, so honouring "greylist" as
+//     a delay is out even though rspamd could technically supply one. Given
 //     that, the closest available analogue is the same StatusSoftFail as
 //     "add header": tag the message as suspicious via Decide's advisory
 //     quarantine rather than either silently accepting it (losing the

@@ -1,6 +1,6 @@
 // Package smtpd hosts MailVault's inbound SMTP listener. It owns the protocol
-// surface and the L0 anti-spam controls; all business logic lives in
-// domain/forward.
+// surface and the connection-level controls (rate limit, connection caps,
+// TLS); all business logic lives in domain/forward.
 package smtpd
 
 import (
@@ -60,13 +60,11 @@ type Config struct {
 
 	// Verifier runs the anti-spam pipeline (domain/verify) once per message,
 	// at DATA, before any recipient is delivered to. Nil disables
-	// verification entirely and preserves Phase 2a's behaviour — every
-	// message accepted and tagged "accept" — which is what makes wiring one
-	// up safe to roll out gradually: a caller that never sets this field
-	// keeps working exactly as it did before this field existed.
+	// verification entirely: every message is accepted and tagged
+	// "accept".
 	Verifier Verifier
 
-	// RatePerMinute and RateBurst are the L0 per-IP connection limit. A
+	// RatePerMinute and RateBurst are the per-IP connection rate limit. A
 	// RatePerMinute of zero or less disables limiting entirely.
 	RatePerMinute int
 	RateBurst     int
@@ -113,8 +111,8 @@ type Config struct {
 	// a stalled database cannot pin an SMTP connection open indefinitely.
 	OpTimeout time.Duration
 
-	// DeliverTimeout bounds the single Deliver call made at DATA (spec
-	// §6.4). It is separate from OpTimeout because the two bound
+	// DeliverTimeout bounds the single Deliver call made at DATA. It is
+	// separate from OpTimeout because the two bound
 	// fundamentally different work: OpTimeout covers one database lookup at
 	// RCPT TO, while a Deliver call opens an entire outbound SMTP
 	// transaction to the relay — dial, TLS handshake, AUTH, MAIL, one RCPT

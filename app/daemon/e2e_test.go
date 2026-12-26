@@ -211,9 +211,9 @@ func TestEndToEndCatchAllPostsToTheCatchAllEndpoint(t *testing.T) {
 }
 
 // TestEndToEndQuarantinedMessageIsForwardedWithActionHeader is the executable
-// proof of spec §6.4: quarantine means forwarded and tagged, never dropped.
-// If the cutover had wired ActionQuarantine to skip delivery (the mistake the
-// brief calls out as most likely), the relay would have seen nothing.
+// proof that quarantine means forwarded and tagged, never dropped. If the
+// session wired ActionQuarantine to skip delivery (the most likely mistake),
+// the relay would see nothing.
 func TestEndToEndQuarantinedMessageIsForwardedWithActionHeader(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires docker")
@@ -367,8 +367,9 @@ func TestEndToEndRejectedMessageYields550AndRelaysNothing(t *testing.T) {
 	assert.Empty(t, relay.snapshot(), "a rejected message must never be relayed onward")
 
 	// A refused message must be as quiet in the logs as a forwarded one:
-	// the rejection line carries the score and nothing else (property 7's
-	// discipline, applied to what we write down rather than what we reply).
+	// the rejection line carries the score and nothing else (the discipline
+	// of the fixed reply text, applied to what we write down rather than
+	// what we reply).
 	logText := logs.String()
 	require.NotEmpty(t, logText,
 		"the log buffer must actually have captured something, or the scan below proves nothing")
@@ -412,9 +413,10 @@ func TestEndToEndRelayPermanentFailureYields554(t *testing.T) {
 	require.Error(t, err)
 	assertSMTPCode(t, err, 554, "hello@example.com")
 
-	// Fixed reply text, cause in the log (property 7's discipline applied to
-	// the relay): the reply must not echo the relay's own message back at a
-	// sender we have not authenticated.
+	// Fixed reply text, cause in the log (the same discipline the
+	// verification replies follow, applied to the relay): the reply must not
+	// echo the relay's own message back at a sender we have not
+	// authenticated.
 	assert.NotContains(t, err.Error(), "no such user")
 	assert.Contains(t, logs.String(), "delivery failed")
 }
@@ -464,7 +466,7 @@ func TestEndToEndTwoAliasesOneDestinationRelaysOnce(t *testing.T) {
 }
 
 // TestEndToEndAPIThenSMTPThenRelay is the executable proof that the pieces
-// Task 10 wires together — the management API, the SMTP daemon, and the
+// the daemon wires together — the management API, the SMTP daemon, and the
 // relay — form one working product: an account, a domain and an alias
 // created entirely through the HTTP API drive a real SMTP delivery, and
 // disabling the alias through the same API immediately stops it, all
@@ -559,14 +561,15 @@ func TestEndToEndAPIThenSMTPThenRelay(t *testing.T) {
 	assert.Len(t, relay.snapshot(), 1, "the resend to a disabled alias must not produce a second relay transaction")
 }
 
-// TestEndToEndBounceMailboxIsRefusedAtRCPT is the executable half of §6.2
-// property 10, and the loop it exists to close is only reachable through a
-// full wiring: the harness's bounce address is mailer-daemon@mail.test, so
-// hosting mail.test with a catch-all — which nothing forbids — would make the
-// bounce address itself a deliverable mailbox. A bounce arriving there would
-// be forwarded onward and leave again with that same address as its sender,
-// feeding itself for MaxReceived real deliveries before the Received: loop
-// guard noticed.
+// TestEndToEndBounceMailboxIsRefusedAtRCPT is the executable half of
+// TestResolve_BounceAddressIsNeverDeliverable (domain/forward), and the
+// loop it exists to close is only reachable through a full wiring: the
+// harness's bounce address is mailer-daemon@mail.test, so hosting mail.test
+// with a catch-all — which nothing forbids — would make the bounce address
+// itself a deliverable mailbox. A bounce arriving there would be forwarded
+// onward and leave again with that same address as its sender, feeding
+// itself for MaxReceived real deliveries before the Received: loop guard
+// noticed.
 //
 // The catch-all is the point of the fixture: without the guard it would match
 // this local part like any other.
@@ -601,10 +604,11 @@ func TestEndToEndBounceMailboxIsRefusedAtRCPT(t *testing.T) {
 	assert.Empty(t, relay.snapshot(), "nothing is relayed by a refused RCPT")
 }
 
-// TestEndToEndNullReversePathSurvivesToTheRelay pins §6.2 property 4's
-// exception end to end: a message that arrived with MAIL FROM:<> leaves with
-// MAIL FROM:<> too, rather than picking up our bounce address and inviting
-// the destination to bounce a bounce (RFC 5321 §4.5.5).
+// TestEndToEndNullReversePathSurvivesToTheRelay pins the exception to the
+// envelope sender rewrite end to end: a message that arrived with MAIL
+// FROM:<> leaves with MAIL FROM:<> too, rather than picking up our bounce
+// address and inviting the destination to bounce a bounce (RFC 5321
+// §4.5.5).
 func TestEndToEndNullReversePathSurvivesToTheRelay(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires docker")
@@ -639,7 +643,7 @@ func TestEndToEndNullReversePathSurvivesToTheRelay(t *testing.T) {
 	assert.True(t, strings.HasSuffix(string(sends[0].raw), raw))
 }
 
-// TestEndToEndSplitRoles is the executable proof that the deploy-split
+// TestEndToEndSplitRoles is the executable proof that the split-role
 // architecture actually works: an api-role process that owns the database
 // and answers a token-protected internal resolve endpoint, and a wholly
 // separate smtp-role process that never touches a database at all — it
@@ -1076,7 +1080,7 @@ func startDaemonSMTPWithVerifier(t *testing.T, pool *pgxpool.Pool, relay forward
 	require.NoError(t, err)
 
 	// srv.Listen(), not a bare net.Listen: this is the "real wiring" helper
-	// (see doc comment above), so it must exercise the same accept-time L0
+	// (see doc comment above), so it must exercise the same accept-time
 	// path production uses — otherwise RatePerMinute/RateBurst above are dead
 	// on this, the one test surface meant to catch exactly that.
 	ln, err := srv.Listen()
@@ -1151,7 +1155,7 @@ func assertSMTPCode(t *testing.T, err error, want int, recipient string) {
 		"recipient %s: expected a %d reply, got %q", recipient, want, err)
 }
 
-// --- Task 14: the wiring, end to end -----------------------------------
+// --- The wiring, end to end --------------------------------------------
 
 // seedAliasWithEndpoint inserts an enabled, endpoint-only alias plus a
 // verified endpoint attached to it, and returns the endpoint's id.
@@ -1242,10 +1246,9 @@ func webhookE2EConfig(dsn string) Config {
 	return cfg
 }
 
-// TestEndToEndEncryptedWebhookDelivery is the executable proof that Task 14
-// actually connected the thirteen tasks before it. Every part of the webhook
-// feature existed and was tested in isolation before this; none of it ran in
-// production, and none of the ways it could stay unwired break the build.
+// TestEndToEndEncryptedWebhookDelivery is the executable proof that the
+// webhook feature is actually connected. Every part of it is tested in
+// isolation, and none of the ways it could stay unwired break the build.
 //
 // So this deliberately goes through build(ctx, cfg) rather than assembling
 // the pieces by hand: a real Config, the real construction path, a real

@@ -8,7 +8,7 @@ import (
 )
 
 // TestAuthResultsHeader_NamesEachCheckWithRFC8601Value_OneEntryPerSignature
-// pins property 6: the header names SPF, DKIM and DMARC with their RFC 8601
+// pins that the header names SPF, DKIM and DMARC with their RFC 8601
 // result value, and reports one entry per DKIM signature rather than one
 // summary entry for DKIM overall. DNSBL is deliberately not represented:
 // RFC 8601 (and its IANA method registry) defines no "dnsbl" method — this
@@ -79,9 +79,9 @@ func TestAuthResultsHeader_NamesEachCheckWithRFC8601Value_OneEntryPerSignature(t
 	}
 }
 
-// TestAuthResultsHeader_OmitsNoneAndDisabled pins property 7's first half: a
-// disabled or "none" check is omitted from the header rather than reported
-// as an explicit "none" entry.
+// TestAuthResultsHeader_OmitsNoneAndDisabled pins the first half of the
+// omission rule: a disabled or "none" check is omitted from the header
+// rather than reported as an explicit "none" entry.
 func TestAuthResultsHeader_OmitsNoneAndDisabled(t *testing.T) {
 	res := Result{
 		SPF:   SPFResult{Status: StatusNone},
@@ -104,16 +104,15 @@ func TestAuthResultsHeader_OmitsNoneAndDisabled(t *testing.T) {
 }
 
 // TestAuthResultsHeader_DKIMStructuralFailureWithNoSignaturesStillReported
-// pins the fix for a gap found in review: dkim.go's structural-read-failure
-// path (VerifyWithOptions returning a bare error before any Verification
-// was produced) reports DKIMResult{Status: StatusTempError} with
-// Signatures empty — "practically unreachable" per that file's own
-// comment, since in.Raw is always an in-memory byte slice, but real,
-// reachable code all the same, not something authresResults may treat as
-// equivalent to "no DKIM-Signature header was present". Keying the header's
-// DKIM omission purely off len(Signatures) == 0, as an earlier version of
-// this function did, would silently drop this non-None outcome from the
-// header entirely.
+// pins a case the omission rule must not swallow: dkim.go's
+// structural-read-failure path (VerifyWithOptions returning a bare error
+// before any Verification was produced) reports DKIMResult{Status:
+// StatusTempError} with Signatures empty — "practically unreachable" per
+// that file's own comment, since in.Raw is always an in-memory byte slice,
+// but real, reachable code all the same, not something authresResults may
+// treat as equivalent to "no DKIM-Signature header was present". Keying the
+// header's DKIM omission purely off len(Signatures) == 0 would silently
+// drop this non-None outcome from the header entirely.
 func TestAuthResultsHeader_DKIMStructuralFailureWithNoSignaturesStillReported(t *testing.T) {
 	res := Result{DKIM: DKIMResult{Status: StatusTempError}}
 
@@ -124,11 +123,11 @@ func TestAuthResultsHeader_DKIMStructuralFailureWithNoSignaturesStillReported(t 
 	}
 }
 
-// TestAuthResultsHeader_EmptyResultIsIdentityOnlyNone pins property 7's
-// second half: when every check is disabled or reports "none", the header
-// must never be emitted empty — the correct output is the identity-only
-// "identity; none" form, exactly what authres.Format produces for a nil
-// results slice.
+// TestAuthResultsHeader_EmptyResultIsIdentityOnlyNone pins the omission
+// rule's second half: when every check is disabled or reports "none", the
+// header must never be emitted empty — the correct output is the
+// identity-only "identity; none" form, exactly what authres.Format produces
+// for a nil results slice.
 func TestAuthResultsHeader_EmptyResultIsIdentityOnlyNone(t *testing.T) {
 	res := Result{
 		SPF:   SPFResult{Status: StatusNone},
@@ -145,7 +144,7 @@ func TestAuthResultsHeader_EmptyResultIsIdentityOnlyNone(t *testing.T) {
 	}
 }
 
-// TestAuthResultsHeader_UsesLibraryFormat pins property 8: the header value
+// TestAuthResultsHeader_UsesLibraryFormat pins that the header value
 // is produced by authres.Format, not by hand-built string concatenation.
 // This is asserted by computing the expected value the same way — calling
 // authres.Format directly with the equivalent results — and requiring a
@@ -173,13 +172,13 @@ func TestAuthResultsHeader_UsesLibraryFormat(t *testing.T) {
 	}
 }
 
-// TestAuthResultsHeader_CRLFInFromDomainCannotInjectHeader pins property 9:
-// the one place attacker-influenced data reaches a header this package
-// builds is DMARCResult.FromDomain (ultimately derived from the message's
-// RFC5322.From header, see dmarc.go). authres.Format quotes a value
-// containing a control character but only escapes an embedded double quote
-// — it does not strip CR or LF themselves — so a From domain crafted with
-// an embedded line terminator must still not survive into the returned
+// TestAuthResultsHeader_CRLFInFromDomainCannotInjectHeader guards against
+// header injection: the one place attacker-influenced data reaches a header
+// this package builds is DMARCResult.FromDomain (ultimately derived from
+// the message's RFC5322.From header, see dmarc.go). authres.Format quotes a
+// value containing a control character but only escapes an embedded double
+// quote — it does not strip CR or LF themselves — so a From domain crafted
+// with an embedded line terminator must still not survive into the returned
 // header as a second line. Tested directly, for all three shapes an
 // injection attempt might use: CRLF, and both bare CR and bare LF, since
 // some header parsers treat a bare LF alone as a line terminator.
@@ -210,8 +209,8 @@ func TestAuthResultsHeader_CRLFInFromDomainCannotInjectHeader(t *testing.T) {
 	}
 }
 
-// TestSanitizeAuthResults_RenamesOwnIdentityLeavesOthersAlone pins Finding
-// I3 of the Phase 2b review: RFC 8601 §5 requires a receiver at its own
+// TestSanitizeAuthResults_RenamesOwnIdentityLeavesOthersAlone pins the
+// trust-boundary rule: RFC 8601 §5 requires a receiver at its own
 // trust boundary to remove any Authentication-Results header already
 // claiming to be that receiver's own verdict, before adding its genuine
 // one — otherwise a spammer can embed a forged header naming this

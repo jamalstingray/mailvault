@@ -2,17 +2,15 @@ package verify
 
 import "testing"
 
-// ladderCase is one row of the ladder table (task-8-brief.md, plus the
-// rspamd rules added by task-11-brief.md and the final review's fix wave).
+// ladderCase is one row of the ladder table (Decide's ladder in action.go).
 // rule identifies which of the fifteen numbered rules this case is meant to
 // exercise; TestDecide_LadderTableCoversEveryRule checks that every rule
 // number 1-15 has at least one case. That check is
 // bookkeeping over this label, not a guarantee that the case actually
 // depends on the rule it claims — a case can carry a rule number and still
 // pass unchanged if that rule is deleted (see the two rule 4 cases below:
-// the first does not have this property, the second does, and
-// task-8-report.md records deleting that rule from Decide and confirming only
-// the second case fails).
+// deleting that rule from Decide leaves the first green and fails only the
+// second).
 type ladderCase struct {
 	name       string
 	rule       int
@@ -51,11 +49,11 @@ var ladderCases = []ladderCase{
 		wantScore:  0.4,
 	},
 	{
-		// Finding I1 (Phase 2b review): the same principle rule 2 applies
-		// to DNSBL -- a DMARC pass authenticates who sent the message, not
-		// whether they are trustworthy -- applied to rspamd instead. Score
-		// here is 0, well under QuarantineAt, so this can only be rule 3
-		// firing, not the score-based rules below.
+		// rule 3: the same principle rule 2 applies to DNSBL -- a DMARC pass
+		// authenticates who sent the message, not whether they are
+		// trustworthy -- applied to rspamd instead. Score here is 0, well
+		// under QuarantineAt, so this can only be rule 3 firing, not the
+		// score-based rules below.
 		name: "rule3_dmarc_pass_with_rspamd_reject_quarantines_not_accepts",
 		rule: 3,
 		cfg:  DefaultConfig(),
@@ -92,18 +90,17 @@ var ladderCases = []ladderCase{
 		wantScore:  0,
 	},
 	{
-		// Finding 1 (Task 8 review): the case above alone has score 0, so
-		// deleting rule 4 from the switch leaves this test green -- it
-		// falls through to rule 15's Accept by coincidence, not because
-		// rule 4 did anything. This case's score (0.5) is >= QuarantineAt,
-		// so without rule 4 intercepting it, it falls through to rule 14
-		// and quarantines instead. That is the behaviour rule 4 exists
-		// for: a DMARC pass (aligned DKIM, say, on ordinary forwarded
-		// mail with broken SPF) must override an adverse score, not just
-		// coexist with a clean one. task-8-report.md records deleting the
-		// then-numbered rule 3 from Decide's switch and confirming this
-		// case fails while the case above does not -- the mechanical proof
-		// that this one has teeth and the other, by itself, did not.
+		// The case above alone has score 0, so deleting rule 4 from the
+		// switch leaves this test green -- it falls through to rule 15's
+		// Accept by coincidence, not because rule 4 did anything. This
+		// case's score (0.5) is >= QuarantineAt, so without rule 4
+		// intercepting it, it falls through to rule 14 and quarantines
+		// instead. That is the behaviour rule 4 exists for: a DMARC pass
+		// (aligned DKIM, say, on ordinary forwarded mail with broken SPF)
+		// must override an adverse score, not just coexist with a clean
+		// one. Deleting rule 4 from Decide's switch fails this case and not
+		// the case above -- the mechanical proof that this one has teeth
+		// and the other, by itself, does not.
 		name: "rule4_dmarc_pass_overrides_adverse_spf_score",
 		rule: 4,
 		cfg:  DefaultConfig(),
@@ -139,11 +136,11 @@ var ladderCases = []ladderCase{
 		wantScore:  0,
 	},
 	{
-		// Finding 7 (Task 8 review): a p=reject published at a partial
-		// rollout percentage must not reject even with RejectOnPolicy
-		// true -- it falls through rule 5's Percent >= 100 guard to rule
-		// 6's quarantine instead. See the rule 5 case above for the
-		// pct=100 (fully rolled out) counterpart that does reject.
+		// A p=reject published at a partial rollout percentage must not
+		// reject even with RejectOnPolicy true -- it falls through rule 5's
+		// Percent >= 100 guard to rule 6's quarantine instead. See the rule
+		// 5 case above for the pct=100 (fully rolled out) counterpart that
+		// does reject.
 		name: "rule6_dmarc_fail_p_reject_partial_rollout_quarantines_not_rejects",
 		rule: 6,
 		cfg: func() Config {
@@ -189,10 +186,10 @@ var ladderCases = []ladderCase{
 		wantScore:  0, // temperror is not a scored SPF status
 	},
 	{
-		// Finding I2 (Phase 2b review): rspamd's reject verdict is gated by
-		// RejectOnPolicy, the same as a domain's own published p=reject
-		// (rules 5/6). Score here is 0, well under RejectAt, so this can
-		// only be rule 10 firing, not the score-based rule 13.
+		// rule 10: rspamd's reject verdict is gated by RejectOnPolicy, the
+		// same as a domain's own published p=reject (rules 5/6). Score here
+		// is 0, well under RejectAt, so this can only be rule 10 firing,
+		// not the score-based rule 13.
 		name: "rule10_rspamd_reject_verdict_with_rejectonpolicy_true_rejects",
 		rule: 10,
 		cfg: func() Config {
@@ -278,13 +275,12 @@ var ladderCases = []ladderCase{
 			DKIM:  DKIMResult{Status: StatusNone}, // +0.2
 		},
 		wantAction: ActionAccept,
-		wantScore:  0.3, // legitimate small-sender mail, per plan-context.md
+		wantScore:  0.3, // legitimate small-sender mail
 	},
 }
 
 // TestDecide_Ladder pins the action and the score for every ladder rule
-// listed in task-8-brief.md, in the exact combination that is meant to
-// reach it.
+// in action.go, in the exact combination that is meant to reach it.
 func TestDecide_Ladder(t *testing.T) {
 	for _, tc := range ladderCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -300,24 +296,20 @@ func TestDecide_Ladder(t *testing.T) {
 }
 
 // TestDecide_LadderTableCoversEveryRule checks that ladderCases has at
-// least one row labelled with each of the fifteen ladder rules (twelve
-// original, plus Finding I1's new rule 3 and Finding I2's split of the old
-// rule 9 into rules 10/11, Phase 2b review).
+// least one row labelled with each of the fifteen ladder rules.
 //
 // This is table-completeness bookkeeping over the hand-maintained `rule`
 // field, not a test of Decide's behaviour, and it must not be described as
 // one: it cannot detect whether a labelled case actually depends on the
-// rule it claims to prove, only that the label exists. Task 8's review
-// (finding 2) caught exactly this gap — the original
-// rule3_dmarc_pass_with_no_listings_accepts case (now renumbered rule 4)
-// was labelled rule 3 and this check passed, but deleting that rule from
-// Decide's switch left that case's assertions still green, because its
-// score was 0 and it fell through to the default Accept rule by
+// rule it claims to prove, only that the label exists. The
+// rule4_dmarc_pass_with_no_listings_accepts case shows the gap: it is
+// labelled rule 4 and this check passes, but deleting that rule from
+// Decide's switch leaves that case's assertions still green, because its
+// score is 0 and it falls through to the default Accept rule by
 // coincidence. Genuine reachability evidence requires a case constructed so
 // the rule's deletion changes the case's outcome (see
-// rule4_dmarc_pass_overrides_adverse_spf_score above; task-8-report.md
-// records actually deleting the rule and confirming that case, and only
-// that case, fails).
+// rule4_dmarc_pass_overrides_adverse_spf_score above: deleting the rule
+// fails that case, and only that case).
 func TestDecide_LadderTableCoversEveryRule(t *testing.T) {
 	seen := make(map[int]bool)
 	for _, tc := range ladderCases {
@@ -330,7 +322,7 @@ func TestDecide_LadderTableCoversEveryRule(t *testing.T) {
 	}
 }
 
-// scoreCase is one row of the score table (task-8-brief.md), isolated from
+// scoreCase is one row of the score table (computeScore), isolated from
 // every other signal so its exact contribution can be pinned. DMARC.Status
 // is left at StatusNone (or set explicitly for the DMARC row) so the ladder
 // falls through to the score-based rules and doesn't mask the value under
@@ -368,19 +360,18 @@ var scoreCases = []scoreCase{
 		wantAction: ActionAccept,
 	},
 	{
-		// Finding 6 (Task 8 review): RFC 7208 §8.5 requires "neutral" to be
-		// treated exactly like "none" — a domain publishing ?all must not
-		// score better than one publishing nothing at all. spf.go really
-		// does produce StatusNeutral (blitiri.com.ar/go/spf's spf.Neutral,
-		// mapped in spfStatus), so this is a live case, not hypothetical.
+		// RFC 7208 §8.5 requires "neutral" to be treated exactly like
+		// "none" — a domain publishing ?all must not score better than one
+		// publishing nothing at all. spf.go really does produce
+		// StatusNeutral (blitiri.com.ar/go/spf's spf.Neutral, mapped in
+		// spfStatus), so this is a live case, not hypothetical.
 		name:       "spf_neutral_scores_the_same_as_none",
 		result:     Result{DMARC: DMARCResult{Status: StatusNone}, SPF: SPFResult{Status: StatusNeutral}},
 		wantScore:  0.1,
 		wantAction: ActionAccept,
 	},
 	{
-		// Finding 6 (Task 8 review): pins the switch's implicit zero for a
-		// passing SPF check, which was previously asserted nowhere.
+		// Pins the switch's implicit zero for a passing SPF check.
 		name:       "spf_pass_scores_nothing",
 		result:     Result{DMARC: DMARCResult{Status: StatusNone}, SPF: SPFResult{Status: StatusPass}},
 		wantScore:  0,
@@ -415,9 +406,8 @@ var scoreCases = []scoreCase{
 	},
 }
 
-// TestDecide_ScoreContributions pins the eight individual score
-// contributions from task-8-brief.md's table (plus the DMARC permerror row
-// this task adds), each isolated from every other signal.
+// TestDecide_ScoreContributions pins the individual score contributions in
+// computeScore's table, each isolated from every other signal.
 func TestDecide_ScoreContributions(t *testing.T) {
 	cfg := DefaultConfig()
 	for _, tc := range scoreCases {
@@ -454,7 +444,7 @@ func TestDecide_DKIMTempErrorScoresNothing(t *testing.T) {
 }
 
 // TestDecide_DMARCPermErrorTipsPlainMailIntoQuarantine pins the arithmetic
-// task-8-brief.md's addendum calls out explicitly: a plain unsigned message
+// behind the score table's DMARC permerror row: a plain unsigned message
 // from a domain with no SPF record scores 0.1 + 0.2 = 0.3 and is accepted —
 // that describes a lot of legitimate small-sender mail. A malformed From
 // header (DMARC.Status == permerror, +0.3) on top of the same message takes
@@ -574,8 +564,8 @@ func TestDecide_ScoreClampedAtFloor(t *testing.T) {
 // TestDecide_RejectOnPolicyGatesRejectFromDMARCRspamdAndScore pins the
 // property that RejectOnPolicy=false never produces ActionReject out of
 // rule 5 (a domain's own published p=reject), rule 10 (rspamd's reject
-// verdict — Finding I2, Phase 2b review), or rule 13 (the local score), and
-// RejectOnPolicy=true does, for the same underlying result in each case.
+// verdict), or rule 13 (the local score), and RejectOnPolicy=true does, for
+// the same underlying result in each case.
 func TestDecide_RejectOnPolicyGatesRejectFromDMARCRspamdAndScore(t *testing.T) {
 	cfgOff := DefaultConfig() // RejectOnPolicy: false
 	cfgOn := cfgOff
@@ -593,9 +583,8 @@ func TestDecide_RejectOnPolicyGatesRejectFromDMARCRspamdAndScore(t *testing.T) {
 	})
 
 	t.Run("rule10_rspamd_reject_verdict", func(t *testing.T) {
-		// Finding I2, Phase 2b review: before this fix, rspamd's reject
-		// verdict bypassed RejectOnPolicy entirely and always produced
-		// ActionReject, regardless of this setting.
+		// rspamd's reject verdict must not bypass RejectOnPolicy and
+		// produce ActionReject regardless of this setting.
 		result := Result{
 			DMARC:  DMARCResult{Status: StatusNone},
 			Rspamd: RspamdResult{Status: StatusFail, Action: "reject"},
@@ -645,15 +634,13 @@ func TestDecide_OrderingDNSBLRejectBeatsDMARCPass(t *testing.T) {
 	}
 }
 
-// TestDecide_DNSBLRejectAtZeroDoesNotRejectEveryMessage pins finding 4 of
-// Task 8's review: len(nil) >= 0 is true, so rule 1's condition without a
+// TestDecide_DNSBLRejectAtZeroDoesNotRejectEveryMessage pins rule 1's
+// guard: len(nil) >= 0 is true, so rule 1's condition without a
 // cfg.DNSBLRejectAt > 0 guard would match every message — including one
 // with zero listings and no adverse signal at all — whenever
-// DNSBLRejectAt is 0. DefaultConfig sets it to 2, so this was never live
-// through this task's own tests, but it becomes reachable the moment an
-// operator spells "disabled" as 0, or an unset environment variable
-// defaults to Go's int zero value once Task 10 sources this from the
-// environment.
+// DNSBLRejectAt is 0. DefaultConfig sets it to 2, but 0 becomes reachable
+// the moment an operator spells "disabled" as 0, or an unset environment
+// variable defaults to Go's int zero value.
 func TestDecide_DNSBLRejectAtZeroDoesNotRejectEveryMessage(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.DNSBLRejectAt = 0
@@ -669,22 +656,22 @@ func TestDecide_DNSBLRejectAtZeroDoesNotRejectEveryMessage(t *testing.T) {
 	}
 }
 
-// TestDecide_DKIMTempErrorReachesRule8ThroughDMARCPropagation pins finding
-// 3 of Task 8's review, and documents why rule 9 in action.go deliberately
-// does not check r.DKIM.Status == StatusTempError itself.
+// TestDecide_DKIMTempErrorReachesRule8ThroughDMARCPropagation pins the path
+// a DKIM temperror takes to a defer, and documents why rule 9 in action.go
+// deliberately does not check r.DKIM.Status == StatusTempError itself.
 //
 // CheckDMARC (dmarc.go) already promotes a DKIM (or SPF) temperror into
 // DMARCResult.Status == StatusTempError whenever neither identifier
-// aligned — Task 6's temperror-propagation fix. So the shape Decide
-// actually receives for "DKIM couldn't be checked, and DMARC found a
-// record but nothing aligned" is DMARC.Status == StatusTempError, which
-// rule 8 already catches; rule 9 never needs to see DKIM at all. Adding
-// `|| r.DKIM.Status == StatusTempError` to rule 9 — the "obvious" fix for
-// a reader who only reads rule 9's old comment and not dmarc.go — would be
-// redundant on this path, and actively harmful on a message from a domain
-// with no DMARC record (DMARC.Status == StatusNone skips rule 8 entirely):
-// it would defer that message every time one DKIM signature's key lookup
-// blips, for a domain that made no claim about DKIM alignment at all.
+// aligned. So the shape Decide actually receives for "DKIM couldn't be
+// checked, and DMARC found a record but nothing aligned" is DMARC.Status ==
+// StatusTempError, which rule 8 already catches; rule 9 never needs to see
+// DKIM at all. Adding `|| r.DKIM.Status == StatusTempError` to rule 9 — the
+// "obvious" fix for a reader who only reads rule 9 and not dmarc.go — would
+// be redundant on this path, and actively harmful on a message from a
+// domain with no DMARC record (DMARC.Status == StatusNone skips rule 8
+// entirely): it would defer that message every time one DKIM signature's
+// key lookup blips, for a domain that made no claim about DKIM alignment at
+// all.
 func TestDecide_DKIMTempErrorReachesRule8ThroughDMARCPropagation(t *testing.T) {
 	cfg := DefaultConfig()
 	// The shape CheckDMARC actually produces when DKIM temp-errors and
@@ -702,16 +689,14 @@ func TestDecide_DKIMTempErrorReachesRule8ThroughDMARCPropagation(t *testing.T) {
 	}
 }
 
-// TestDecide_DNSBLTempErrorDoesNotDeferDelivery pins Finding I4 of the
-// Phase 2b review: unlike SPF (rule 9), a DNSBL StatusTempError must never
-// reach ActionTempFail. DNSBL contributes to computeScore, not to any
-// policy decision, and contributes at most 0.4 of a possible 1.0 — its
+// TestDecide_DNSBLTempErrorDoesNotDeferDelivery pins what rule 9 leaves
+// out: unlike SPF (rule 9), a DNSBL StatusTempError must never reach
+// ActionTempFail. DNSBL contributes to computeScore, not to any policy
+// decision, and contributes at most 0.4 of a possible 1.0 — its
 // unavailability should leave that contribution absent from the score, not
-// defer (451) every message that happens to touch it. Before this fix, a
-// blocklist provider's ordinary "you're being rate-limited" reply (see
-// Finding C1 — the same missing return-code handling was involved) could
-// turn every message into either a mass reject (C1) or, through the old
-// version of this rule, a mass defer.
+// defer (451) every message that happens to touch it. If rule 9 checked
+// it, a blocklist provider's ordinary "you're being rate-limited" reply
+// could turn every message into a defer.
 func TestDecide_DNSBLTempErrorDoesNotDeferDelivery(t *testing.T) {
 	cfg := DefaultConfig()
 	result := Result{
@@ -724,7 +709,7 @@ func TestDecide_DNSBLTempErrorDoesNotDeferDelivery(t *testing.T) {
 	gotAction, gotScore := Decide(cfg, result)
 
 	if gotAction == ActionTempFail {
-		t.Fatalf("Action = %q — a DNSBL outage must not defer delivery (Finding I4)", gotAction)
+		t.Fatalf("Action = %q — a DNSBL outage must not defer delivery", gotAction)
 	}
 	if gotAction != ActionAccept {
 		t.Fatalf("Action = %q, want %q", gotAction, ActionAccept)
@@ -734,8 +719,8 @@ func TestDecide_DNSBLTempErrorDoesNotDeferDelivery(t *testing.T) {
 	}
 }
 
-// TestDecide_RspamdTempErrorNeverDefersDelivery pins task-11-brief.md
-// property 3 at the Decide level: unlike every other check, an rspamd
+// TestDecide_RspamdTempErrorNeverDefersDelivery pins, at the Decide level,
+// that rspamd can never defer mail: unlike every other check, an rspamd
 // StatusTempError must never reach rule 9's ActionTempFail — an optional
 // filter that could not be reached has no opinion at all, and Decide falls
 // straight through to whatever the rest of the ladder (here, rule 15's
@@ -753,7 +738,7 @@ func TestDecide_RspamdTempErrorNeverDefersDelivery(t *testing.T) {
 	gotAction, gotScore := Decide(cfg, result)
 
 	if gotAction == ActionTempFail {
-		t.Fatalf("Action = %q — an rspamd failure must never defer delivery (property 3)", gotAction)
+		t.Fatalf("Action = %q — an rspamd failure must never defer delivery", gotAction)
 	}
 	if gotAction != ActionAccept {
 		t.Fatalf("Action = %q, want %q", gotAction, ActionAccept)
@@ -764,17 +749,14 @@ func TestDecide_RspamdTempErrorNeverDefersDelivery(t *testing.T) {
 }
 
 // TestDecide_OrderingDMARCPassWithRspamdRejectQuarantinesNotAccepts pins
-// Finding I1 of the Phase 2b review, and is the renamed, updated form of
-// what was TestDecide_OrderingDMARCPassBeatsRspamdReject: before this fix, a
-// DMARC pass (rule 3, now rule 4) accepted a message outright regardless of
-// rspamd's verdict, even rspamd's strongest one — the exact defect that made
-// rspamd inert against a spammer-registered domain publishing its own
-// aligned SPF/DKIM/DMARC (see rule 3's own doc comment in action.go). The
-// correct behaviour is now rule 3: a DMARC pass with an adverse rspamd
-// verdict quarantines, not accepts. This test's original name and assertion
-// pinned the wrong behaviour; it is updated here, not deleted, since the
-// scenario it documents (does rspamd's opinion reach a DMARC-passing
-// message at all) is still exactly what needs guarding against regressing.
+// rule 3's place ahead of rule 4. A DMARC pass (rule 4) that accepted a
+// message outright regardless of rspamd's verdict, even rspamd's strongest
+// one, would make rspamd inert against a spammer-registered domain
+// publishing its own aligned SPF/DKIM/DMARC (see rule 3's own doc comment
+// in action.go). The correct behaviour is rule 3: a DMARC pass with an
+// adverse rspamd verdict quarantines, not accepts. The scenario this test
+// documents (does rspamd's opinion reach a DMARC-passing message at all)
+// is exactly what needs guarding against regressing.
 func TestDecide_OrderingDMARCPassWithRspamdRejectQuarantinesNotAccepts(t *testing.T) {
 	cfg := DefaultConfig()
 	result := Result{
@@ -789,15 +771,15 @@ func TestDecide_OrderingDMARCPassWithRspamdRejectQuarantinesNotAccepts(t *testin
 	}
 }
 
-// TestDecide_OrderingRspamdRejectBeatsLocalScore pins property 5's other
-// half: rspamd's reject verdict must not be overridden by a marginal local
-// score below QuarantineAt. RejectOnPolicy is set true here so rspamd's
-// reject verdict actually manifests as ActionReject (Finding I2, Phase 2b
-// review, gates it the same way a domain's own p=reject is gated) — with it
-// left false the verdict would quarantine instead (rule 11), which would
-// prove nothing about ordering. The score here (0) would fall through
-// rules 13-14 to rule 15's accept if rspamd weren't consulted first —
-// proving rule 10 actually sits ahead of the score-based rules, not just
+// TestDecide_OrderingRspamdRejectBeatsLocalScore pins the other half of
+// rspamd's place in the ladder: rspamd's reject verdict must not be
+// overridden by a marginal local score below QuarantineAt. RejectOnPolicy
+// is set true here so rspamd's reject verdict actually manifests as
+// ActionReject (it is gated the same way a domain's own p=reject is gated)
+// — with it left false the verdict would quarantine instead (rule 11),
+// which would prove nothing about ordering. The score here (0) would fall
+// through rules 13-14 to rule 15's accept if rspamd weren't consulted first
+// — proving rule 10 actually sits ahead of the score-based rules, not just
 // that it exists somewhere in the switch.
 func TestDecide_OrderingRspamdRejectBeatsLocalScore(t *testing.T) {
 	cfg := DefaultConfig()
@@ -815,12 +797,12 @@ func TestDecide_OrderingRspamdRejectBeatsLocalScore(t *testing.T) {
 	}
 }
 
-// TestDecide_OrderingDMARCQuarantinePolicyBeatsRspamdReject pins property
-// 5's middle case, which the two ordering tests above don't cover: they use
-// DMARC.Status == StatusPass (rule 3/4) and StatusNone (falls through to
-// the score), but "advisory, not authoritative" is specifically a claim
-// about what the sending domain *published as policy* — DMARC rules 5-7,
-// not just a pass.
+// TestDecide_OrderingDMARCQuarantinePolicyBeatsRspamdReject pins the middle
+// case of rspamd's place in the ladder, which the two ordering tests above
+// don't cover: they use DMARC.Status == StatusPass (rule 3/4) and
+// StatusNone (falls through to the score), but "advisory, not
+// authoritative" is specifically a claim about what the sending domain
+// *published as policy* — DMARC rules 5-7, not just a pass.
 //
 // Here the domain published p=reject, but this deployment's RejectOnPolicy
 // is false, so rule 6 quarantines rather than rejects it (DefaultConfig's

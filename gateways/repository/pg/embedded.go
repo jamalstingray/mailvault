@@ -46,11 +46,10 @@ func newMigrator(db *sql.DB) (*migrate.Migrate, error) {
 // The tradeoff is that each call to MigrateUp/MigrateDown leaves one
 // *sql.Conn checked out of the pool (held for advisory locking) for the
 // lifetime of the *sql.DB. On a shared application pool this leaks a
-// connection per call and can eventually starve it under a rolling deploy —
-// the predecessor codebase (mailvault-legacy) hit exactly this: a shared pool
-// starved under a rolling deploy and crash-looped on `53300 too many
-// connections`; on a dedicated short-lived *sql.DB that the caller closes
-// when done, the leak is bounded and harmless.
+// connection per call and can eventually starve it under a rolling deploy,
+// which shows as a crash loop on `53300 too many connections`; on a
+// dedicated short-lived *sql.DB that the caller closes when done, the leak
+// is bounded and harmless.
 func MigrateUp(db *sql.DB) error {
 	m, err := newMigrator(db)
 	if err != nil {

@@ -83,7 +83,7 @@ func (blockingResolver) LookupAddr(ctx context.Context, name string) ([]string, 
 
 var _ Resolver = blockingResolver{}
 
-// TestVerify_DMARCRunsAfterSPFAndDKIM pins property 1: DMARC consumes SPF's
+// TestVerify_DMARCRunsAfterSPFAndDKIM pins the ordering: DMARC consumes SPF's
 // and DKIM's results, so it must run after them, never before or
 // concurrently with them.
 //
@@ -129,8 +129,8 @@ func TestVerify_DMARCRunsAfterSPFAndDKIM(t *testing.T) {
 	}
 }
 
-// TestVerify_DNSBLTimeoutDoesNotDeferDelivery pins Finding I4 of the Phase
-// 2b review at the full pipeline level (see
+// TestVerify_DNSBLTimeoutDoesNotDeferDelivery pins DNSBL's exemption from
+// deferral at the full pipeline level (see
 // TestDecide_DNSBLTempErrorDoesNotDeferDelivery in action_test.go for the
 // same property pinned directly against Decide): a genuinely unreachable
 // DNSBL — modelled here with blockingResolver, which blocks every lookup
@@ -141,17 +141,12 @@ func TestVerify_DMARCRunsAfterSPFAndDKIM(t *testing.T) {
 // input, and its unavailability should leave that contribution absent from
 // the score rather than 451 every message that happens to touch it.
 //
-// This test used to be TestVerify_TimeoutProducesTempFail, asserting the
-// opposite (ActionTempFail) as an instance of the general "an unfinished
-// verification must never read as a clean bill of health" property. That
-// general property still holds — SPF is still exempt from nothing, see
-// TestVerify_SPFTimeoutProducesTempFail below, which is unaffected by this
-// change — but DNSBL specifically was carved out of it by design (Finding
-// I4), so pinning the general property through DNSBL specifically was
-// pinning the wrong behaviour once that fix landed. Renamed and updated
-// rather than deleted, since a real end-to-end (not just Decide-level)
-// regression test for this exemption is exactly what would catch someone
-// re-adding the DNSBL disjunct to Decide's rule 9.
+// The general "an unfinished verification must never read as a clean bill
+// of health" property holds for the other checks — SPF is exempt from
+// nothing, see TestVerify_SPFTimeoutProducesTempFail below — but DNSBL
+// specifically is carved out of it by design. A real end-to-end (not just
+// Decide-level) regression test for this exemption is exactly what would
+// catch someone adding a DNSBL disjunct to Decide's rule 9.
 func TestVerify_DNSBLTimeoutDoesNotDeferDelivery(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.EnableSPF = false
@@ -174,7 +169,7 @@ func TestVerify_DNSBLTimeoutDoesNotDeferDelivery(t *testing.T) {
 		t.Fatalf("DNSBL.Status = %q, want %q — the check itself must still honestly report it could not complete", got.DNSBL.Status, StatusTempError)
 	}
 	if got.Action == ActionTempFail {
-		t.Fatalf("Action = %q — a DNSBL outage must not defer delivery (Finding I4)", got.Action)
+		t.Fatalf("Action = %q — a DNSBL outage must not defer delivery", got.Action)
 	}
 	if got.Action != ActionAccept {
 		t.Fatalf("Action = %q, want %q (SPF none + DKIM none score 0.3, under QuarantineAt; DNSBL's temp-failed contribution is absent, not scored)", got.Action, ActionAccept)
@@ -187,18 +182,19 @@ func TestVerify_DNSBLTimeoutDoesNotDeferDelivery(t *testing.T) {
 	}
 }
 
-// TestVerify_SPFTimeoutProducesTempFail extends property 2 to SPF
-// specifically — the one check whose DNS-failure classification does not go
-// through this package's own wrapDNSErr at all. spf.go passes the Resolver
+// TestVerify_SPFTimeoutProducesTempFail pins "an unfinished verification
+// must never read as a clean bill of health" for SPF specifically — the one
+// check whose DNS-failure classification does not go through this
+// package's own wrapDNSErr at all. spf.go passes the Resolver
 // straight to blitiri.com.ar/go/spf via spf.WithResolver, so whether a
 // context timeout reads as StatusTempError (safe) or something else (not
 // safe) rests entirely on that third-party library's own isTemporary — an
 // `err.(*net.DNSError)` type assertion (spf.go's verified library facts) —
 // rather than on anything this package unit-tests directly the way
 // dmarc_test.go's TestWrapDNSErr does for the other three checks. Decide's
-// ladder also treats SPF differently from DKIM: rule 8 checks
+// ladder also treats SPF differently from DKIM: rule 9 checks
 // r.SPF.Status == StatusTempError directly, not via DMARC's propagation the
-// way DKIM's temp-error reaches rule 7, so a misclassification here would
+// way DKIM's temp-error reaches rule 8, so a misclassification here would
 // bypass DMARC's rule entirely rather than being caught downstream of it.
 //
 // This deliberately does not assert anything about the library's internal
@@ -241,21 +237,19 @@ func TestVerify_SPFTimeoutProducesTempFail(t *testing.T) {
 	}
 }
 
-// TestVerify_CallerContextCancelsInFlightWork pins the "Ordering" section's
-// requirement that the caller's ctx, not just cfg.Timeout, bounds the
-// pipeline: cfg.Timeout is set far longer than the caller's own deadline, so
-// if Verify only respected its own internal timeout, this would block for
-// the full 5 seconds instead of returning shortly after the caller's ctx
-// expires.
+// TestVerify_CallerContextCancelsInFlightWork pins the requirement that the
+// caller's ctx, not just cfg.Timeout, bounds the pipeline: cfg.Timeout is
+// set far longer than the caller's own deadline, so if Verify only
+// respected its own internal timeout, this would block for the full 5
+// seconds instead of returning shortly after the caller's ctx expires.
 //
-// SPF is the vehicle here (not DNSBL, as an earlier version of this test
-// used): after Finding I4 (Phase 2b review), a temp-failed DNSBL no longer
-// produces ActionTempFail at all (see
+// SPF is the vehicle here, not DNSBL: a temp-failed DNSBL does not produce
+// ActionTempFail at all (see
 // TestVerify_DNSBLTimeoutDoesNotDeferDelivery, above), which would make
 // this test's assertion fail for a reason that has nothing to do with the
 // property it exists to prove — ctx bounding the pipeline. SPF's temperror
-// still always defers (rule 9), so it stays a valid vehicle for that
-// property regardless of DNSBL's own exemption.
+// always defers (rule 9), so it is a valid vehicle for that property
+// regardless of DNSBL's own exemption.
 func TestVerify_CallerContextCancelsInFlightWork(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.EnableSPF = true
@@ -288,7 +282,7 @@ func TestVerify_CallerContextCancelsInFlightWork(t *testing.T) {
 	}
 }
 
-// TestVerify_DisabledChecksCostNoDNSQuery pins property 3: with every check
+// TestVerify_DisabledChecksCostNoDNSQuery pins that with every check
 // disabled, Verify reports StatusNone across the board and issues zero DNS
 // lookups — for an input that, with the checks enabled, would generate
 // several (a MailFrom domain to query for SPF, a From header for DMARC, an
@@ -335,7 +329,7 @@ func TestVerify_DisabledChecksCostNoDNSQuery(t *testing.T) {
 	}
 }
 
-// TestVerify_NeverPanicsOrErrorsOnAdversarialInput pins property 4: Verify
+// TestVerify_NeverPanicsOrErrorsOnAdversarialInput pins that Verify
 // has no error return at all (enforced by its signature — this test can't
 // make that any more true), and every failure mode inside the four checks
 // must resolve to a Status rather than propagate as a panic. This drives
@@ -378,7 +372,7 @@ func TestVerify_NeverPanicsOrErrorsOnAdversarialInput(t *testing.T) {
 	}
 }
 
-// TestVerify_LogsNothingMessageDerived pins property 5: the only things
+// TestVerify_LogsNothingMessageDerived pins that the only things
 // Verify logs are the action, the four statuses, and the score. It must
 // never log the From header, the subject, or the body — this test plants a
 // distinctive secret in all three and asserts none of them appear in the

@@ -70,7 +70,7 @@ domain/         the rules, one package per use case, with the interfaces they ne
 gateways/       what implements those interfaces: PostgreSQL, the relay, HTTP
 pkg/mailvault   the Go client for the API, which the CLI is built on
 internal/       helpers shared by the above, and test support
-docs/           webhooks and inboxes, in depth
+docs/           webhooks, inboxes and message verification, in depth
 ```
 
 A rule belongs in `domain/`; `app/` translates a protocol into a call to it

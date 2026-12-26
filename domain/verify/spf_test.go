@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// TestCheckSPF_AuthorizedIPPasses pins property 1: a sender IP the domain's
+// TestCheckSPF_AuthorizedIPPasses pins that a sender IP the domain's
 // SPF record authorises yields StatusPass.
 func TestCheckSPF_AuthorizedIPPasses(t *testing.T) {
 	f := &fakeResolver{
@@ -31,7 +31,7 @@ func TestCheckSPF_AuthorizedIPPasses(t *testing.T) {
 	}
 }
 
-// TestCheckSPF_UnauthorizedIPStatusByQualifier pins property 2: an
+// TestCheckSPF_UnauthorizedIPStatusByQualifier pins that an
 // unauthorised IP resolves to the status matching the record's "all"
 // qualifier — -all/fail, ~all/softfail, ?all/neutral.
 func TestCheckSPF_UnauthorizedIPStatusByQualifier(t *testing.T) {
@@ -67,7 +67,7 @@ func TestCheckSPF_UnauthorizedIPStatusByQualifier(t *testing.T) {
 	}
 }
 
-// TestCheckSPF_NoRecordYieldsNone pins property 3: a domain that publishes no
+// TestCheckSPF_NoRecordYieldsNone pins that a domain that publishes no
 // SPF record (present in DNS, but no "v=spf1" TXT line) yields StatusNone.
 func TestCheckSPF_NoRecordYieldsNone(t *testing.T) {
 	f := &fakeResolver{
@@ -90,7 +90,7 @@ func TestCheckSPF_NoRecordYieldsNone(t *testing.T) {
 	}
 }
 
-// TestCheckSPF_DNSFailureYieldsTempErrorNeverFail pins property 4: a
+// TestCheckSPF_DNSFailureYieldsTempErrorNeverFail pins that a
 // transient DNS failure while fetching the domain's SPF record yields
 // StatusTempError, never StatusFail. Treating a resolver outage as a
 // forgery would turn an infrastructure problem into a mail outage.
@@ -114,7 +114,7 @@ func TestCheckSPF_DNSFailureYieldsTempErrorNeverFail(t *testing.T) {
 	}
 }
 
-// TestCheckSPF_EmptyMailFromUsesHeloDomain pins property 5: an empty
+// TestCheckSPF_EmptyMailFromUsesHeloDomain pins that an empty
 // MailFrom — a bounce, MAIL FROM:<> — is checked against the HELO domain per
 // RFC 7208 §2.3, and does not error. Bounces are legitimate and common;
 // treating one as a failure would reject every bounce message on the
@@ -141,7 +141,7 @@ func TestCheckSPF_EmptyMailFromUsesHeloDomain(t *testing.T) {
 	}
 }
 
-// TestCheckSPF_LookupBudgetEnforced pins property 6: the RFC's 10-lookup
+// TestCheckSPF_LookupBudgetEnforced pins that the RFC's 10-lookup
 // budget is enforced. A record with many sibling include: terms must not
 // cause more than the budgeted number of DNS lookups — this is the
 // library's job (blitiri.com.ar/go/spf enforces it internally), and this
@@ -192,7 +192,7 @@ func TestCheckSPF_LookupBudgetEnforced(t *testing.T) {
 	}
 }
 
-// TestCheckSPF_DisabledSkipsDNS pins property 7: Config.EnableSPF == false
+// TestCheckSPF_DisabledSkipsDNS pins that Config.EnableSPF == false
 // yields StatusNone without issuing any DNS query at all.
 func TestCheckSPF_DisabledSkipsDNS(t *testing.T) {
 	f := &fakeResolver{
@@ -218,7 +218,7 @@ func TestCheckSPF_DisabledSkipsDNS(t *testing.T) {
 	}
 }
 
-// TestCheckSPF_DomainFieldNamesEvaluatedDomain pins property 8: the result's
+// TestCheckSPF_DomainFieldNamesEvaluatedDomain pins that the result's
 // Domain field names the domain whose policy was evaluated — the MailFrom
 // domain when one is present, distinct from the HELO domain used to send the
 // envelope.

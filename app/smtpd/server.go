@@ -26,11 +26,9 @@ type Server struct {
 // startup instead of quietly serving plaintext.
 //
 // cfg.Verifier may be nil: a nil Verifier disables the anti-spam pipeline
-// entirely and preserves Phase 2a's behaviour (every message accepted and
-// tagged "accept"), which is what makes wiring one up safe to roll out
-// gradually. It is a Config field rather than a parameter of its own so that
-// New's signature — and every existing caller of it — stays unchanged by
-// this addition.
+// entirely, and every message is accepted and tagged "accept". It is a
+// Config field rather than a parameter of its own so that a caller with no
+// pipeline to wire has nothing to pass.
 func New(cfg Config, d Deliverer, log *slog.Logger) (*Server, error) {
 	// Carried on our own copy of cfg (a value parameter, so this cannot
 	// surprise the caller) so that Server.Listen — which calls the
@@ -239,7 +237,7 @@ func (w *smtpDebugWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// limitedListener enforces all of L0's accept-time controls
+// limitedListener enforces all the accept-time controls
 // before go-smtp ever sees the connection: the per-IP rate limit, a global
 // concurrent-connection cap, a per-IP concurrent-connection cap, and an
 // absolute connection lifetime.
@@ -281,9 +279,8 @@ func (w *smtpDebugWriter) Write(p []byte) (int, error) {
 // passthroughs to their underlying connection (crypto/tls conn.go:143-158),
 // so countingConn's release and deadline clamp (below) still apply
 // transitively without go-smtp or crypto/tls needing to know either exists.
-// This ordering is what let the Phase 2a regression happen once already:
-// wrapping the connection *above* the TLS listener reached go-smtp directly
-// and broke the assertion.
+// The other ordering is a bug, not a style choice: a wrapper *above* the TLS
+// listener reaches go-smtp directly and breaks the assertion.
 type limitedListener struct {
 	net.Listener
 	limiter  *limiter
@@ -299,7 +296,7 @@ type limitedListener struct {
 	perIP   map[string]int64 // open connections per bucket key; entries are deleted at zero
 }
 
-// newLimitedListener wraps l with the L0 accept-time controls. lim must be
+// newLimitedListener wraps l with the accept-time controls. lim must be
 // non-nil; a limiter built from a non-positive RatePerMinute already disables
 // itself (see ratelimit.go), so there is no separate "off" case to handle
 // here. max, maxPerIP <= 0 disable their respective caps; lifetime <= 0
@@ -385,10 +382,9 @@ func (ll *limitedListener) Accept() (net.Conn, error) {
 					ll.current.Add(-1)
 				}
 				ll.releasePerIP(ip)
-				// Deferred #12 (Phase 2b review): this branch used to
-				// release its slots and close silently, which made the doc
-				// comment above ("every refusal is logged") false for this
-				// one case. A SetDeadline failure this early is itself
+				// Logged like every other refusal, so that "every
+				// refusal is logged" (the doc comment above) holds for
+				// this case too. A SetDeadline failure this early is itself
 				// diagnostic of something wrong with the connection
 				// (already closed by the peer, an exotic net.Conn
 				// implementation in tests, ...), so it is worth exactly the

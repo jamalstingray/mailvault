@@ -128,7 +128,7 @@ func TestSMTPConfigProjectionCarriesEverySetting(t *testing.T) {
 // TestSMTPConfigProjectionDisablesRequireTLSWhenModeIsOff pins the one place
 // the two defaults SMTP_REQUIRE_TLS=true and SMTP_TLS_MODE=off are reconciled.
 // smtpd.New rejects that combination unconditionally — it has no notion of
-// environment — but spec §4 tolerates it in development, where it must stay a
+// environment — but it is tolerated in development, where it must stay a
 // warning and leave enforcement inert. The projection is what keeps the two
 // consistent: smtpd never sees "require TLS on a listener that offers none".
 func TestSMTPConfigProjectionDisablesRequireTLSWhenModeIsOff(t *testing.T) {
@@ -168,7 +168,7 @@ func TestValidateRejectsANegativeRateBurst(t *testing.T) {
 }
 
 func TestValidateAcceptsZeroAndPositiveRateBurst(t *testing.T) {
-	// Zero is the documented way to disable the L0 rate limiter entirely
+	// Zero is the documented way to disable the rate limiter entirely
 	// (see Config.SMTPRatePerMinute), so it must not be rejected here.
 	for _, burst := range []int{0, 1, 20} {
 		cfg := validConfig()
@@ -334,7 +334,7 @@ func TestValidateAcceptsAPositiveSMTPMaxMessageBytes(t *testing.T) {
 	assert.NoError(t, cfg.Validate())
 }
 
-// --- Task 10: anti-spam pipeline config guards ---
+// --- Anti-spam pipeline config guards ---
 
 func TestValidateRejectsANonPositiveVerifyMaxDKIMSignatures(t *testing.T) {
 	// go-msgauth treats zero as "unlimited" for MaxVerifications, turning a
@@ -472,7 +472,7 @@ func TestValidateAcceptsVerifyQuarantineAtEqualToVerifyRejectAt(t *testing.T) {
 	assert.NoError(t, cfg.Validate())
 }
 
-// TestValidateRejectsANonPositiveVerifyTimeout is review finding 1: a zero
+// TestValidateRejectsANonPositiveVerifyTimeout pins the guard: a zero
 // VERIFY_TIMEOUT yields an already-expired context, so every check inside
 // Verify reports StatusTempError before it can even run and Decide's ladder
 // returns ActionTempFail for every message — the daemon 451s all inbound
@@ -506,7 +506,7 @@ func TestConfigLoadRejectsANonPositiveVerifyTimeoutFromTheEnvironment(t *testing
 	assert.Contains(t, err.Error(), "VERIFY_TIMEOUT")
 }
 
-// TestValidateRejectsAVerifyDNSResolverWithNoPort is review finding 6: a
+// TestValidateRejectsAVerifyDNSResolverWithNoPort pins the guard: a
 // bare host with no port (a natural typo — "8.8.8.8" instead of
 // "8.8.8.8:53") makes every dial the resolver attempts fail with "missing
 // port in address", so every check temp-errors and the daemon 451s all
@@ -546,12 +546,11 @@ func TestConfigLoadRejectsANonPositiveVerifyMaxDKIMSignaturesFromTheEnvironment(
 }
 
 // TestValidateRejectsANonPositiveVerifyRspamdTimeoutWhenConfigured pins
-// task-11-brief.md property 4's supporting guard: once VERIFY_RSPAMD_URL is
-// set, a non-positive VERIFY_RSPAMD_TIMEOUT hands every rspamd call an
+// the guard on rspamd's own timeout: once VERIFY_RSPAMD_URL is set, a
+// non-positive VERIFY_RSPAMD_TIMEOUT hands every rspamd call an
 // already-expired context — CheckRspamd would fail every message with
-// StatusTempError, which never fails delivery on its own (property 3), but
-// silently makes rspamd permanently inert while the operator believes it's
-// running.
+// StatusTempError, which never fails delivery on its own, but silently
+// makes rspamd permanently inert while the operator believes it's running.
 func TestValidateRejectsANonPositiveVerifyRspamdTimeoutWhenConfigured(t *testing.T) {
 	for _, d := range []time.Duration{0, -time.Second} {
 		cfg := validConfig()
@@ -577,7 +576,7 @@ func TestValidateAcceptsANonPositiveVerifyRspamdTimeoutWhenRspamdUnset(t *testin
 }
 
 // TestValidateRejectsVerifyRspamdTimeoutNotShorterThanVerifyTimeout pins the
-// "separately from and shorter than" half of property 4: a
+// "separately from and shorter than" half of the same guard: a
 // VerifyRspamdTimeout that is not strictly less than VerifyTimeout defeats
 // the whole reason rspamd gets its own timeout (see the field's doc comment)
 // — a slow rspamd would then be able to consume the entire pipeline budget
@@ -735,7 +734,7 @@ func withInboxDefaults(cfg Config) Config {
 	return cfg
 }
 
-// --- Task 7: relay, forwarding, deliver-timeout, and registration settings ---
+// --- Relay, forwarding, deliver-timeout, and registration settings ---
 
 func TestValidateRejectsEmptyRelayAddressOutsideDevelopment(t *testing.T) {
 	// With no relay configured, every accepted message has nowhere to be
@@ -1122,9 +1121,9 @@ func TestRunPropagatesADatabasePingFailure(t *testing.T) {
 	require.ErrorContains(t, err, "database")
 }
 
-// TestBuildWiresARealVerifierIntoTheSMTPConfig is review finding 2: the one
-// line that makes Task 10 live in production is
-// "smtpCfg.Verifier = verify.New(...)" in build (daemon.go). Every other
+// TestBuildWiresARealVerifierIntoTheSMTPConfig pins the composition: the one
+// line that makes the anti-spam pipeline live in production is
+// "m.cfg.Verifier = verify.New(...)" in buildMail (daemon.go). Every other
 // test that exercises verification builds smtpd.Config by hand, and
 // verifyConfig/dnsResolver/splitCommaList are each tested in isolation — none of
 // that fails if the composition line above is ever deleted. This test calls
@@ -1178,7 +1177,7 @@ func TestBuildWiresARealVerifierIntoTheSMTPConfig(t *testing.T) {
 
 	assert.NotNil(t, d.smtpCfg.Verifier,
 		"build must wire a real Verifier into the SMTP listener's Config — deleting the "+
-			"\"smtpCfg.Verifier = verify.New(...)\" line in build must make this test fail")
+			"\"m.cfg.Verifier = verify.New(...)\" line in buildMail must make this test fail")
 
 	assert.IsType(t, (*relaysmtp.Client)(nil), d.relay,
 		"with RELAY_ADDRESS set, build must wire a real relay client — deleting the "+
@@ -1444,7 +1443,7 @@ func (stubDeliverer) Deliver(context.Context, []forward.Route, []byte, forward.E
 	return errors.New("not implemented")
 }
 
-// --- Task 5: ROLE, so one binary is the API or the SMTP pod ---
+// --- ROLE, so one binary is the API or the SMTP pod ---
 
 // TestRoleHelpersSelectTheHalvesEachRoleServes pins the two predicates every
 // branch in build and Validate is written against. The empty string is
@@ -1491,9 +1490,8 @@ func TestValidateAcceptsEachRole(t *testing.T) {
 }
 
 func TestValidateRejectsShortInternalToken(t *testing.T) {
-	// 32 characters is the floor spec §2 fixes for the shared secret that
-	// stands between the internal resolve endpoint and anyone who can reach
-	// the API's port.
+	// 32 characters is the floor for the shared secret that stands between
+	// the internal resolve endpoint and anyone who can reach the API's port.
 	cfg := validConfig()
 	cfg.InternalToken = strings.Repeat("x", 31)
 
@@ -1637,13 +1635,13 @@ func TestValidateAcceptsResolveTimeoutBelowOpTimeout(t *testing.T) {
 	assert.NoError(t, cfg.Validate())
 }
 
-// TestValidateAcceptsResolveTimeoutNotBelowOpTimeoutForAllRole pins the fix
-// for final-review finding M1: the all role resolves recipients in-process
+// TestValidateAcceptsResolveTimeoutNotBelowOpTimeoutForAllRole pins the
+// scope of the ordering guard: the all role resolves recipients in-process
 // through pgForward and never constructs a resolverapi.Client, so
-// RESOLVE_TIMEOUT has no effect on it. Before the fix this configuration
-// tripped the same ordering guard as the smtp role, so a single-process
-// operator who tuned SMTP_OP_TIMEOUT down could hit a startup failure over a
-// setting that does nothing for them.
+// RESOLVE_TIMEOUT has no effect on it. If this configuration tripped the
+// same ordering guard as the smtp role, a single-process operator who tuned
+// SMTP_OP_TIMEOUT down could hit a startup failure over a setting that does
+// nothing for them.
 func TestValidateAcceptsResolveTimeoutNotBelowOpTimeoutForAllRole(t *testing.T) {
 	cfg := validConfig()
 	cfg.Role = roleAll
@@ -1654,8 +1652,8 @@ func TestValidateAcceptsResolveTimeoutNotBelowOpTimeoutForAllRole(t *testing.T) 
 }
 
 // TestValidateRejectsNonPositiveResolveTimeoutForAllRole proves that scoping
-// the ordering check to the smtp role (M1) left the positivity check exactly
-// where it was: under roleServesSMTP(), which still includes all. A
+// the ordering check to the smtp role leaves the positivity check exactly
+// where it is: under roleServesSMTP(), which includes all. A
 // non-positive RESOLVE_TIMEOUT is nonsensical regardless of whether the
 // active role ever reads it for ordering against SMTP_OP_TIMEOUT.
 func TestValidateRejectsNonPositiveResolveTimeoutForAllRole(t *testing.T) {
@@ -2012,10 +2010,10 @@ func TestRunServesOnlyTheListenersBuiltForTheRole(t *testing.T) {
 }
 
 // TestBuildRoleAllResolvesInProcessAndGatesTheInternalRoutesOnTheToken pins
-// the row of spec §4's table that has to keep working unchanged: the
-// single-process deployment resolves recipients against its own database
-// pool, with no HTTP hop and no token involved, and mounts the internal
-// routes only once an operator sets one. Getting either wrong is invisible
+// the deployment that has to keep working unchanged: the single-process
+// deployment resolves recipients against its own database pool, with no
+// HTTP hop and no token involved, and mounts the internal routes only once
+// an operator sets one. Getting either wrong is invisible
 // from the outside — mail still flows — which is why the dynamic type of the
 // resolver is asserted rather than the daemon's behaviour.
 func TestBuildRoleAllResolvesInProcessAndGatesTheInternalRoutesOnTheToken(t *testing.T) {

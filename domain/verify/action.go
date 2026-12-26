@@ -1,20 +1,14 @@
 package verify
 
-// Decide turns the four checks' results into one Action and the numeric
-// score that gets stored in auth_results alongside it.
+// Decide turns the checks' results into one Action and the numeric score
+// that is logged alongside it.
 //
-// This is the one place in domain/verify where the plan gives a literal
-// specification instead of properties (plan-context.md) — the ladder below
-// and the score table in computeScore are that specification, not an
-// implementation detail open to reinterpretation.
+// The ladder below and the score table in computeScore are the
+// specification of that decision: the order of the rules is part of it.
 //
-// The legacy determineAction/riskScoreToAction are deliberately not ported.
-// Their weights gave a content scorer up to 0.4 of the risk and a
-// reputation score 0.3; with content cut and reputation reduced
-// to DNSBL, those weights mean nothing here. Worse, legacy averaged DMARC
-// into the score as one more signal. DMARC is not a signal — it is a policy
-// the domain owner published about their own mail — so this ladder checks
-// it first, as policy, and only asks the score a question for the mail a
+// DMARC is not averaged into the score as one more signal. It is a policy
+// the domain owner published about their own mail, so the ladder checks it
+// first, as policy, and only asks the score a question for the mail a
 // domain owner made no enforceable claim about (DMARC none, or p=none).
 //
 // Decide is pure: no DNS, no I/O, no clock. That is what makes it
@@ -36,9 +30,8 @@ func Decide(cfg Config, r Result) (Action, float64) {
 		//
 		// The cfg.DNSBLRejectAt > 0 guard is load-bearing, not defensive
 		// boilerplate: len(nil) >= 0 is true, so without it a zero value —
-		// whether an operator's honest attempt to spell "disabled" as 0,
-		// or simply an unset environment variable once Task 10 sources
-		// this from the environment — would make this case match every
+		// an operator's honest attempt to spell "disabled" as 0, or an
+		// unset VERIFY_DNSBL_REJECT_AT — would make this case match every
 		// single message, including a clean DMARC pass with no listings
 		// at all, before rule 2 or rule 3 ever run.
 		return ActionReject, score
@@ -54,26 +47,24 @@ func Decide(cfg Config, r Result) (Action, float64) {
 		return ActionQuarantine, score
 
 	case r.DMARC.Status == StatusPass && (r.Rspamd.Status == StatusFail || r.Rspamd.Status == StatusSoftFail):
-		// Rule 3 (Finding I1, Phase 2b review): the same principle as rule
-		// 2, applied to rspamd instead of DNSBL — a DMARC pass
-		// authenticates who sent the message, not whether they are
-		// trustworthy. Before this rule existed, rule 2's own comment
-		// already stated that principle but applied it only to DNSBL;
-		// rspamd's verdict on a DMARC-passing message fell straight
-		// through to rule 4's bare accept, regardless of how confident
-		// rspamd was, making rspamd inert against exactly the spam class
-		// it is the one check in this pipeline equipped to catch: a
-		// spammer-registered domain publishing its own SPF/DKIM/DMARC
-		// that align perfectly. Rule 10's "a third party's opinion does
-		// not get to outrank what the domain owner published" defence
-		// does not apply here — a p=none, no-record, or bare-pass domain
-		// has published no enforcement request, so there is nothing being
-		// outranked by consulting rspamd. Quarantine, not reject: an authenticated
-		// sender still gets the benefit of the doubt (spec §6.4 — a
-		// quarantined message is stored and readable, not dropped). Do
-		// not delete this as "redundant with rule 4" for the same reason
-		// rule 2 isn't: rule 4's bare DMARC-pass condition would accept
-		// this exact case if this rule did not intercept it first.
+		// Rule 3: the same principle as rule 2, applied to rspamd instead
+		// of DNSBL — a DMARC pass authenticates who sent the message, not
+		// whether they are trustworthy. Without this rule rspamd's verdict
+		// on a DMARC-passing message would fall straight through to rule
+		// 4's bare accept, however confident rspamd was, which would make
+		// rspamd inert against exactly the spam it is the one check here
+		// equipped to catch: a spammer-registered domain publishing its
+		// own SPF/DKIM/DMARC that align perfectly. Rule 10's "a third
+		// party's opinion does not get to outrank what the domain owner
+		// published" does not apply here — a p=none, no-record, or
+		// bare-pass domain has published no enforcement request, so
+		// nothing is outranked by consulting rspamd. Quarantine, not
+		// reject: an authenticated sender still gets the benefit of the
+		// doubt, and a quarantined message is delivered tagged, not
+		// dropped. Do not delete this as "redundant with rule 4" for the
+		// same reason rule 2 isn't: rule 4's bare DMARC-pass condition
+		// would accept this exact case if this rule did not intercept it
+		// first.
 		return ActionQuarantine, score
 
 	case r.DMARC.Status == StatusPass:
@@ -127,10 +118,10 @@ func Decide(cfg Config, r Result) (Action, float64) {
 		//   1. the DMARC record lookup itself hit a resolver outage
 		//      (dmarc.go's lookupDMARCRecord path), or
 		//   2. a record *was* found, neither identifier aligned, but SPF
-		//      or DKIM could not itself be evaluated (Task 6's
-		//      temperror-propagation: dmarc.go promotes an unevaluated
-		//      leg into DMARCResult.Status == StatusTempError rather than
-		//      reporting a confident StatusFail that might be wrong).
+		//      or DKIM could not itself be evaluated (dmarc.go promotes
+		//      an unevaluated leg into DMARCResult.Status ==
+		//      StatusTempError rather than reporting a confident
+		//      StatusFail that might be wrong).
 		// Either way this is not a malformed-From-header case — that is
 		// StatusPermError, which deliberately falls through to the score
 		// instead (see computeScore). Defer rather than bounce mail from a
@@ -155,15 +146,11 @@ func Decide(cfg Config, r Result) (Action, float64) {
 		// TestDecide_DKIMTempErrorReachesRule8ThroughDMARCPropagation.
 		//
 		// r.DNSBL.Status == StatusTempError is ALSO deliberately NOT
-		// checked here (Finding I4, Phase 2b review — this rule used to
-		// include it, and that was the defect it introduced). DNSBL
-		// contributes to computeScore, not to any policy decision, and it
-		// contributes at most 0.4 of a possible 1.0 — the same missing
-		// return-code handling behind Finding C1 that turned an ordinary
-		// blocklist rate-limit reply into an unconditional hard reject for
-		// every message could, through this rule, just as easily have
-		// turned it into an unconditional defer instead; disproportionate
-		// either way. SPF is not the same kind of signal: RFC 7208 §2.6.1
+		// checked here. DNSBL contributes to computeScore, not to any
+		// policy decision, and a single listing contributes 0.4 of a
+		// possible 1.0: deferring every message whenever a blocklist is
+		// rate-limiting or unreachable would be disproportionate. SPF is
+		// not the same kind of signal: RFC 7208 §2.6.1
 		// itself endorses a 4xx when SPF evaluation cannot complete, and
 		// an unresolved SPF leg is also a DMARC alignment input that rule
 		// 8 above cannot always catch — a domain publishing no DMARC
@@ -175,20 +162,17 @@ func Decide(cfg Config, r Result) (Action, float64) {
 		return ActionTempFail, score
 
 	case r.Rspamd.Status == StatusFail && cfg.RejectOnPolicy:
-		// Rule 10 (Task 11, gated per Finding I2 of the Phase 2b review):
-		// rspamd's own high-confidence spam verdict, rejected outright
-		// only once this deployment has opted in to rejecting on policy —
-		// the same gate rules 5/6 apply to a domain's own published
-		// p=reject. Before this fix, rspamd's reject bypassed
-		// RejectOnPolicy entirely, which inverted the intended posture: a
-		// third party's content opinion bounced mail unconditionally the
-		// moment VERIFY_RSPAMD_URL was set, while the sending domain's own
-		// explicitly published p=reject — much stronger evidence — only
-		// quarantined until an operator opted in. Gating this the same way
-		// means an rspamd false positive on an untuned instance is
-		// recoverable (quarantined, not bounced) on a fresh deployment's
-		// conservative default, exactly like every other reject path in
-		// this ladder.
+		// Rule 10: rspamd's own high-confidence spam verdict, rejected
+		// outright only once this deployment has opted in to rejecting on
+		// policy — the same gate rules 5/6 apply to a domain's own
+		// published p=reject. Without the gate the posture would be
+		// inverted: a third party's opinion about content would bounce
+		// mail the moment VERIFY_RSPAMD_URL was set, while the sending
+		// domain's own published p=reject — much stronger evidence — only
+		// quarantined until an operator opted in. Gated, an rspamd false
+		// positive on an untuned instance is recoverable (quarantined, not
+		// bounced) on a fresh deployment's conservative default, like
+		// every other reject path in this ladder.
 		//
 		// This sits deliberately between rule 9 above and rule 13 below,
 		// not above rules 1-9 and not folded into computeScore: rspamd is
@@ -205,9 +189,8 @@ func Decide(cfg Config, r Result) (Action, float64) {
 		// nothing else had an opinion about. It still runs before rule
 		// 13's score-based reject, not after: an operator who pays for
 		// rspamd specifically to catch what SPF/DKIM/DMARC/DNSBL cannot
-		// (spec §6.3's whole reason for rspamd existing) must not have
-		// that verdict quietly outvoted by a marginal local score sitting
-		// just under RejectAt.
+		// must not have that verdict quietly outvoted by a marginal local
+		// score sitting just under RejectAt.
 		return ActionReject, score
 
 	case r.Rspamd.Status == StatusFail:
@@ -222,13 +205,13 @@ func Decide(cfg Config, r Result) (Action, float64) {
 		// "add header", "rewrite subject", "soft reject" or "greylist"
 		// (see rspamd.go's rspamdStatus for why greylist lands here
 		// specifically: this pipeline has no triplet store or
-		// deferred-retry path to actually greylist with, spec §6.5). Tag
-		// it rather than bounce it — the same asymmetry rule 7's DMARC
-		// p=quarantine gets, for the same reason: "suspicious" is not
-		// "confirmed", and there is no quarantine folder to lose the
-		// message in (plan-context.md) if this call turns out wrong. This
-		// case is never gated by RejectOnPolicy: it can only quarantine,
-		// never reject, so there is nothing for that gate to guard.
+		// deferred-retry path to actually greylist with). Tag it rather
+		// than bounce it — the same asymmetry rule 7's DMARC p=quarantine
+		// gets, for the same reason: "suspicious" is not "confirmed", and
+		// a quarantined message is still delivered, tagged, so nothing is
+		// lost if this call turns out wrong. This case is never gated by
+		// RejectOnPolicy: it can only quarantine, never reject, so there
+		// is nothing for that gate to guard.
 		return ActionQuarantine, score
 
 	case score >= cfg.RejectAt && cfg.RejectOnPolicy:
@@ -253,9 +236,8 @@ func Decide(cfg Config, r Result) (Action, float64) {
 	}
 }
 
-// computeScore is the table from task-8-brief.md, plus the DMARC permerror
-// row this task's brief adds on top of it. It never returns a value outside
-// [0, 1].
+// computeScore is the score table: what each check's status adds, in
+// tenths. It never returns a value outside [0, 1].
 //
 // Every contribution in the table is a multiple of 0.1, so the running
 // total is accumulated as an integer count of tenths and converted to a
@@ -277,10 +259,10 @@ func Decide(cfg Config, r Result) (Action, float64) {
 // is worse than an upward bias: no identifier can ever align, so every
 // message from a domain that publishes DMARC lands on StatusFail and is
 // quarantined or rejected wholesale by rules 5/6, regardless of the score.
-// Preventing that combination is a Config.Validate concern (deferred to
-// Task 10, where these settings are first sourced from the environment),
-// not something computeScore can fix by itself — it can only score
-// correctly the Result it's given.
+// Refusing that combination is the daemon configuration's job (it is
+// checked where VERIFY_ENABLE_* are read, in app/daemon), not something
+// computeScore can fix by itself — it can only score correctly the Result
+// it's given.
 func computeScore(r Result) float64 {
 	var tenths int
 
@@ -327,9 +309,10 @@ func computeScore(r Result) float64 {
 	tenths += 4 * len(r.DNSBL.Listings)
 
 	if r.DMARC.Status == StatusPermError {
-		// A malformed From header (missing, unparsable, or duplicated —
-		// the DMARC-split vector closed in Task 6) means the message
-		// could not be evaluated for alignment at all. That is not the
+		// A malformed From header (missing, unparsable, or duplicated,
+		// which is how one message shows two senders to two readers) means
+		// the message could not be evaluated for alignment at all. That is
+		// not the
 		// same as a domain that simply publishes no DMARC record
 		// (StatusNone, which contributes nothing here) — it is malformed
 		// in a way that defeats authentication, so it is scored. The
