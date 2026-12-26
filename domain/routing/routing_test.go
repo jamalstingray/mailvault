@@ -28,6 +28,19 @@ type memRepo struct {
 
 	// listed is every query ListAddresses was given.
 	listed []AddressQuery
+
+	// meanwhile, when set, runs once just before the named repository call
+	// takes effect: what another request, or the recheck job, did between
+	// this request's read and its write.
+	meanwhile map[string]func()
+}
+
+// interleave runs and forgets what was set to happen before call.
+func (m *memRepo) interleave(call string) {
+	if f := m.meanwhile[call]; f != nil {
+		delete(m.meanwhile, call)
+		f()
+	}
 }
 
 func newMem() *memRepo {

@@ -149,6 +149,14 @@ type Repository interface {
 	GetDomain(ctx context.Context, userID, id string) (Domain, error) // ErrNotFound
 	DeleteDomain(ctx context.Context, userID, id string) error        // ErrNotFound
 	SetDomainStatus(ctx context.Context, id, status string, verifiedAt *time.Time) error
+	// MarkClaim sets the status of a claim that does not hold its domain,
+	// and only of such a claim: for one that is verified it changes nothing
+	// and returns ErrHoldsDomain. The check and the write are one
+	// statement, because what the caller read may be out of date by the
+	// time it writes: a contest can be settled in the claim's favour in
+	// between, and "failed" written over that would leave the domain with
+	// no holder.
+	MarkClaim(ctx context.Context, id, status string) error // ErrHoldsDomain, ErrNotFound
 	UserHostsDomain(ctx context.Context, userID, name string) (bool, error)
 
 	// VerifiedDomain returns the claim that holds name, whoever's it is:
@@ -169,13 +177,20 @@ type Repository interface {
 	// StatusVerified, or neither changes. It returns ErrDomainTaken unless
 	// the holder is still verified and its contest ended by at.
 	SupersedeDomain(ctx context.Context, holderID, claimantID string, at time.Time) error
-	// DomainsToRecheck returns verified claims whose record was last
-	// checked before checkedBefore or never, or whose contest ended by now;
-	// those waiting longest first, at most limit.
+	// DomainsToRecheck returns verified claims that are due a look, at most
+	// limit: those whose contest ended by now, and those whose record was
+	// last checked before checkedBefore or never. Each kind gets half of
+	// limit and is picked at random within it, so that neither a pile of
+	// contests nor a pile of claims whose lookups keep failing (which stay
+	// due) can keep the rest from being looked at.
 	DomainsToRecheck(ctx context.Context, checkedBefore, now time.Time, limit int) ([]Domain, error)
-	// DomainClaimants returns the claims on name that do not hold it,
-	// oldest first, at most limit.
-	DomainClaimants(ctx context.Context, name string, limit int) ([]Domain, error)
+	// ClaimantWithRecord returns the oldest claim on name that does not
+	// hold it and whose verification token is one of tokens: ErrNotFound
+	// when there is none. It is asked by token, and not by listing the
+	// claims, because anyone can add a claim on any name: a list would
+	// have to be cut somewhere, and the one claim that matters could be
+	// pushed past the cut.
+	ClaimantWithRecord(ctx context.Context, name string, tokens []string) (Domain, error)
 
 	// CreateAddress returns ErrNotFound when domainID is not owned by
 	// userID, and ErrAddressTaken when the (domain, local part) pair — or

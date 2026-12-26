@@ -147,6 +147,6 @@ the domain, which is to say by someone who controls its DNS. A holder who
 keeps their record published cannot be contested at all.
 
 Existing deployments: after the upgrade the first runs of the job look at
-every verified domain once (at most 100 per run). Domains whose record was
+every verified domain once (at most 50 per run). Domains whose record was
 removed after verification will show `txt_missing_since` from then on, and
 keep working.

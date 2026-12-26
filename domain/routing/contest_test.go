@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 // --- what memRepo needs for the watch on a claim's record -----------------
 
 func (m *memRepo) VerifiedDomain(_ context.Context, name string) (Domain, error) {
+	m.interleave("VerifiedDomain")
 	for _, d := range m.domains {
 		if d.Name == name && d.Status == StatusVerified {
 			return d, nil
@@ -41,6 +43,7 @@ func (m *memRepo) RecordTXTCheck(_ context.Context, id string, present bool, at 
 }
 
 func (m *memRepo) OpenContest(_ context.Context, id string, until, at time.Time) (time.Time, error) {
+	m.interleave("OpenContest")
 	d, ok := m.domains[id]
 	if !ok || d.Status != StatusVerified {
 		return time.Time{}, ErrNotFound
@@ -67,6 +70,7 @@ func (m *memRepo) CloseContest(_ context.Context, id string) error {
 }
 
 func (m *memRepo) SupersedeDomain(_ context.Context, holderID, claimantID string, at time.Time) error {
+	m.interleave("SupersedeDomain")
 	h, ok := m.domains[holderID]
 	c, ok2 := m.domains[claimantID]
 	if !ok || !ok2 || h.Status != StatusVerified || h.ContestedUntil == nil || at.Before(*h.ContestedUntil) {
@@ -98,18 +102,36 @@ func (m *memRepo) DomainsToRecheck(_ context.Context, checkedBefore, now time.Ti
 	return out, nil
 }
 
-func (m *memRepo) DomainClaimants(_ context.Context, name string, limit int) ([]Domain, error) {
-	var out []Domain
+func (m *memRepo) ClaimantWithRecord(_ context.Context, name string, tokens []string) (Domain, error) {
+	var found []Domain
 	for _, d := range m.domains {
-		if d.Name == name && d.Status != StatusVerified {
-			out = append(out, d)
+		if d.Name == name && d.Status != StatusVerified && slices.Contains(tokens, d.VerificationToken) {
+			found = append(found, d)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	if len(out) > limit {
-		out = out[:limit]
+	if len(found) == 0 {
+		return Domain{}, ErrNotFound
 	}
-	return out, nil
+	sort.Slice(found, func(i, j int) bool {
+		if !found[i].CreatedAt.Equal(found[j].CreatedAt) {
+			return found[i].CreatedAt.Before(found[j].CreatedAt)
+		}
+		return found[i].ID < found[j].ID
+	})
+	return found[0], nil
+}
+
+func (m *memRepo) MarkClaim(_ context.Context, id, status string) error {
+	d, ok := m.domains[id]
+	switch {
+	case !ok:
+		return ErrNotFound
+	case d.Status == StatusVerified:
+		return ErrHoldsDomain
+	}
+	d.Status, d.VerifiedAt = status, nil
+	m.domains[id] = d
+	return nil
 }
 
 // --- a contest, from both sides -------------------------------------------
@@ -432,4 +454,77 @@ func TestVerifyDomain_ASupersededClaimStaysSupersededUntilItContests(t *testing.
 	_, err = c.uc().VerifyDomain(context.Background(), "holder", c.holder.ID)
 	require.ErrorIs(t, err, ErrDomainTaken)
 	assert.Equal(t, StatusSuperseded, c.get(t, c.holder).Status)
+}
+
+// The recheck job and the claimant's own request can settle the same contest
+// in the same instant. Whichever writes second finds the holder already
+// gone. For the request that is not a refusal: the claim it is asking about
+// is the one that now holds the domain, and writing "failed" over it would
+// leave the domain with nobody.
+func TestVerifyDomain_AContestTheJobSettledFirstIsNotUndoneByTheRequest(t *testing.T) {
+	for _, call := range []string{
+		"SupersedeDomain", // the job wins the race at the last step
+		"VerifiedDomain",  // the job is done before the request looks for the holder
+	} {
+		t.Run("the job got there before "+call, func(t *testing.T) {
+			c := newContest(t)
+			until := c.open(t)
+			c.now = until
+			c.m.meanwhile = map[string]func(){call: func() {
+				require.NoError(t, c.m.SupersedeDomain(context.Background(), c.holder.ID, c.rival.ID, until))
+			}}
+
+			got, err := c.uc().VerifyDomain(context.Background(), "rival", c.rival.ID)
+
+			require.NoError(t, err)
+			assert.Equal(t, StatusVerified, got.Status)
+			assert.Equal(t, StatusVerified, c.get(t, c.rival).Status)
+			assert.Equal(t, StatusSuperseded, c.get(t, c.holder).Status)
+		})
+	}
+}
+
+// The same race with the request arriving while the contest is still open:
+// it must not park as "pending" a claim that came to hold the domain.
+func TestVerifyDomain_AClaimThatCameToHoldTheDomainIsNotParked(t *testing.T) {
+	c := newContest(t)
+	until := c.open(t)
+	c.now = until.Add(-time.Nanosecond)
+	c.m.meanwhile = map[string]func(){"OpenContest": func() {
+		require.NoError(t, c.m.SupersedeDomain(context.Background(), c.holder.ID, c.rival.ID, until))
+	}}
+
+	got, err := c.uc().VerifyDomain(context.Background(), "rival", c.rival.ID)
+
+	require.NoError(t, err, "not a 404 for a holder that is no longer one")
+	assert.Equal(t, StatusVerified, got.Status)
+	assert.Equal(t, StatusVerified, c.get(t, c.rival).Status)
+}
+
+// The same for a claim read as "superseded": the job can hand the domain
+// back to it directly, since it is the oldest claim whose record is
+// published. Its own request, arriving in that instant, must answer with the
+// domain and not with a refusal.
+func TestVerifyDomain_ASupersededClaimThatJustGotTheDomainBackIsToldSo(t *testing.T) {
+	c := newContest(t)
+	until := c.open(t)
+	c.now = until
+	_, err := c.uc().VerifyDomain(context.Background(), "rival", c.rival.ID)
+	require.NoError(t, err)
+	require.Equal(t, StatusSuperseded, c.get(t, c.holder).Status)
+
+	// The rival is contested in its turn, and that contest has run out.
+	again := until.Add(window)
+	_, err = c.m.OpenContest(context.Background(), c.rival.ID, again, until)
+	require.NoError(t, err)
+	c.now = again
+	c.publish(c.holderRecord)
+	c.m.meanwhile = map[string]func(){"VerifiedDomain": func() {
+		require.NoError(t, c.m.SupersedeDomain(context.Background(), c.rival.ID, c.holder.ID, again))
+	}}
+
+	got, err := c.uc().VerifyDomain(context.Background(), "holder", c.holder.ID)
+
+	require.NoError(t, err)
+	assert.Equal(t, StatusVerified, got.Status)
 }

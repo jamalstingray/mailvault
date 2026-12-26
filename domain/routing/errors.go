@@ -22,6 +22,9 @@ var (
 	// window has passed. It is always returned as a *ContestedError, which
 	// says when.
 	ErrDomainContested = errors.New("routing: domain is contested")
+	// ErrHoldsDomain is Repository.MarkClaim declining to touch a claim
+	// that holds its domain. No use case returns it.
+	ErrHoldsDomain = errors.New("routing: the claim holds its domain")
 	// ErrVersionMismatch: an edit to an address named the version it was
 	// based on, and the address has been edited since. Nothing was written.
 	ErrVersionMismatch = errors.New("routing: address was changed since it was read")

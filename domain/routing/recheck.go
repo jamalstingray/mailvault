@@ -2,18 +2,15 @@ package routing
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 )
 
 // recheckBatch bounds how many claims one RecheckDomains run looks at, and
-// so how many DNS questions it asks. Whatever is left is due on the next.
+// so how many DNS questions it asks: half of it for contests that have
+// ended, half for ordinary rechecks. Whatever is left is due on the next.
 const recheckBatch = 100
-
-// claimantBatch bounds how many waiting claims on one name are read when its
-// contest is settled. Each costs a string comparison, not a lookup: every
-// claim's record is published at the same name.
-const claimantBatch = 100
 
 // recheckLookupTimeout bounds one DNS question asked by RecheckDomains.
 const recheckLookupTimeout = 10 * time.Second
@@ -64,25 +61,27 @@ func (uc *UseCase) recheck(ctx context.Context, holder Domain, now time.Time) er
 		return nil
 	}
 
-	claimants, err := uc.repo.DomainClaimants(ctx, holder.Name, claimantBatch)
-	if err != nil {
+	claimant, err := uc.repo.ClaimantWithRecord(ctx, holder.Name, publishedTokens(recs))
+	switch {
+	case errors.Is(err, ErrNotFound):
+		uc.log.InfoContext(ctx, "domain contest closed: no claim's record is published, the holder keeps the domain",
+			"domain_id", holder.ID)
+		return uc.repo.CloseContest(ctx, holder.ID)
+	case err != nil:
 		return err
 	}
-	for _, c := range claimants {
-		if !published(recs, c.VerificationToken) {
-			continue
-		}
-		if err := uc.repo.SupersedeDomain(ctx, holder.ID, c.ID, now); err != nil {
-			return err
-		}
-		uc.log.WarnContext(ctx, "domain changed hands: the contest ended with the holder's record still gone",
-			"domain_id", c.ID, "superseded_domain_id", holder.ID)
-		return nil
-	}
 
-	uc.log.InfoContext(ctx, "domain contest closed: no claim's record is published, the holder keeps the domain",
-		"domain_id", holder.ID)
-	return uc.repo.CloseContest(ctx, holder.ID)
+	err = uc.repo.SupersedeDomain(ctx, holder.ID, claimant.ID, now)
+	switch {
+	case errors.Is(err, ErrDomainTaken):
+		// A request settled it first, or the holder's record came back.
+		return nil
+	case err != nil:
+		return err
+	}
+	uc.log.WarnContext(ctx, "domain changed hands: the contest ended with the holder's record still gone",
+		"domain_id", claimant.ID, "superseded_domain_id", holder.ID)
+	return nil
 }
 
 // RunRecheck calls RecheckDomains at once and then every every, until ctx is

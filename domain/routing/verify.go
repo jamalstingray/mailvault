@@ -47,6 +47,18 @@ func published(recs []string, token string) bool {
 	return false
 }
 
+// publishedTokens returns the verification tokens among recs: the values
+// that have the shape of a verification record, whoever's they are.
+func publishedTokens(recs []string) []string {
+	var tokens []string
+	for _, r := range recs {
+		if token, ok := strings.CutPrefix(strings.TrimSpace(r), TXTValue("")); ok && token != "" {
+			tokens = append(tokens, token)
+		}
+	}
+	return tokens
+}
+
 // VerifyDomain looks up the domain's verification TXT record and acts on
 // what it finds. A DNS failure that is not "no such record" changes nothing
 // and returns ErrDNSUnavailable.
@@ -69,7 +81,20 @@ func published(recs []string, token string) bool {
 // it once the domain works, and losing the domain for that would stop their
 // mail without anyone else having asked for it. Finding the record ends a
 // contest.
+//
+// Other requests and the recheck job act on the same claims. If one of them
+// settles a contest in this claim's favour while this call is under way, the
+// answer is the domain, verified: every write here that could say otherwise
+// is one the repository refuses for a claim that holds its domain.
 func (uc *UseCase) VerifyDomain(ctx context.Context, userID, id string) (Domain, error) {
+	d, err := uc.verifyDomain(ctx, userID, id)
+	if errors.Is(err, ErrHoldsDomain) {
+		return uc.repo.GetDomain(ctx, userID, id)
+	}
+	return d, err
+}
+
+func (uc *UseCase) verifyDomain(ctx context.Context, userID, id string) (Domain, error) {
 	d, err := uc.repo.GetDomain(ctx, userID, id)
 	if err != nil {
 		return Domain{}, err
@@ -119,11 +144,15 @@ func (uc *UseCase) VerifyDomain(ctx context.Context, userID, id string) (Domain,
 
 	if holder.ContestedUntil == nil || now.Before(*holder.ContestedUntil) {
 		until, err := uc.repo.OpenContest(ctx, holder.ID, now.Add(uc.contestWindow), now)
+		if errors.Is(err, ErrNotFound) {
+			// The holder stopped holding the domain since it was read.
+			return Domain{}, uc.refuseTaken(ctx, d)
+		}
 		if err != nil {
 			return Domain{}, err
 		}
 		// Waiting, not refused: the record matched.
-		if err := uc.repo.SetDomainStatus(ctx, id, StatusPending, nil); err != nil {
+		if err := uc.repo.MarkClaim(ctx, id, StatusPending); err != nil {
 			return Domain{}, err
 		}
 		if holder.ContestedUntil == nil {
@@ -184,7 +213,9 @@ func (uc *UseCase) refuseTaken(ctx context.Context, d Domain) error {
 // why. It stops being that when the claim contests the domain in its turn.
 func (uc *UseCase) markRefused(ctx context.Context, d Domain) error {
 	if d.Status == StatusSuperseded {
-		return nil
+		// Nothing to write, but the question MarkClaim answers still has to
+		// be asked: d is what was read, not what is.
+		return uc.repo.MarkClaim(ctx, d.ID, StatusSuperseded)
 	}
-	return uc.repo.SetDomainStatus(ctx, d.ID, StatusFailed, nil)
+	return uc.repo.MarkClaim(ctx, d.ID, StatusFailed)
 }

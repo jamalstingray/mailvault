@@ -2,6 +2,7 @@ package routing
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"testing"
 	"time"
@@ -121,4 +122,43 @@ func TestRecheckDomains_AHolderWhoseRecordIsBackKeepsTheDomain(t *testing.T) {
 	assert.Equal(t, StatusVerified, holder.Status)
 	assert.Nil(t, holder.ContestedUntil)
 	assert.Nil(t, holder.TXTMissingSince)
+}
+
+// Anyone can add a claim on any name, so the number of claims waiting on a
+// contested domain is not the holder's rival's to bound. A holder who would
+// rather not lose the domain must not be able to keep it by burying the one
+// claim whose record is published under claims that prove nothing.
+func TestRecheckDomains_ClaimsThatProveNothingCannotHideTheOneThatDoes(t *testing.T) {
+	c := newContest(t)
+	until := c.open(t)
+	for i := range 150 {
+		id := fmt.Sprintf("a%03d", i) // sorts, and was created, before the rival's
+		c.m.domains[id] = Domain{
+			ID: id, UserID: fmt.Sprintf("decoy-%d", i), Name: "example.com",
+			Status: StatusPending, VerificationToken: fmt.Sprintf("decoy-token-%d", i),
+			CreatedAt: t0.Add(-time.Hour),
+		}
+	}
+
+	c.now = until
+	require.NoError(t, c.uc().RecheckDomains(context.Background()))
+
+	assert.Equal(t, StatusVerified, c.get(t, c.rival).Status)
+	assert.Equal(t, StatusSuperseded, c.get(t, c.holder).Status)
+}
+
+// A request can settle a contest between the job's look at it and the job's
+// write. The job finds nothing left to do, which is not a failure: it goes
+// on to the other domains instead of giving the run up.
+func TestRecheckDomains_AContestSettledMeanwhileIsNotAnError(t *testing.T) {
+	c := newContest(t)
+	until := c.open(t)
+	c.now = until
+	c.m.meanwhile = map[string]func(){"SupersedeDomain": func() {
+		require.NoError(t, c.m.SupersedeDomain(context.Background(), c.holder.ID, c.rival.ID, until))
+	}}
+
+	require.NoError(t, c.uc().RecheckDomains(context.Background()))
+
+	assert.Equal(t, StatusVerified, c.get(t, c.rival).Status)
 }

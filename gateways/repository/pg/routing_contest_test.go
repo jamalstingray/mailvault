@@ -64,10 +64,6 @@ func TestRoutingRepository_VerifiedDomainIsTheHoldersClaim(t *testing.T) {
 	_, err = h.repo.VerifiedDomain(ctx, "nobody.test")
 	assert.ErrorIs(t, err, routing.ErrNotFound)
 
-	claimants, err := h.repo.DomainClaimants(ctx, "example.com", 10)
-	require.NoError(t, err)
-	require.Len(t, claimants, 1)
-	assert.Equal(t, h.rival.ID, claimants[0].ID)
 }
 
 // The date a record went missing is the first answer without it, and it
@@ -324,5 +320,196 @@ func TestRoutingRepository_TwoClaimsCannotBothTakeAContestedDomain(t *testing.T)
 		was, err := repo.GetDomain(ctx, holderUser, holder.ID)
 		require.NoError(t, err)
 		require.Equal(t, routing.StatusSuperseded, was.Status, "round %d", round)
+	}
+}
+
+// The claim that takes a contested domain is found by the token DNS shows,
+// not by going through the claims on the name: anyone can add one of those,
+// and a holder who wanted to keep a domain it no longer controls could add
+// enough of them to push the real one out of any list.
+func TestRoutingRepository_ClaimantWithRecordIsFoundAmongAnyNumberOfClaims(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	pool := startPostgresPool(t)
+	ctx := context.Background()
+	repo := NewRoutingRepository(pool)
+
+	holder, err := repo.CreateDomain(ctx, insertUser(t, pool, "holder@x.test"), "example.com", "tok-holder")
+	require.NoError(t, err)
+	require.NoError(t, repo.SetDomainStatus(ctx, holder.ID, routing.StatusVerified, &at))
+	for i := range 150 {
+		_, err := repo.CreateDomain(ctx, insertUser(t, pool, fmt.Sprintf("decoy-%d@x.test", i)), "example.com", fmt.Sprintf("tok-decoy-%d", i))
+		require.NoError(t, err)
+	}
+	rival, err := repo.CreateDomain(ctx, insertUser(t, pool, "rival@x.test"), "example.com", "tok-rival")
+	require.NoError(t, err)
+	later, err := repo.CreateDomain(ctx, insertUser(t, pool, "later@x.test"), "example.com", "tok-later")
+	require.NoError(t, err)
+	_, err = repo.CreateDomain(ctx, insertUser(t, pool, "elsewhere@x.test"), "elsewhere.test", "tok-elsewhere")
+	require.NoError(t, err)
+
+	got, err := repo.ClaimantWithRecord(ctx, "example.com", []string{"tok-unknown", "tok-later", "tok-rival"})
+	require.NoError(t, err)
+	assert.Equal(t, rival.ID, got.ID, "the older of the two whose record is published")
+
+	got, err = repo.ClaimantWithRecord(ctx, "example.com", []string{"tok-later"})
+	require.NoError(t, err)
+	assert.Equal(t, later.ID, got.ID)
+
+	for name, tokens := range map[string][]string{
+		"nobody's token":     {"tok-unknown"},
+		"no record at all":   nil,
+		"the holder's token": {"tok-holder"},
+		"a token published for a claim on another name": {"tok-elsewhere"},
+	} {
+		_, err := repo.ClaimantWithRecord(ctx, "example.com", tokens)
+		assert.ErrorIs(t, err, routing.ErrNotFound, name)
+	}
+}
+
+// A request that read a claim as pending may write to it after a contest
+// was settled in its favour. The write has to notice, in the statement that
+// makes it: "failed" over the new holder would leave the domain with nobody.
+func TestRoutingRepository_MarkClaimLeavesAClaimThatHoldsItsDomain(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	h := newHeldDomain(t, startPostgresPool(t))
+	ctx := context.Background()
+
+	require.NoError(t, h.repo.MarkClaim(ctx, h.rival.ID, routing.StatusFailed))
+	assert.Equal(t, routing.StatusFailed, h.get(t, h.rival).Status)
+	require.NoError(t, h.repo.MarkClaim(ctx, h.rival.ID, routing.StatusPending))
+	assert.Equal(t, routing.StatusPending, h.get(t, h.rival).Status)
+
+	for _, status := range []string{routing.StatusFailed, routing.StatusPending, routing.StatusSuperseded} {
+		require.ErrorIs(t, h.repo.MarkClaim(ctx, h.holder.ID, status), routing.ErrHoldsDomain, status)
+	}
+	holder := h.get(t, h.holder)
+	assert.Equal(t, routing.StatusVerified, holder.Status)
+	assert.NotNil(t, holder.VerifiedAt)
+
+	assert.ErrorIs(t, h.repo.MarkClaim(ctx, "00000000-0000-4000-8000-000000000000", routing.StatusFailed), routing.ErrNotFound)
+	assert.ErrorIs(t, h.repo.MarkClaim(ctx, "nope", routing.StatusFailed), routing.ErrNotFound)
+	require.Error(t, h.repo.MarkClaim(ctx, h.rival.ID, routing.StatusVerified), "it is not a way to become the holder")
+	assert.Equal(t, routing.StatusPending, h.get(t, h.rival).Status)
+}
+
+// Contests that have ended and ordinary rechecks share one batch. A claim
+// whose lookup fails stays due, so whoever controls the DNS of enough
+// domains could otherwise fill every batch with one kind and keep the other
+// from ever being looked at.
+func TestRoutingRepository_NeitherKindOfDueDomainCrowdsOutTheOther(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	pool := startPostgresPool(t)
+	ctx := context.Background()
+	repo := NewRoutingRepository(pool)
+	user := insertUser(t, pool, "holder@x.test")
+	held := func(name string) routing.Domain {
+		d, err := repo.CreateDomain(ctx, user, name, "tok-"+name)
+		require.NoError(t, err)
+		require.NoError(t, repo.SetDomainStatus(ctx, d.ID, routing.StatusVerified, &at))
+		require.NoError(t, repo.RecordTXTCheck(ctx, d.ID, true, at))
+		return d
+	}
+	contested := func(name string) routing.Domain {
+		d := held(name)
+		_, err := repo.OpenContest(ctx, d.ID, at.Add(time.Hour), at)
+		require.NoError(t, err)
+		return d
+	}
+	kinds := func(ds []routing.Domain) (ended, stale int) {
+		for _, d := range ds {
+			if d.ContestedUntil != nil {
+				ended++
+			} else {
+				stale++
+			}
+		}
+		return ended, stale
+	}
+	now := at.Add(48 * time.Hour) // every contest has ended, every check is two days old
+
+	for i := range 6 {
+		contested(fmt.Sprintf("contested-%d.test", i))
+	}
+	held("stale.test")
+	due, err := repo.DomainsToRecheck(ctx, now.Add(-24*time.Hour), now, 4)
+	require.NoError(t, err)
+	ended, stale := kinds(due)
+	assert.Equal(t, 2, ended, "half the batch")
+	assert.Equal(t, 1, stale, "the one ordinary recheck is not pushed out by six contests")
+
+	for i := range 6 {
+		held(fmt.Sprintf("stale-%d.test", i))
+	}
+	due, err = repo.DomainsToRecheck(ctx, now.Add(-24*time.Hour), now, 4)
+	require.NoError(t, err)
+	ended, stale = kinds(due)
+	assert.Equal(t, 2, ended)
+	assert.Equal(t, 2, stale)
+
+	// Which ones is a draw each time, so that the same few cannot be the
+	// only ones ever looked at.
+	seen := map[string]bool{}
+	for range 40 {
+		due, err := repo.DomainsToRecheck(ctx, now.Add(-24*time.Hour), now, 4)
+		require.NoError(t, err)
+		for _, d := range due {
+			seen[d.ID] = true
+		}
+	}
+	assert.Len(t, seen, 13, "all six contests and all seven ordinary rechecks come up")
+}
+
+// The race itself: the job hands a contested domain to a claim while a
+// request that read the claim earlier writes "failed" to it. Whichever
+// order they land in, the claim ends up holding the domain.
+func TestRoutingRepository_AStaleMarkCannotUndoAClaimTakingTheDomain(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	pool := startPostgresPool(t)
+	ctx := context.Background()
+	repo := NewRoutingRepository(pool)
+	holderUser, rivalUser := insertUser(t, pool, "holder@x.test"), insertUser(t, pool, "rival@x.test")
+
+	for round := range 40 {
+		name := fmt.Sprintf("round-%d.test", round)
+		holder, err := repo.CreateDomain(ctx, holderUser, name, "tok-holder")
+		require.NoError(t, err)
+		require.NoError(t, repo.SetDomainStatus(ctx, holder.ID, routing.StatusVerified, &at))
+		until, err := repo.OpenContest(ctx, holder.ID, at.Add(time.Hour), at)
+		require.NoError(t, err)
+		rival, err := repo.CreateDomain(ctx, rivalUser, name, "tok-rival")
+		require.NoError(t, err)
+
+		var supersedeErr, markErr error
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			supersedeErr = repo.SupersedeDomain(ctx, holder.ID, rival.ID, until)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			markErr = repo.MarkClaim(ctx, rival.ID, routing.StatusFailed)
+		}()
+		close(start)
+		wg.Wait()
+
+		require.NoError(t, supersedeErr, "round %d", round)
+		if markErr != nil {
+			require.ErrorIs(t, markErr, routing.ErrHoldsDomain, "round %d", round)
+		}
+		got, err := repo.GetDomain(ctx, rivalUser, rival.ID)
+		require.NoError(t, err)
+		require.Equal(t, routing.StatusVerified, got.Status, "round %d: the domain must not be left with nobody", round)
 	}
 }

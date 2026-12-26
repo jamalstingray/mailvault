@@ -1,9 +1,11 @@
 package pg
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -147,36 +149,112 @@ func (r *RoutingRepository) SupersedeDomain(ctx context.Context, holderID, claim
 	return nil
 }
 
-// Contests that have run their window come first: mail is being held for
-// them. The rest are in no particular order, so that claims whose lookup
-// keeps failing, which stay due, cannot fill every batch and keep the
-// others from ever being looked at.
+// Two draws, each with its own share of the batch and each in random order.
+// One list ordered "ended contests first" would let whichever kind is
+// plentiful fill every batch: a claim whose lookup fails stays due, so
+// someone who controls the DNS of enough domains could keep the other kind
+// from ever being looked at. Random within each, for the same reason: the
+// rows that keep failing cannot be the only ones that are ever drawn.
 const domainsToRecheckSQL = `
-SELECT ` + domainColumns + `
-FROM domains
-WHERE verification_status = 'verified'
-  AND (txt_checked_at IS NULL OR txt_checked_at < $1
-       OR (contested_until IS NOT NULL AND contested_until <= $2))
-ORDER BY (contested_until IS NOT NULL AND contested_until <= $2) DESC, random()
-LIMIT $3`
+(SELECT ` + domainColumns + `
+ FROM domains
+ WHERE verification_status = 'verified'
+   AND contested_until IS NOT NULL AND contested_until <= $2
+ ORDER BY random()
+ LIMIT $3)
+UNION ALL
+(SELECT ` + domainColumns + `
+ FROM domains
+ WHERE verification_status = 'verified'
+   AND (contested_until IS NULL OR contested_until > $2)
+   AND (txt_checked_at IS NULL OR txt_checked_at < $1)
+ ORDER BY random()
+ LIMIT $4)`
 
 // DomainsToRecheck returns the verified claims that are due a look: see
-// routing.Repository.
+// routing.Repository. The contests that have ended come first in the
+// result, because mail is being held for them.
 func (r *RoutingRepository) DomainsToRecheck(ctx context.Context, checkedBefore, now time.Time, limit int) ([]routing.Domain, error) {
-	return r.queryDomains(ctx, "listing domains to recheck", domainsToRecheckSQL, checkedBefore, now, limit)
+	// The odd one out goes to the contests.
+	ended, stale := (limit+1)/2, limit/2
+	due, err := r.queryDomains(ctx, "listing domains to recheck", domainsToRecheckSQL, checkedBefore, now, ended, stale)
+	if err != nil {
+		return nil, err
+	}
+	// UNION ALL promises no order between its two halves.
+	slices.SortStableFunc(due, func(a, b routing.Domain) int {
+		return cmp.Compare(boolRank(b.ContestedUntil != nil), boolRank(a.ContestedUntil != nil))
+	})
+	return due, nil
 }
 
-const domainClaimantsSQL = `
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+const claimantWithRecordSQL = `
 SELECT ` + domainColumns + `
 FROM domains
-WHERE domain = $1 AND verification_status <> 'verified'
+WHERE domain = $1 AND verification_status <> 'verified' AND verification_token = ANY($2)
 ORDER BY created_at, id
-LIMIT $2`
+LIMIT 1`
 
-// DomainClaimants returns the claims on name that do not hold it, oldest
-// first.
-func (r *RoutingRepository) DomainClaimants(ctx context.Context, name string, limit int) ([]routing.Domain, error) {
-	return r.queryDomains(ctx, "listing a domain's claimants", domainClaimantsSQL, name, limit)
+// ClaimantWithRecord returns the oldest claim on name that does not hold it
+// and whose token is among tokens: see routing.Repository for why it is
+// asked this way.
+func (r *RoutingRepository) ClaimantWithRecord(ctx context.Context, name string, tokens []string) (routing.Domain, error) {
+	if len(tokens) == 0 {
+		return routing.Domain{}, routing.ErrNotFound
+	}
+	d, err := scanDomain(r.pool.QueryRow(ctx, claimantWithRecordSQL, name, tokens))
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return routing.Domain{}, routing.ErrNotFound
+	case err != nil:
+		return routing.Domain{}, fmt.Errorf("finding the claim whose record is published: %w", err)
+	}
+	return d, nil
+}
+
+// The check that the claim does not hold its domain is the UPDATE's own
+// WHERE. A concurrent SupersedeDomain that is making this claim the holder
+// has the row locked; this statement waits for it, looks at the row again,
+// and matches nothing.
+const markClaimSQL = `
+WITH marked AS (
+    UPDATE domains
+    SET verification_status = $2::domain_verification_status,
+        verified_at = NULL,
+        updated_at  = CASE WHEN verification_status = $2::domain_verification_status THEN updated_at ELSE now() END
+    WHERE id = $1 AND verification_status <> 'verified'
+    RETURNING id
+)
+SELECT EXISTS (SELECT 1 FROM marked), EXISTS (SELECT 1 FROM domains WHERE id = $1)`
+
+// MarkClaim sets the status of a claim that does not hold its domain: see
+// routing.Repository.
+func (r *RoutingRepository) MarkClaim(ctx context.Context, id, status string) error {
+	if status == routing.StatusVerified {
+		// SetDomainStatus and SupersedeDomain are the two ways to hold a
+		// domain, and both check what this would not.
+		return fmt.Errorf("marking a claim: %q is not a status for a claim that holds nothing", status)
+	}
+	var marked, exists bool
+	err := r.pool.QueryRow(ctx, markClaimSQL, id, status).Scan(&marked, &exists)
+	switch {
+	case isUnreadableID(err):
+		return routing.ErrNotFound
+	case err != nil:
+		return fmt.Errorf("marking a claim: %w", err)
+	case marked:
+		return nil
+	case exists:
+		return routing.ErrHoldsDomain
+	}
+	return routing.ErrNotFound
 }
 
 func (r *RoutingRepository) queryDomains(ctx context.Context, doing, sql string, args ...any) ([]routing.Domain, error) {
