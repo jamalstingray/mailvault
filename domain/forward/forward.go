@@ -346,19 +346,6 @@ func (uc *UseCase) Deliver(ctx context.Context, routes []Route, raw []byte, env 
 		return err
 	}
 
-	var prefix strings.Builder
-	prefix.WriteString(receivedHeader(uc.cfg.Hostname, env, routes, uc.now()))
-	if env.AuthResultsHeader != "" {
-		prefix.WriteString(env.AuthResultsHeader)
-	}
-	if env.Action == verify.ActionQuarantine {
-		prefix.WriteString("X-MailVault-Action: quarantine\r\n")
-	}
-
-	msg := make([]byte, 0, prefix.Len()+len(raw))
-	msg = append(msg, prefix.String()...)
-	msg = append(msg, raw...)
-
 	seen := make(map[string]bool)
 	dests := make([]string, 0, len(routes))
 	addressIDs := make([]string, 0, len(routes))
@@ -384,6 +371,22 @@ func (uc *UseCase) Deliver(ctx context.Context, routes []Route, raw []byte, env 
 		)
 		return nil
 	}
+
+	// The relay's copy: the trace headers, then the message. It is built
+	// only here, past the return above, because it is a second copy of the
+	// whole message and a delivery with nothing to relay has no use for it.
+	var prefix strings.Builder
+	prefix.WriteString(receivedHeader(uc.cfg.Hostname, env, routes, uc.now()))
+	if env.AuthResultsHeader != "" {
+		prefix.WriteString(env.AuthResultsHeader)
+	}
+	if env.Action == verify.ActionQuarantine {
+		prefix.WriteString("X-MailVault-Action: quarantine\r\n")
+	}
+
+	msg := make([]byte, 0, prefix.Len()+len(raw))
+	msg = append(msg, prefix.String()...)
+	msg = append(msg, raw...)
 
 	// RFC 5321 §4.5.5: a null reverse-path marks a message that must never
 	// itself generate a bounce — a delivery-status notification, most often.

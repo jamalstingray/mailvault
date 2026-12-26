@@ -103,6 +103,17 @@ func (d *Depositor) logFailure(ctx context.Context, inboxID string, f *failure) 
 
 // depositOne stores raw for a single target.
 func (d *Depositor) depositOne(ctx context.Context, t forward.DepositTarget, raw []byte, env forward.PostEnvelope) *failure {
+	// Permanent on purpose: the sender gets a bounce it can see, rather than
+	// days of silent 451s for a message that will never fit.
+	tooLarge := &forward.PostError{Permanent: true, Reason: "message exceeds the inbox message limit"}
+	// The limit is on the ciphertext, which is always longer than the
+	// message: the payload carries it in base64. A message already over the
+	// limit is refused here, on its own length, before a payload several
+	// times its size is built only to be measured.
+	if int64(len(raw)) > d.cfg.MaxMessageBytes {
+		return &failure{outcome: tooLarge}
+	}
+
 	body, _, err := hookpayload.Build(hookpayload.FormatJSON, hookpayload.Input{
 		DeliveryID:        hookpayload.NewDeliveryID(),
 		Recipient:         t.Recipient,
@@ -119,11 +130,8 @@ func (d *Depositor) depositOne(ctx context.Context, t forward.DepositTarget, raw
 		return &failure{outcome: &forward.PostError{Permanent: true, Reason: "payload could not be built"}, cause: err}
 	}
 
-	// Permanent on purpose: the sender gets a bounce it can see, rather than
-	// days of silent 451s for a message that will never fit.
-	tooLarge := &forward.PostError{Permanent: true, Reason: "message exceeds the inbox message limit"}
-	// Checked twice: here so an oversize payload is never encrypted, and on
-	// the ciphertext, which is longer and is what the limit is about.
+	// Checked twice more: here so an oversize payload is never encrypted,
+	// and on the ciphertext, which is longer and is what the limit is about.
 	if int64(len(body)) > d.cfg.MaxMessageBytes {
 		return &failure{outcome: tooLarge}
 	}

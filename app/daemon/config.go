@@ -189,29 +189,35 @@ type Config struct {
 	// admitted connection may stay open — see limitedListener in
 	// app/smtpd/server.go.
 	//
-	// The default was 40, sized against SMTP_MAX_MESSAGE_BYTES' own default
-	// (26214400, ~25 MB) alone — worst case, all 40 connections reach DATA
-	// at once and each buffers a full message, for "~1 GB of resident
-	// memory". That arithmetic undercounted by roughly 3x (Finding I5, Phase
-	// 2b review): one in-flight message at DATA concurrently holds raw from
-	// io.ReadAll (~25 MB), the header-prepend copy in app/smtpd/session.go
-	// (raw = append([]byte(header), raw...) — another ~25 MB, the original
-	// not yet collected), the rspamd request body when VERIFY_RSPAMD_URL is
-	// configured, and — inside the per-recipient delivery loop —
-	// crypto.Seal's ciphertext plus pgx's bytea encode buffer. Realistic
-	// peak is 75-100 MB per connection, not ~25 MB, so 40 concurrent
-	// connections could reach 3-4 GB on a host this comment said was sized
-	// for 2 GB.
+	// The default is 10, sized against memory: worst case, every connection
+	// reaches DATA at once with a message of SMTP_MAX_MESSAGE_BYTES (25 MiB
+	// by default), and one message in flight is held more than once:
 	//
-	// The default is now 10: worst case, all of them reach DATA at once for
-	// roughly 1 GB of resident memory (10 * ~100 MB), the budget the old
-	// comment intended, meant to survive on a small (2 GB+) host with
-	// headroom left for the OS and anything else running there — not
-	// Postgres, if it's colocated on the same host; an operator doing that
-	// should budget separately for it and may need to lower this further.
-	// If SMTP_MAX_MESSAGE_BYTES changes, this is the number to reconsider
-	// alongside it: the real bound is (this) * (realistic per-connection
-	// peak, roughly 3-4x SMTP_MAX_MESSAGE_BYTES), not either value alone.
+	//   - as read from the connection;
+	//   - again by verify.SanitizeAuthResults in app/smtpd/session.go, which
+	//     returns a copy, when a verifier is configured;
+	//   - again by forward.Deliver, as the relay's copy with the trace
+	//     headers in front, when the message has a destination to relay to.
+	//     A message that goes only to inboxes or endpoints is not copied;
+	//   - as a payload for each endpoint it is posted to, which for the JSON
+	//     format carries the message in base64, a third longer;
+	//   - as a payload and its ciphertext for each inbox, but only for a
+	//     message within INBOX_MAX_MESSAGE_BYTES (5 MiB by default): a longer
+	//     one is refused on its length and costs nothing here.
+	//
+	// The rspamd check reads the message where it is and adds no copy.
+	//
+	// So a relayed message of the maximum size holds about three times its
+	// size, 75 MB, and more with endpoints. Budget roughly 3-4x
+	// SMTP_MAX_MESSAGE_BYTES per connection: ten connections come to about
+	// 1 GB, meant to fit a small (2 GB+) host with headroom for the OS — not
+	// for Postgres, if it is on the same host; budget that separately and
+	// lower this if need be. If SMTP_MAX_MESSAGE_BYTES changes, this is the
+	// number to reconsider with it: the bound is the product of the two.
+	//
+	// What Deliver and an inbox deposit allocate is measured by
+	// BenchmarkDeliver in domain/forward and BenchmarkDeposit in
+	// gateways/depositor.
 	SMTPMaxConcurrentConnections int `conf:"env:SMTP_MAX_CONCURRENT_CONNECTIONS,default:10"`
 
 	// SMTPMaxConnectionsPerIP is the L0 per-IP concurrency cap: the maximum
