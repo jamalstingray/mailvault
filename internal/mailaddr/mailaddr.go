@@ -17,8 +17,18 @@ func NormalizeDomain(domain string) (string, error) {
 	// the profile's behaviour, which matters because the result feeds key
 	// derivation.
 	d := strings.ToLower(strings.TrimSpace(domain))
-	d = strings.TrimSuffix(d, ".")
-	if d == "" {
+
+	// The IDNA pass comes before any look at the dots, because it makes
+	// dots: it reads "。", "．" and "｡" as the dot between labels and turns
+	// each into ".". Checking the labels first lets "example.com。" out as
+	// "example.com.". The pass itself leaves empty labels and a root dot as
+	// they are.
+	ascii, err := idna.Lookup.ToASCII(d)
+	if err != nil {
+		return "", fmt.Errorf("normalising domain %q: %w", domain, err)
+	}
+	ascii = strings.TrimSuffix(ascii, ".")
+	if ascii == "" {
 		return "", ErrEmptyDomain
 	}
 
@@ -27,13 +37,8 @@ func NormalizeDomain(domain string) (string, error) {
 	// Erroring here is deliberate: silently normalising "example.com.." to
 	// "example.com." would derive a DIFFERENT key than "example.com", giving the
 	// user a mailbox they could never re-derive from the canonical spelling.
-	if strings.HasPrefix(d, ".") || strings.HasSuffix(d, ".") || strings.Contains(d, "..") {
+	if strings.HasPrefix(ascii, ".") || strings.HasSuffix(ascii, ".") || strings.Contains(ascii, "..") {
 		return "", fmt.Errorf("%w: %q contains an empty label", ErrInvalidDomain, domain)
-	}
-
-	ascii, err := idna.Lookup.ToASCII(d)
-	if err != nil {
-		return "", fmt.Errorf("normalising domain %q: %w", domain, err)
 	}
 	return ascii, nil
 }

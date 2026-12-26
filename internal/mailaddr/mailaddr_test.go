@@ -32,6 +32,36 @@ func TestNormalizeDomainRejectsEmpty(t *testing.T) {
 	}
 }
 
+// IDNA reads three more characters as the dot between labels and turns each
+// into ".". They are held to the rules of "." itself: one at the very end is
+// the root dot and is dropped, and an empty label is refused. Otherwise
+// "example.com。" comes out as "example.com.", a second spelling of
+// "example.com" that is stored but never matched.
+func TestNormalizeDomainHoldsEveryFullStopToTheRulesOfTheDot(t *testing.T) {
+	for _, stop := range []string{"\u3002", "\uff0e", "\uff61"} {
+		for _, in := range []string{"example.com" + stop, "example" + stop + "com", "Example" + stop + "COM" + stop} {
+			got, err := NormalizeDomain(in)
+			require.NoError(t, err, in)
+			assert.Equal(t, "example.com", got, in)
+		}
+		for _, in := range []string{
+			"example" + stop + stop + "com",
+			"example." + stop + "com",
+			stop + "example.com",
+			"example.com" + stop + ".",
+			"example.com." + stop,
+			"example.com" + stop + stop,
+		} {
+			got, err := NormalizeDomain(in)
+			assert.ErrorIs(t, err, ErrInvalidDomain, in)
+			assert.Empty(t, got, in)
+		}
+		got, err := NormalizeDomain(stop)
+		assert.ErrorIs(t, err, ErrEmptyDomain, stop)
+		assert.Empty(t, got, stop)
+	}
+}
+
 func TestNormalizeDomainConvertsUnicodeToPunycode(t *testing.T) {
 	got, err := NormalizeDomain("bücher.example")
 	require.NoError(t, err)
