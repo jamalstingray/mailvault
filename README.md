@@ -626,6 +626,11 @@ relay client directly should know the normalisation exists.
 An MCP server for reading inboxes is next. SRS, DKIM signing of forwarded
 mail, direct-to-MX delivery, and scoped API keys are deferred.
 
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the build, the checks CI runs and how
+to send a change.
+
 ## License
 
 MIT

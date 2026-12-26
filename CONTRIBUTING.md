@@ -1,0 +1,101 @@
+# Contributing to MailVault
+
+Thank you for wanting to improve MailVault. This page is what you need to
+build it, test it and send a change.
+
+## Reporting a vulnerability
+
+Do not report a suspected vulnerability in an issue or a pull request: both
+are public. Report it privately, as `SECURITY.md` describes.
+
+## What you need
+
+- **Go 1.27.5 or later**, the version in `go.mod`.
+- **Docker**, for the full test suite and for a local database. The short
+  suite needs neither.
+- **golangci-lint v2.16.0**, installed from
+  [its releases](https://golangci-lint.run/docs/welcome/install/). `make lint`
+  refuses any other version, because a different version reports different
+  findings from the ones CI reports.
+
+`govulncheck` is built for you, at the version the `Makefile` names, the
+first time a target needs it.
+
+## Build and run
+
+```bash
+make build      # build/mailvaultd, the server, and build/mailvault, the CLI
+```
+
+The README's [quick start](README.md#run-it-locally) takes it from there to
+a running server and a first CLI command. To build the image:
+
+```bash
+docker build -t mailvault .
+```
+
+## The checks
+
+CI runs these same targets, so a change that passes them here passes there.
+
+| Command | What it checks | Needs Docker |
+|---|---|---|
+| `make test` | The short suite, with the race detector. Skips every test that needs a database. | no |
+| `make test-full` | Everything, with the race detector, against throwaway PostgreSQL 16 containers the tests start and remove themselves. Writes `coverage.out` and prints the total. | yes |
+| `make lint` | `golangci-lint run ./...` with `.golangci.yml`. | no |
+| `make modules` | `go mod verify`, and that `go.mod` and `go.sum` are what `go mod tidy` would write. | no |
+| `make vuln` | Builds both executables and scans them with `govulncheck`. Any finding fails. | no |
+| `make vuln-source` | Scans the source, tests included. Findings are printed and do not fail; a scan that cannot run does. | no |
+| `make check` | All of the above. | yes |
+
+One test, while you work on it:
+
+```bash
+go test ./domain/routing/ -run TestListAddresses -v
+```
+
+A test that needs PostgreSQL skips itself under `-short`, so `make test`
+passing says nothing about the repositories or the end-to-end tests: run
+`make test-full` before you open a pull request.
+
+## Where things are
+
+```
+cmd/            the two executables: mailvaultd and mailvault
+app/api         the HTTP API
+app/smtpd       the SMTP listener
+app/daemon      configuration and wiring of the server
+app/cli         the mailvault command
+domain/         the rules, one package per use case, with the interfaces they need
+gateways/       what implements those interfaces: PostgreSQL, the relay, HTTP
+pkg/mailvault   the Go client for the API, which the CLI is built on
+internal/       helpers shared by the above, and test support
+docs/           webhooks and inboxes, in depth
+```
+
+A rule belongs in `domain/`; `app/` translates a protocol into a call to it
+and `gateways/` gives it somewhere to store or send. The database schema is
+in `gateways/repository/pg/migrations`, embedded in the server and applied
+when it starts. A migration that has shipped is never edited: add a new one,
+with `make migration/create NAME=what_it_does`, which needs the
+[`migrate` CLI](https://github.com/golang-migrate/migrate).
+
+## Sending a change
+
+1. For a change to behaviour or to the API, an issue first is worth the
+   time: it settles the approach before the work is done. A fix for an
+   obvious bug needs none.
+2. Branch from `main` and keep the pull request to one change.
+3. For a bug, start with a test that fails because of it, and keep that test:
+   it is what stops the bug coming back. For a feature, the tests say what it
+   does.
+4. Run `make check`.
+5. Update what the change makes untrue: `README.md`, `docs/`,
+   `.env.example` for a setting.
+6. Write the commit subject the way the history does, a type and a scope and
+   then what the change does: `fix(smtp): keep one source from holding every
+   connection by default`.
+7. In the pull request, say what was wrong or missing, what you changed, and
+   how you checked it.
+
+The project is under the [MIT license](LICENSE).
