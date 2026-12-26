@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -19,12 +18,69 @@ import (
 
 const testRecipient = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
 
-func TestMain(m *testing.M) {
-	endpoint.ValidateRecipient = func(s string) error {
-		_, err := agecrypt.ParseRecipient(s)
-		return err
+// parseAgeRecipient is the validator the daemon wires: the real age parser.
+func parseAgeRecipient(s string) error {
+	_, err := agecrypt.ParseRecipient(s)
+	return err
+}
+
+func discardLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+// Two use cases built with different validators each judge a recipient by
+// their own, at the same time: the validator belongs to the instance, and
+// nothing one of them is given can change what the other accepts.
+func TestNew_EachUseCaseValidatesWithTheValidatorItWasBuiltWith(t *testing.T) {
+	only := func(accepted string) func(string) error {
+		return func(s string) error {
+			if s != accepted {
+				return errors.New("not the recipient this instance accepts")
+			}
+			return nil
+		}
 	}
-	os.Exit(m.Run())
+
+	for _, tc := range []struct{ name, accepts, refuses string }{
+		{"first", "age1first", "age1second"},
+		{"second", "age1second", "age1first"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			uc := endpoint.New(newFakeRepo(), &fakeChallenger{}, fakeURLChecker{}, only(tc.accepts), discardLog())
+
+			for i := range 100 {
+				in := validInput()
+				in.Name = fmt.Sprintf("hook-%d", i)
+
+				in.AgeRecipient = tc.accepts
+				_, err := uc.Add(context.Background(), "user-1", in)
+				require.NoError(t, err, "its own recipient")
+
+				in.Name += "-other"
+				in.AgeRecipient = tc.refuses
+				_, err = uc.Add(context.Background(), "user-1", in)
+				require.ErrorIs(t, err, endpoint.ErrInvalidRecipient, "the other instance's recipient")
+			}
+		})
+	}
+}
+
+// A use case built without a validator cannot tell a usable key from an
+// unusable one, so it refuses every endpoint that needs one checked. An
+// endpoint that posts plaintext has no key to check and is unaffected.
+func TestAdd_WithoutAValidatorAnEndpointThatNeedsItsKeyCheckedIsRefused(t *testing.T) {
+	repo := newFakeRepo()
+	uc := endpoint.New(repo, &fakeChallenger{}, fakeURLChecker{}, nil, discardLog())
+
+	encrypted := validInput()
+	_, err := uc.Add(context.Background(), "user-1", encrypted)
+
+	require.ErrorIs(t, err, endpoint.ErrInvalidRecipient)
+	assert.Empty(t, repo.items, "nothing is stored with a key nobody checked")
+
+	plaintext := validInput()
+	plaintext.Encrypt, plaintext.AgeRecipient = false, ""
+	_, err = uc.Add(context.Background(), "user-1", plaintext)
+	require.NoError(t, err)
 }
 
 // --- fakes -----------------------------------------------------------------
@@ -190,7 +246,7 @@ func (f fakeURLChecker) CheckURL(context.Context, string) error { return f.err }
 func newUseCase(t *testing.T) (*endpoint.UseCase, *fakeRepo, *fakeChallenger) {
 	t.Helper()
 	repo, ch := newFakeRepo(), &fakeChallenger{}
-	uc := endpoint.New(repo, ch, fakeURLChecker{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	uc := endpoint.New(repo, ch, fakeURLChecker{}, parseAgeRecipient, discardLog())
 	return uc, repo, ch
 }
 
@@ -272,8 +328,7 @@ func TestAdd_RejectsBadInput(t *testing.T) {
 
 func TestAdd_RejectsAURLTheEgressGuardRefuses(t *testing.T) {
 	repo, ch := newFakeRepo(), &fakeChallenger{}
-	uc := endpoint.New(repo, ch, fakeURLChecker{err: errors.New("blocked")},
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	uc := endpoint.New(repo, ch, fakeURLChecker{err: errors.New("blocked")}, parseAgeRecipient, discardLog())
 
 	_, err := uc.Add(context.Background(), "user-1", validInput())
 	assert.ErrorIs(t, err, endpoint.ErrInvalidURL)
@@ -503,7 +558,7 @@ func (h *hookURLChecker) CheckURL(_ context.Context, url string) error {
 
 func TestUpdate_AnEditBasedOnAStaleReadDoesNotRestoreTheOldVerification(t *testing.T) {
 	repo, ch, urls := newFakeRepo(), &fakeChallenger{}, &hookURLChecker{}
-	uc := endpoint.New(repo, ch, urls, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	uc := endpoint.New(repo, ch, urls, parseAgeRecipient, discardLog())
 	ctx := context.Background()
 
 	created, err := uc.Add(ctx, "user-1", inputFor(urlA))

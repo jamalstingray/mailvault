@@ -28,16 +28,23 @@ type URLChecker interface {
 
 // UseCase implements endpoint management.
 type UseCase struct {
-	repo Repository
-	ch   Challenger
-	urls URLChecker
-	log  *slog.Logger
-	now  func() time.Time // injectable for tests
+	repo              Repository
+	ch                Challenger
+	urls              URLChecker
+	validateRecipient func(string) error
+	log               *slog.Logger
+	now               func() time.Time // injectable for tests
 }
 
 // New builds the use case.
-func New(repo Repository, ch Challenger, urls URLChecker, log *slog.Logger) *UseCase {
-	return &UseCase{repo: repo, ch: ch, urls: urls, log: log, now: time.Now}
+//
+// validateRecipient accepts an "age1…" X25519 recipient. The wiring layer
+// passes internal/agecrypt's parser: it is a parameter rather than an import
+// because domain packages do not depend on internal/ in this repo. Nil
+// rejects every recipient, so a build that forgets to wire it fails closed
+// rather than storing keys nobody checked.
+func New(repo Repository, ch Challenger, urls URLChecker, validateRecipient func(string) error, log *slog.Logger) *UseCase {
+	return &UseCase{repo: repo, ch: ch, urls: urls, validateRecipient: validateRecipient, log: log, now: time.Now}
 }
 
 // Input is the mutable configuration of an endpoint.
@@ -75,8 +82,7 @@ func validName(name string) bool {
 	return true
 }
 
-// normalize validates in and returns the values to store. recipientParser is
-// injected by the caller below so this package does not import internal/.
+// normalize validates in and returns the values to store.
 func (uc *UseCase) normalize(ctx context.Context, in Input) (Input, error) {
 	in.Name = strings.TrimSpace(in.Name)
 	in.URL = strings.TrimSpace(in.URL)
@@ -105,21 +111,13 @@ func (uc *UseCase) normalize(ctx context.Context, in Input) (Input, error) {
 	if in.AgeRecipient == "" {
 		return Input{}, ErrKeyRequired
 	}
-	if err := ValidateRecipient(in.AgeRecipient); err != nil {
+	if uc.validateRecipient == nil {
+		return Input{}, fmt.Errorf("%w: age recipient validation is not wired", ErrInvalidRecipient)
+	}
+	if err := uc.validateRecipient(in.AgeRecipient); err != nil {
 		return Input{}, fmt.Errorf("%w: %v", ErrInvalidRecipient, err)
 	}
 	return in, nil
-}
-
-// ValidateRecipient is set by the wiring layer to internal/agecrypt's
-// parser. It is a variable rather than an import because domain packages do
-// not depend on internal/ in this repo, and the check itself is a string
-// format rule the domain genuinely owns.
-//
-// The default rejects everything, so a build that forgets to wire it fails
-// closed rather than accepting unusable keys.
-var ValidateRecipient = func(string) error {
-	return fmt.Errorf("age recipient validation is not wired")
 }
 
 // Add creates an endpoint and immediately attempts the verification

@@ -350,18 +350,13 @@ func build(ctx context.Context, cfg Config) (deps, error) {
 		slog.String("build_time", BuildTime),
 	)
 
-	// Fail-closed by default (domain/endpoint's ValidateRecipient rejects
-	// everything until it is set), so this runs before anything that could
-	// create an endpoint exists — before the pool, before the use cases,
-	// before any listener. Leaving it unset would make every `endpoint add`
-	// fail with "age recipient validation is not wired", which is at least
-	// loud; setting it late would be worse, because the window would be
-	// invisible.
+	// What the endpoint and inbox use cases are each built with below. Both
+	// fail closed without one: every key would be refused, which is at least
+	// loud.
 	validateRecipient := func(s string) error {
 		_, err := agecrypt.ParseRecipient(s)
 		return err
 	}
-	endpoint.ValidateRecipient = validateRecipient
 
 	for _, msg := range webhookWarnings(cfg) {
 		log.Warn(msg)
@@ -531,7 +526,7 @@ func build(ctx context.Context, cfg Config) (deps, error) {
 		delivery = poster
 
 		if endpointRepo != nil {
-			endpoints = endpoint.New(endpointRepo, poster, guard, log)
+			endpoints = endpoint.New(endpointRepo, poster, guard, validateRecipient, log)
 		}
 	}
 

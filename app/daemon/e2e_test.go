@@ -1279,8 +1279,16 @@ func TestEndToEndEncryptedWebhookDelivery(t *testing.T) {
 	require.NotNil(t, d.poster, "build must wire a poster, or every endpoint delivery fails permanently")
 	require.NotNil(t, d.endpoints, "build must wire the endpoints use case, or /v1/endpoints is unmounted")
 	require.Len(t, d.signingKeys, 1, "build must publish the verifying half of the signing key")
-	assert.NoError(t, endpoint.ValidateRecipient(identity.Recipient().String()),
-		"build must wire endpoint.ValidateRecipient, which fails closed by default")
+	// A key that is not one, on an endpoint otherwise acceptable: refused
+	// before anything is stored, and refused by the parser. Built without a
+	// validator the use case refuses every key, which reads the same from
+	// the status code and differs only in why.
+	_, probeErr := d.endpoints.Add(ctx, "wiring-probe", endpoint.Input{
+		Name: "wiring-probe", URL: endpointSrv.URL, AgeRecipient: "age1notakey", Encrypt: true,
+	})
+	require.ErrorIs(t, probeErr, endpoint.ErrInvalidRecipient)
+	assert.NotContains(t, probeErr.Error(), "not wired",
+		"build must give the endpoints use case a recipient validator, which fails closed without one")
 
 	done := make(chan error, 1)
 	go func() { done <- d.smtpSrv.Serve(d.smtpLn) }()

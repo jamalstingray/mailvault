@@ -110,18 +110,20 @@ func New(cfg Config) (*httptest.Server, *Store) {
 // always succeeds and the URLChecker always passes: this package tests the
 // CLI's use of the wire protocol, not the verification handshake or egress
 // policy, which domain/endpoint and internal/egress already test on their
-// own. endpoint.ValidateRecipient is wired to the real age parser for the
-// same reason — it fails closed by default, and an apitest server that
+// own. The endpoint use case is built with the real age parser for the
+// same reason — it fails closed without one, and an apitest server that
 // forgot this would reject every age recipient for a reason that has
 // nothing to do with whatever it is actually testing.
 //
 // /v1/inboxes is likewise the real inbox.UseCase, built from ic with its
 // ValidateRecipient wired to the age parser.
+// parseAgeRecipient is the validator the daemon gives both use cases.
+func parseAgeRecipient(s string) error {
+	_, err := agecrypt.ParseRecipient(s)
+	return err
+}
+
 func NewWith(cfg Config, ic InboxConfig) (*httptest.Server, *Store) {
-	endpoint.ValidateRecipient = func(s string) error {
-		_, err := agecrypt.ParseRecipient(s)
-		return err
-	}
 
 	s := &Store{
 		users:     map[string]account.User{},
@@ -136,12 +138,9 @@ func NewWith(cfg Config, ic InboxConfig) (*httptest.Server, *Store) {
 		clock:     baseTime,
 	}
 	log := slog.New(slog.DiscardHandler)
-	endpoints := endpoint.New(s, alwaysSucceedsChallenger{}, alwaysPassesURLChecker{}, log)
+	endpoints := endpoint.New(s, alwaysSucceedsChallenger{}, alwaysPassesURLChecker{}, parseAgeRecipient, log)
 
-	ic.ValidateRecipient = func(s string) error {
-		_, err := agecrypt.ParseRecipient(s)
-		return err
-	}
+	ic.ValidateRecipient = parseAgeRecipient
 	s.inboxUC = inbox.New(inboxRepo{s}, ic, log)
 
 	if cfg.SigningKeys == nil {

@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -28,17 +27,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestMain wires endpoint.ValidateRecipient to the real age parser, exactly
-// as domain/endpoint's own tests do. It fails closed by default, and this
+// parseAgeRecipient is the real age parser, which every endpoint use case in
+// these tests is built with, exactly as the daemon builds its own. This
 // package's endpoint tests need real validation to be meaningful: a fake
 // that accepted every recipient behind handlers that accepted every
 // recipient would make TestEndpoints_RejectBadInput vacuous.
-func TestMain(m *testing.M) {
-	endpoint.ValidateRecipient = func(s string) error {
-		_, err := agecrypt.ParseRecipient(s)
-		return err
-	}
-	os.Exit(m.Run())
+func parseAgeRecipient(s string) error {
+	_, err := agecrypt.ParseRecipient(s)
+	return err
 }
 
 // testEndpointRecipient is a valid age X25519 recipient, used wherever a
@@ -708,7 +704,7 @@ func (fakeEndpointURLChecker) CheckURL(context.Context, string) error { return n
 // repo, so TestEndpoints_RejectBadInput exercises the actual validation
 // rules rather than a second copy of them.
 func newEndpoints() EndpointService {
-	return endpoint.New(newFakeEndpointRepo(), fakeEndpointChallenger{}, fakeEndpointURLChecker{}, testLogger())
+	return endpoint.New(newFakeEndpointRepo(), fakeEndpointChallenger{}, fakeEndpointURLChecker{}, parseAgeRecipient, testLogger())
 }
 
 // --- harness ----------------------------------------------------------------
@@ -1954,7 +1950,7 @@ func TestEndpoints_VerifyFailureReturnsTheChallengeTextButNeverLogsIt(t *testing
 	routes := newFakeRouting()
 	repo := newFakeEndpointRepo()
 	challenger := &failingChallenger{err: errors.New("dial tcp 10.0.0.9:443: connect: connection refused")}
-	endpoints := endpoint.New(repo, challenger, fakeEndpointURLChecker{}, log)
+	endpoints := endpoint.New(repo, challenger, fakeEndpointURLChecker{}, parseAgeRecipient, log)
 
 	srv := httptest.NewServer(NewRouter(Config{}, accounts, routes, nil, nil, endpoints, nil, log))
 	defer srv.Close()
@@ -2070,7 +2066,7 @@ func TestEndpoints_VerifyOvertakenByAnEditIsAConflict(t *testing.T) {
 	accounts := newFakeAccounts()
 	routes := newFakeRouting()
 	challenger := &scriptedChallenger{refuse: map[string]bool{oldURL: true, newURL: true}}
-	endpoints := endpoint.New(newFakeEndpointRepo(), challenger, fakeEndpointURLChecker{}, testLogger())
+	endpoints := endpoint.New(newFakeEndpointRepo(), challenger, fakeEndpointURLChecker{}, parseAgeRecipient, testLogger())
 
 	srv := httptest.NewServer(NewRouter(Config{}, accounts, routes, nil, nil, endpoints, nil, testLogger()))
 	defer srv.Close()
