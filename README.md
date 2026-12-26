@@ -13,39 +13,142 @@ for a limited time (7 days by default).
 
 ## Quick start
 
-Required configuration:
+There are two ways to run MailVault, and they ask for different things.
+Started with nothing set, the daemon is in `ENVIRONMENT=development`: it
+starts without a relay, a certificate or a signing key, and says in its log
+what does not work as a result. `ENVIRONMENT=production` refuses to start
+until each of those is configured. Try it locally first.
 
-- `DATABASE_URL` — PostgreSQL connection string for domains, addresses, and
-  accounts. Required when `ROLE` serves the API (`all`, the default, or
-  `api`); the `smtp` role opens no database pool and does not need it.
-- `SMTP_HOSTNAME` — the hostname this server identifies as in `EHLO` and
-  `Received:` headers, and the default HELO name presented to the relay.
-- `RELAY_ADDRESS` — the upstream smart host (`host:port`) that accepted mail
-  is forwarded through. Required outside `ENVIRONMENT=development` when
-  `ROLE` serves SMTP (`all` or `smtp`); the `api` role forwards nothing and
-  does not need it.
+### Run it locally
 
-See the Roles section below for what `ROLE=api` and `ROLE=smtp` each need
-instead of the single-process defaults above.
-
-Optional but commonly set:
-
-- `RELAY_USERNAME` / `RELAY_PASSWORD` — credentials for `AUTH` against the
-  relay. An empty username disables `AUTH` entirely.
-- `REGISTRATION_TOKEN` — required in `X-Registration-Token` on
-  `POST /v1/register`. Leave unset only for a single-operator deployment;
-  otherwise anyone who can reach the API can register an account.
-
-See `.env.example` for the full list of settings and their defaults.
+You need Go 1.27.5 or later (the version in `go.mod`) and a PostgreSQL
+database. The tests run against PostgreSQL 16, and Docker is the short way to
+get one:
 
 ```bash
-make build && ./build/mailvaultd
+docker run -d --name mailvault-postgres \
+  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=mailvault \
+  -p 127.0.0.1:5432:5432 postgres:16
 ```
 
-With the default `ROLE=all`, this starts both the HTTP API (`HTTP_ADDRESS`,
-default `0.0.0.0:3000`) and the SMTP listener (`SMTP_ADDRESS`, default
-`0.0.0.0:25`) in one process — see the Roles section below for `ROLE=api` and
-`ROLE=smtp`, which each start only one half.
+That is the database the default `DATABASE_URL` points at
+(`postgres://postgres:postgres@localhost:5432/mailvault?sslmode=disable`). If
+port 5432 is taken, publish another and set `DATABASE_URL` to match. The
+schema needs no setup: the daemon applies its migrations when it starts.
+
+Build both binaries and start the server:
+
+```bash
+make build          # build/mailvaultd, the server, and build/mailvault, the CLI
+SMTP_ADDRESS=127.0.0.1:2525 ./build/mailvaultd
+```
+
+`SMTP_ADDRESS` is set because the default, `0.0.0.0:25`, is a port an
+ordinary user cannot bind. The HTTP API listens on `HTTP_ADDRESS`, default
+`0.0.0.0:3000`. From another terminal:
+
+```bash
+curl http://localhost:3000/healthz
+# => {"status":"ok"}
+
+./build/mailvault register --api-url http://localhost:3000 --email you@example.com
+./build/mailvault domain add example.com
+```
+
+`register` prints an API key once and stores it, with the URL, for the
+commands that follow. The rest of the CLI is described
+[below](#the-mailvault-cli).
+
+What a development server does not do, each with a warning in its log:
+
+- **Forward mail.** With no `RELAY_ADDRESS` there is nowhere to send it, so
+  a message that would be forwarded to a mailbox is deferred with a 451.
+- **Encrypt SMTP.** `SMTP_TLS_MODE` is `off`, so mail is accepted in
+  plaintext.
+- **Deliver to HTTP endpoints.** With no `WEBHOOK_SIGNING_KEY`,
+  `/v1/endpoints` is not served at all.
+- **Restrict registration.** With no `REGISTRATION_TOKEN`, anyone who can
+  reach the API can register an account.
+
+Receiving real mail also needs a domain whose DNS you control: a domain is
+verified by a TXT record, and mail reaches the server through its MX record.
+
+### Run it in production
+
+Set `ENVIRONMENT=production`. The daemon then starts only when all of this
+is configured, and names the missing setting when it is not:
+
+| Setting | What it is |
+|---|---|
+| `DATABASE_URL` | The PostgreSQL database. Needed by the roles that serve the API. |
+| `SMTP_HOSTNAME` | The name the server gives in `EHLO` and in `Received:` headers: the host your MX records point at. |
+| `RELAY_ADDRESS` | The smart host (`host:port`) accepted mail is forwarded through, with `RELAY_USERNAME` and `RELAY_PASSWORD` if it asks for `AUTH`. `RELAY_TLS_MODE` defaults to `starttls`. |
+| `SMTP_TLS_MODE`, `SMTP_TLS_CERT`, `SMTP_TLS_KEY` | `starttls` or `implicit`, and the paths of a certificate and key for `SMTP_HOSTNAME`. `SMTP_REQUIRE_TLS` defaults to `true`, and requiring TLS while offering none is refused at startup: see [TLS](#tls). |
+| `WEBHOOK_SIGNING_KEY`, `WEBHOOK_SIGNING_KEY_ID` | The Ed25519 seed that signs what is posted to your HTTP endpoints, and the name receivers know that key by (default `1`). Required wherever mail is accepted, whether or not you use endpoints. Generate one with `head -c 32 /dev/urandom \| base64` and keep it: receivers verify against its public half. |
+| `REGISTRATION_TOKEN` | Not required, and you want it: without it registration is open to anyone who can reach the API. Clients send it as `X-Registration-Token`, or `mailvault register --token`. |
+
+`.env.example` lists every setting with its default. Splitting the server
+into an API process and an SMTP process needs `INTERNAL_TOKEN` and `API_URL`
+as well: see [Roles](#roles).
+
+Port 25 needs privilege wherever it is bound. Run the binary with
+`CAP_NET_BIND_SERVICE`, or listen higher (`SMTP_ADDRESS=0.0.0.0:2525`) and
+forward the public port 25 to it. Whatever forwards must preserve the
+sender's source IP: SPF, the blocklists and the connection limits all depend
+on it.
+
+#### With Docker
+
+The `Dockerfile` builds one image that serves every role:
+
+```bash
+docker build --build-arg COMMIT=$(git rev-parse --short HEAD) \
+  --build-arg BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ) -t mailvault .
+```
+
+The image serves HTTP on port 8888, not the binary's 3000: it sets
+`HTTP_ADDRESS=0.0.0.0:8888`, the one port it exposes. It runs as uid 1000,
+so give it an SMTP port it can bind and publish 25 onto that:
+
+```bash
+docker run -d --name mailvault \
+  -p 8888:8888 -p 25:2525 \
+  -v /srv/mailvault/tls:/tls:ro \
+  --env-file mailvault.env mailvault
+
+curl http://localhost:8888/healthz
+# => {"status":"ok"}
+```
+
+`/srv/mailvault/tls` stands for a directory holding the certificate chain
+and key for `SMTP_HOSTNAME`, as real files uid 1000 can read: a directory of
+symlinks, such as certbot's `live/`, does not survive being mounted alone.
+The `mailvault.env` is along these lines:
+
+```
+ENVIRONMENT=production
+DATABASE_URL=postgres://mailvault:<password>@db.internal:5432/mailvault?sslmode=require
+SMTP_HOSTNAME=mx.example.com
+SMTP_ADDRESS=0.0.0.0:2525
+SMTP_TLS_MODE=starttls
+SMTP_TLS_CERT=/tls/fullchain.pem
+SMTP_TLS_KEY=/tls/privkey.pem
+RELAY_ADDRESS=smtp.relay.example:587
+RELAY_USERNAME=<relay user>
+RELAY_PASSWORD=<relay password>
+WEBHOOK_SIGNING_KEY=<output of: head -c 32 /dev/urandom | base64>
+WEBHOOK_SIGNING_KEY_ID=1
+REGISTRATION_TOKEN=<a long random string>
+```
+
+The API key is a bearer credential, so put TLS in front of port 8888 before
+it leaves the host: the CLI refuses plain `http` to anything but localhost.
+
+### What starts
+
+With the default `ROLE=all`, one process serves both the HTTP API and the
+SMTP listener — see [Roles](#roles) for `ROLE=api` and `ROLE=smtp`, which
+each start only one half.
 
 For any role that serves the API (`all` or `api`), the database schema is
 applied on start: `mailvaultd` runs its embedded migrations against
@@ -65,6 +168,9 @@ exposes — it never talks to the database.
 ```bash
 make build          # builds build/mailvaultd and build/mailvault
 ```
+
+The examples below call it `mailvault`: put `build/mailvault` on your `PATH`,
+or write `./build/mailvault`.
 
 ### First run
 
@@ -92,7 +198,11 @@ mailvault domain add example.com
 That prints the TXT record to publish:
 
 ```
-Publish this DNS TXT record:
+domain:  example.com
+id:      <id>
+status:  pending
+
+Publish this DNS TXT record to prove the domain is yours:
 
   name:   _mailvault.example.com
   value:  mailvault-verify=<token>
@@ -245,32 +355,26 @@ what the token allows, and what to do before rolling the `api` role back.
 
 ## Deployment
 
-The `all`-role single binary described above is the whole story for a local
-or single-process deployment. The `Dockerfile` builds one image that serves
-every role:
-
-```bash
-docker build --build-arg COMMIT=$(git rev-parse --short HEAD) \
-  --build-arg BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ) -t mailvault .
-```
-
-To run the split, start that image twice:
+[Run it in production](#run-it-in-production) covers a single process and
+the image. To run the split, start that image twice:
 
 - `ROLE=api`, with `DATABASE_URL` and `INTERNAL_TOKEN`.
-- `ROLE=smtp`, with `API_URL` pointing at the api process, the same
-  `INTERNAL_TOKEN`, `SMTP_HOSTNAME`, the TLS and `RELAY_*` settings, and no
-  database URL.
+- `ROLE=smtp`, with `API_URL` pointing at the api process (its port 8888),
+  the same `INTERNAL_TOKEN`, `SMTP_HOSTNAME`, `SMTP_ADDRESS=0.0.0.0:2525`,
+  the TLS and `RELAY_*` settings, and no database URL.
 
-The image runs as uid 1000, which cannot bind port 25: set
-`SMTP_ADDRESS=0.0.0.0:2525` and map the public port 25 to it. Whatever does
-the mapping must preserve the sender's source IP, because SPF, the blocklists
-and the connection limits all depend on it. If you use webhooks, both roles
-need the same `WEBHOOK_SIGNING_KEY` and `WEBHOOK_SIGNING_KEY_ID`.
+If you use webhooks, both roles need the same `WEBHOOK_SIGNING_KEY` and
+`WEBHOOK_SIGNING_KEY_ID`. A role checks at startup only the settings it
+reads, so the two can also simply be given the same environment.
 
 Publish the MX record last, once the certificate is valid and the SMTP role is
 healthy.
 
 ## Walkthrough
+
+The same steps as the CLI's, as the HTTP requests underneath. The examples
+call a server [run locally](#run-it-locally), on port 3000; the image serves
+the same API on 8888.
 
 Register an account and get an API key:
 
@@ -325,6 +429,89 @@ curl -X POST http://localhost:3000/v1/addresses \
 Finally, point the domain's MX record at `SMTP_HOSTNAME`. Once mail arrives
 for `hello@example.com`, MailVault forwards it to every address in
 `destinations`.
+
+### Changing an address
+
+An address delivers to any mix of three things: mailboxes (`destinations`,
+up to 10), HTTP endpoints (`endpoint_ids`, up to 3, see
+[docs/webhooks.md](docs/webhooks.md)) and one inbox (`inbox_id`, see
+[docs/inbox.md](docs/inbox.md)). It needs at least one of them. A catch-all
+takes endpoints and an inbox only.
+
+`PUT /v1/addresses/{id}` replaces the whole alias: `destinations` and
+`enabled` are both required, and a body that omits either is rejected with
+400. There is no partial update, so send everything the address should keep:
+
+```bash
+curl -X PUT http://localhost:3000/v1/addresses/{id} \
+  -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+        "destinations": ["you@gmail.com", "backup@example.net"],
+        "endpoint_ids": [],
+        "inbox_id": null,
+        "enabled": true,
+        "version": 1
+      }'
+```
+
+`"enabled": false` switches the address off without deleting it: mail for it
+is refused as if it did not exist, and its settings are kept for when it is
+switched back on. To deliver somewhere other than a mailbox, send
+`"destinations": []` with the `endpoint_ids` or `inbox_id` that replace it.
+
+Because it replaces everything, a client that reads an address, changes one
+field and sends the rest back as it read it would undo any edit made in
+between. Every address and endpoint therefore carries a `version` that counts
+its edits. Send the version you read in the body of `PUT /v1/addresses/{id}`
+or `PATCH /v1/endpoints/{id}` and the edit is refused with `409 conflict`,
+writing nothing, if it is no longer current: read again and retry. `version`
+is optional; without it the request replaces whatever is stored. The CLI
+always sends it, and exits 5 on that conflict.
+
+### Listing and finding addresses
+
+`GET /v1/addresses` answers with a JSON array, oldest address first. An
+account can hold more addresses than one response carries, so the list is
+read a page at a time:
+
+```bash
+curl -i "http://localhost:3000/v1/addresses?limit=500" \
+  -H "Authorization: Bearer $API_KEY"
+# => HTTP/1.1 200 OK
+#    Next-Cursor: MTc4ODc3...
+#    [ {"id": "...", "local_part": "hello", ...}, ... ]
+
+curl -i "http://localhost:3000/v1/addresses?limit=500&cursor=MTc4ODc3..." \
+  -H "Authorization: Bearer $API_KEY"
+```
+
+A page holds at most `limit` addresses, 1000 at the most, and ends sooner
+when the addresses on it are large: a response stays under 512 KiB. Whether
+there is another page is said by the `Next-Cursor` response header and by
+nothing else. Send its value back as `cursor`, unchanged and with the same
+filters, until a response comes without it. Read that way, every address
+that exists throughout is returned exactly once, whatever is added or
+deleted in the meantime.
+
+Three filters narrow the list, alone or together: `domain=<id>`,
+`local_part=<name>` and `catch_all=true|false`. A domain and a local part
+name one alias, and a domain and `catch_all=true` its catch-all, so finding
+an address is one request for one address:
+
+```bash
+curl "http://localhost:3000/v1/addresses?domain=$DOMAIN_ID&local_part=hello&limit=1" \
+  -H "Authorization: Bearer $API_KEY"
+# => [ {"id": "...", "local_part": "hello", ...} ]   or   []
+```
+
+A request with neither `limit` nor `cursor` is the one clients made before
+pages existed, and it still means the whole list in one response. Once the
+list no longer fits in one, it is refused with `400 validation` instead of
+being cut to a first page that such a client would take for all of it. The
+CLI and `pkg/mailvault` always page: `ListAddresses` reads every page,
+`ListAddressesPage` one, and `FindAddress` looks one address up by name.
+
 
 ## SMTP replies
 
@@ -433,60 +620,6 @@ has none. A message received over SMTP always ends in `CRLF` and carries no
 bare `LF` the sender did not already send as `CRLF`, so in practice the
 relayed bytes match the received ones exactly — but a caller driving the
 relay client directly should know the normalisation exists.
-
-`PUT /v1/addresses/{id}` replaces the whole alias: `destinations` and
-`enabled` are both required, and a body that omits either is rejected with
-400. There is no partial update.
-
-Because it replaces everything, a client that reads an address, changes one
-field and sends the rest back as it read it would undo any edit made in
-between. Every address and endpoint therefore carries a `version` that counts
-its edits. Send the version you read in the body of `PUT /v1/addresses/{id}`
-or `PATCH /v1/endpoints/{id}` and the edit is refused with `409 conflict`,
-writing nothing, if it is no longer current: read again and retry. `version`
-is optional; without it the request replaces whatever is stored. The CLI
-always sends it, and exits 5 on that conflict.
-
-`GET /v1/addresses` answers with a JSON array, oldest address first. An
-account can hold more addresses than one response carries, so the list is
-read a page at a time:
-
-```bash
-curl -i "http://localhost:3000/v1/addresses?limit=500" \
-  -H "Authorization: Bearer $API_KEY"
-# => HTTP/1.1 200 OK
-#    Next-Cursor: MTc4ODc3...
-#    [ {"id": "...", "local_part": "hello", ...}, ... ]
-
-curl -i "http://localhost:3000/v1/addresses?limit=500&cursor=MTc4ODc3..." \
-  -H "Authorization: Bearer $API_KEY"
-```
-
-A page holds at most `limit` addresses, 1000 at the most, and ends sooner
-when the addresses on it are large: a response stays under 512 KiB. Whether
-there is another page is said by the `Next-Cursor` response header and by
-nothing else. Send its value back as `cursor`, unchanged and with the same
-filters, until a response comes without it. Read that way, every address
-that exists throughout is returned exactly once, whatever is added or
-deleted in the meantime.
-
-Three filters narrow the list, alone or together: `domain=<id>`,
-`local_part=<name>` and `catch_all=true|false`. A domain and a local part
-name one alias, and a domain and `catch_all=true` its catch-all, so finding
-an address is one request for one address:
-
-```bash
-curl "http://localhost:3000/v1/addresses?domain=$DOMAIN_ID&local_part=hello&limit=1" \
-  -H "Authorization: Bearer $API_KEY"
-# => [ {"id": "...", "local_part": "hello", ...} ]   or   []
-```
-
-A request with neither `limit` nor `cursor` is the one clients made before
-pages existed, and it still means the whole list in one response. Once the
-list no longer fits in one, it is refused with `400 validation` instead of
-being cut to a first page that such a client would take for all of it. The
-CLI and `pkg/mailvault` always page: `ListAddresses` reads every page,
-`ListAddressesPage` one, and `FindAddress` looks one address up by name.
 
 ## Roadmap
 

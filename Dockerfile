@@ -39,10 +39,15 @@ USER mailvault
 
 # 8888 - HTTP: the api role's public surface, or the /healthz-only listener
 #        the smtp role serves.
-# 2525 - SMTP: uid 1000 cannot bind the privileged port 25, so map the public
-#        25 to this one.
+# 2525 - SMTP: uid 1000 cannot bind the privileged port 25, so set
+#        SMTP_ADDRESS=0.0.0.0:2525 and map the public 25 to it.
 # Only the HTTP port is EXPOSEd: platforms that health-check an exposed port
 # would otherwise pick 2525, which the api role never listens on.
+#
+# The daemon's own default is port 3000, so the image names the port it
+# exposes: without this it declared one port and listened on another. A
+# deployment that sets HTTP_ADDRESS itself is unaffected.
+ENV HTTP_ADDRESS=0.0.0.0:8888
 EXPOSE 8888
 
 ENTRYPOINT ["mailvaultd"]
