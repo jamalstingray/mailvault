@@ -156,6 +156,9 @@ type request struct {
 	// extraTimeout is added to the client's timeout for this request, for
 	// one the server is asked to hold open.
 	extraTimeout time.Duration
+
+	// respHeader, when set, receives the header of a successful response.
+	respHeader *http.Header
 }
 
 // do performs req and decodes a success body into out, which may be nil for
@@ -239,6 +242,9 @@ func (c *Client) do(ctx context.Context, req request, out any) error {
 
 	if resp.StatusCode >= 300 {
 		return decodeError(resp.StatusCode, data)
+	}
+	if req.respHeader != nil {
+		*req.respHeader = resp.Header
 	}
 	if out == nil || resp.StatusCode == http.StatusNoContent {
 		return nil

@@ -447,6 +447,47 @@ writing nothing, if it is no longer current: read again and retry. `version`
 is optional; without it the request replaces whatever is stored. The CLI
 always sends it, and exits 5 on that conflict.
 
+`GET /v1/addresses` answers with a JSON array, oldest address first. An
+account can hold more addresses than one response carries, so the list is
+read a page at a time:
+
+```bash
+curl -i "http://localhost:3000/v1/addresses?limit=500" \
+  -H "Authorization: Bearer $API_KEY"
+# => HTTP/1.1 200 OK
+#    Next-Cursor: MTc4ODc3...
+#    [ {"id": "...", "local_part": "hello", ...}, ... ]
+
+curl -i "http://localhost:3000/v1/addresses?limit=500&cursor=MTc4ODc3..." \
+  -H "Authorization: Bearer $API_KEY"
+```
+
+A page holds at most `limit` addresses, 1000 at the most, and ends sooner
+when the addresses on it are large: a response stays under 512 KiB. Whether
+there is another page is said by the `Next-Cursor` response header and by
+nothing else. Send its value back as `cursor`, unchanged and with the same
+filters, until a response comes without it. Read that way, every address
+that exists throughout is returned exactly once, whatever is added or
+deleted in the meantime.
+
+Three filters narrow the list, alone or together: `domain=<id>`,
+`local_part=<name>` and `catch_all=true|false`. A domain and a local part
+name one alias, and a domain and `catch_all=true` its catch-all, so finding
+an address is one request for one address:
+
+```bash
+curl "http://localhost:3000/v1/addresses?domain=$DOMAIN_ID&local_part=hello&limit=1" \
+  -H "Authorization: Bearer $API_KEY"
+# => [ {"id": "...", "local_part": "hello", ...} ]   or   []
+```
+
+A request with neither `limit` nor `cursor` is the one clients made before
+pages existed, and it still means the whole list in one response. Once the
+list no longer fits in one, it is refused with `400 validation` instead of
+being cut to a first page that such a client would take for all of it. The
+CLI and `pkg/mailvault` always page: `ListAddresses` reads every page,
+`ListAddressesPage` one, and `FindAddress` looks one address up by name.
+
 ## Roadmap
 
 An MCP server for reading inboxes is next. SRS, DKIM signing of forwarded

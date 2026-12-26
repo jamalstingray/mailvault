@@ -121,19 +121,16 @@ func resolveAddress(ctx context.Context, c *mailvault.Client, arg string) (mailv
 	if err != nil {
 		return mailvault.Address{}, err
 	}
-	addrs, err := c.ListAddresses(ctx, d.ID)
+	// One address asked for by name, not the domain's list searched here: a
+	// domain may hold more addresses than one response carries.
+	a, found, err := c.FindAddress(ctx, d.ID, local)
 	if err != nil {
 		return mailvault.Address{}, err
 	}
-	for _, a := range addrs {
-		switch {
-		case local == nil && a.LocalPart == nil:
-			return a, nil
-		case local != nil && a.LocalPart != nil && strings.EqualFold(*a.LocalPart, *local):
-			return a, nil
-		}
+	if !found {
+		return mailvault.Address{}, notFoundf("no such address: %s", arg)
 	}
-	return mailvault.Address{}, notFoundf("no such address: %s", arg)
+	return a, nil
 }
 
 // splitAddressArg splits "hi@example.com" into its local part and domain.

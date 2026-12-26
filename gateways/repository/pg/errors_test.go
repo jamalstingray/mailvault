@@ -68,12 +68,15 @@ func TestRepositories_AFaultIsNotReportedAsNotFound(t *testing.T) {
 	cancel()
 
 	calls := map[string]func() error{
-		"RevokeKey":     func() error { return accounts.RevokeKey(ctx, id, id) },
-		"TouchKey":      func() error { return accounts.TouchKey(ctx, id) },
-		"GetDomain":     func() error { _, err := routes.GetDomain(ctx, id, id); return err },
-		"DeleteDomain":  func() error { return routes.DeleteDomain(ctx, id, id) },
-		"GetAddress":    func() error { _, err := routes.GetAddress(ctx, id, id); return err },
-		"ListAddresses": func() error { _, err := routes.ListAddresses(ctx, id, new(id)); return err },
+		"RevokeKey":    func() error { return accounts.RevokeKey(ctx, id, id) },
+		"TouchKey":     func() error { return accounts.TouchKey(ctx, id) },
+		"GetDomain":    func() error { _, err := routes.GetDomain(ctx, id, id); return err },
+		"DeleteDomain": func() error { return routes.DeleteDomain(ctx, id, id) },
+		"GetAddress":   func() error { _, err := routes.GetAddress(ctx, id, id); return err },
+		"ListAddresses": func() error {
+			_, err := routes.ListAddresses(ctx, id, routing.AddressQuery{DomainID: new(id), Limit: 100})
+			return err
+		},
 		"UpdateAddress": func() error {
 			_, err := routes.UpdateAddress(ctx, id, id, []string{"a@x.test"}, nil, nil, true, 0)
 			return err

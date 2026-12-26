@@ -58,10 +58,10 @@ func TestRoutingRepository_OwnershipIsolation(t *testing.T) {
 	assert.ErrorIs(t, err, routing.ErrNotFound)
 	assert.ErrorIs(t, repo.DeleteAddress(ctx, other, a.ID), routing.ErrNotFound)
 
-	list, err := repo.ListAddresses(ctx, other, nil)
+	list, err := repo.ListAddresses(ctx, other, routing.AddressQuery{Limit: 100})
 	require.NoError(t, err)
 	assert.Empty(t, list)
-	list, err = repo.ListAddresses(ctx, owner, &d.ID)
+	list, err = repo.ListAddresses(ctx, owner, routing.AddressQuery{DomainID: &d.ID, Limit: 100})
 	require.NoError(t, err)
 	assert.Len(t, list, 2)
 
@@ -195,7 +195,7 @@ func TestRoutingRepository_GarbageIDsAreNotFound(t *testing.T) {
 	// ListAddresses narrows on a caller-supplied ?domain= value, so it takes
 	// the same garbage by the same route.
 	domainID := garbage
-	_, err = repo.ListAddresses(ctx, user, &domainID)
+	_, err = repo.ListAddresses(ctx, user, routing.AddressQuery{DomainID: &domainID, Limit: 100})
 	assert.ErrorIs(t, err, routing.ErrNotFound, "ListAddresses")
 }
 
@@ -273,7 +273,7 @@ func TestRoutingRepository_AddressCarriesItsEndpointIDs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{ep.ID}, got.EndpointIDs)
 
-	list, err := repo.ListAddresses(ctx, user, nil)
+	list, err := repo.ListAddresses(ctx, user, routing.AddressQuery{Limit: 100})
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	assert.Equal(t, []string{ep.ID}, list[0].EndpointIDs)
@@ -312,7 +312,7 @@ func TestRoutingRepository_CreateAddressRefusesAnotherUsersEndpoint(t *testing.T
 
 	// The failed attempt must not have created a stray address row: the
 	// whole transaction rolls back, not just the endpoint attachment.
-	list, err := repo.ListAddresses(ctx, owner, nil)
+	list, err := repo.ListAddresses(ctx, owner, routing.AddressQuery{Limit: 100})
 	require.NoError(t, err)
 	assert.Empty(t, list)
 }
@@ -340,7 +340,7 @@ func TestRoutingAddress_AttachesAndReadsBackAnInbox(t *testing.T) {
 	require.NotNil(t, got.InboxID)
 	assert.Equal(t, first, *got.InboxID)
 
-	list, err := repo.ListAddresses(ctx, owner, nil)
+	list, err := repo.ListAddresses(ctx, owner, routing.AddressQuery{Limit: 100})
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	require.NotNil(t, list[0].InboxID)
@@ -373,7 +373,7 @@ func TestRoutingAddress_AnotherUsersInboxIsNotFound(t *testing.T) {
 		_, err = repo.CreateAddress(ctx, owner, dom.ID, str("hi"), nil, nil, id)
 		assert.ErrorIs(t, err, routing.ErrNotFound, name)
 	}
-	list, err := repo.ListAddresses(ctx, owner, nil)
+	list, err := repo.ListAddresses(ctx, owner, routing.AddressQuery{Limit: 100})
 	require.NoError(t, err)
 	assert.Empty(t, list, "the refused create rolls back the address row")
 

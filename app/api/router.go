@@ -86,7 +86,7 @@ type Routing interface {
 	VerifyDomain(ctx context.Context, userID, id string) (routing.Domain, error)
 
 	AddAddress(ctx context.Context, userID, domainID string, localPart *string, destinations, endpointIDs []string, inboxID *string) (routing.Address, error)
-	ListAddresses(ctx context.Context, userID string, domainID *string) ([]routing.Address, error)
+	ListAddresses(ctx context.Context, userID string, q routing.AddressQuery) ([]routing.Address, error)
 	GetAddress(ctx context.Context, userID, id string) (routing.Address, error)
 	UpdateAddress(ctx context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool, ifVersion int64) (routing.Address, error)
 	DeleteAddress(ctx context.Context, userID, id string) error

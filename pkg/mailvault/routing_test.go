@@ -94,26 +94,6 @@ const addressBody = `{
 	"created_at":"2026-09-07T10:00:00Z","updated_at":"2026-09-07T10:00:00Z"
 }`
 
-func TestListAddresses_WithoutADomainSendsNoFilter(t *testing.T) {
-	c, got := routingClient(t, http.StatusOK, "["+addressBody+"]")
-
-	as, err := c.ListAddresses(context.Background(), "")
-	require.NoError(t, err)
-	assert.Equal(t, "/v1/addresses", got.path)
-	assert.Empty(t, got.query, "an empty domain id must omit the query parameter")
-	require.Len(t, as, 1)
-	require.NotNil(t, as[0].LocalPart)
-	assert.Equal(t, "hi", *as[0].LocalPart)
-}
-
-func TestListAddresses_WithADomainFilters(t *testing.T) {
-	c, got := routingClient(t, http.StatusOK, "[]")
-
-	_, err := c.ListAddresses(context.Background(), "d1")
-	require.NoError(t, err)
-	assert.Equal(t, "domain=d1", got.query)
-}
-
 func TestAddAddress_Alias(t *testing.T) {
 	c, got := routingClient(t, http.StatusCreated, addressBody)
 

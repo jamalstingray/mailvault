@@ -25,6 +25,9 @@ type memRepo struct {
 	domains   map[string]Domain
 	addresses map[string]Address
 	seq       int
+
+	// listed is every query ListAddresses was given.
+	listed []AddressQuery
 }
 
 func newMem() *memRepo {
@@ -138,14 +141,17 @@ func (m *memRepo) CreateAddress(_ context.Context, userID, domainID string, loca
 	return a, nil
 }
 
-func (m *memRepo) ListAddresses(_ context.Context, userID string, domainID *string) ([]Address, error) {
+// ListAddresses records the query it was given and narrows by domain. What
+// the other fields select is the real repository's to get right.
+func (m *memRepo) ListAddresses(_ context.Context, userID string, q AddressQuery) ([]Address, error) {
+	m.listed = append(m.listed, q)
 	var out []Address
 	for _, a := range m.addresses {
 		d, ok := m.domains[a.DomainID]
 		if !ok || d.UserID != userID {
 			continue
 		}
-		if domainID != nil && a.DomainID != *domainID {
+		if q.DomainID != nil && a.DomainID != *q.DomainID {
 			continue
 		}
 		out = append(out, a)
@@ -235,4 +241,40 @@ func TestAddDomain_RejectsInvalidAndTaken(t *testing.T) {
 func TestTXTNameAndValue(t *testing.T) {
 	assert.Equal(t, "_mailvault.example.com", TXTName("example.com"))
 	assert.Equal(t, "mailvault-verify=abc", TXTValue("abc"))
+}
+
+// An alias is stored lowercased and trimmed, so one is looked up the same
+// way: asking for "Hi" finds the alias created as "hi", and asking for a
+// name no alias could have is the caller's mistake, not an empty answer.
+func TestListAddresses_MatchesALocalPartTheWayOneIsStored(t *testing.T) {
+	ctx := context.Background()
+
+	for asked, want := range map[string]string{"hi": "hi", "  Hi ": "hi", "SALES+eu": "sales+eu"} {
+		m := newMem()
+		_, err := uc(m, nil).ListAddresses(ctx, "u1", AddressQuery{LocalPart: &asked, Limit: 5})
+		require.NoError(t, err, asked)
+		require.Len(t, m.listed, 1)
+		require.NotNil(t, m.listed[0].LocalPart)
+		assert.Equal(t, want, *m.listed[0].LocalPart)
+	}
+
+	for _, asked := range []string{"", "   ", "a\x00b", "\xff"} {
+		m := newMem()
+		_, err := uc(m, nil).ListAddresses(ctx, "u1", AddressQuery{LocalPart: &asked, Limit: 5})
+		require.ErrorIs(t, err, ErrInvalidLocalPart, "%q", asked)
+		assert.Empty(t, m.listed, "%q never reaches the repository", asked)
+	}
+}
+
+func TestListAddresses_PassesTheRestOfTheQueryThrough(t *testing.T) {
+	m := newMem()
+	domainID := "d1"
+	after := AddressPosition{CreatedAt: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC), ID: "a7"}
+	q := AddressQuery{DomainID: &domainID, CatchAll: new(true), After: &after, Limit: 42}
+
+	_, err := uc(m, nil).ListAddresses(context.Background(), "u1", q)
+
+	require.NoError(t, err)
+	require.Len(t, m.listed, 1)
+	assert.Equal(t, q, m.listed[0])
 }

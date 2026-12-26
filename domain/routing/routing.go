@@ -81,6 +81,42 @@ type Address struct {
 	UpdatedAt time.Time
 }
 
+// AddressQuery selects some of a user's addresses and says how many to
+// return. The zero value of a filter leaves it out.
+//
+// Addresses are listed oldest first. Many can share one creation time, every
+// alias written by one transaction does, so the id breaks the tie: each
+// address has exactly one place in the list, and that place never moves.
+// That is what makes After safe to resume from. Reading a list a page at a
+// time returns every address that existed throughout exactly once, whatever
+// was added or deleted meanwhile.
+type AddressQuery struct {
+	// DomainID narrows to one domain.
+	DomainID *string
+	// LocalPart narrows to the aliases with exactly this local part: one per
+	// domain at most.
+	LocalPart *string
+	// CatchAll narrows to catch-alls when true, to aliases when false.
+	CatchAll *bool
+	// After is the place of the last address already read; nil starts at
+	// the beginning. The address it was taken from need not still exist.
+	After *AddressPosition
+	// Limit is the most addresses to return. It must be positive.
+	Limit int
+}
+
+// AddressPosition is an address's place in a listing.
+type AddressPosition struct {
+	CreatedAt time.Time
+	ID        string
+}
+
+// Position is where a sits in a listing: what a later query passes as After
+// to continue from a.
+func (a Address) Position() AddressPosition {
+	return AddressPosition{CreatedAt: a.CreatedAt, ID: a.ID}
+}
+
 // Repository is the persistence this use case needs for domains and
 // addresses. Every method that takes a userID enforces ownership itself and
 // returns ErrNotFound on any mismatch; the use case never does a separate
@@ -100,7 +136,11 @@ type Repository interface {
 	// owned by userID: those checks run inside the same write as the rest
 	// of the row, which is the only place they cannot be raced.
 	CreateAddress(ctx context.Context, userID, domainID string, localPart *string, destinations, endpointIDs []string, inboxID *string) (Address, error)
-	ListAddresses(ctx context.Context, userID string, domainID *string) ([]Address, error)
+	// ListAddresses returns the addresses of userID that q selects, in
+	// listing order (see AddressQuery), starting after q.After and at most
+	// q.Limit of them. A domain or position that names nothing selects
+	// nothing; an id that cannot be read as one is ErrNotFound.
+	ListAddresses(ctx context.Context, userID string, q AddressQuery) ([]Address, error)
 	GetAddress(ctx context.Context, userID, id string) (Address, error) // ErrNotFound
 	// UpdateAddress replaces the address wholesale. ifVersion, unless zero,
 	// must be the stored Version, checked in the same write: ErrNotFound,
@@ -177,10 +217,21 @@ func (uc *UseCase) DeleteDomain(ctx context.Context, userID, id string) error {
 	return nil
 }
 
-// ListAddresses returns userID's addresses, optionally narrowed to one
-// domain.
-func (uc *UseCase) ListAddresses(ctx context.Context, userID string, domainID *string) ([]Address, error) {
-	return uc.repo.ListAddresses(ctx, userID, domainID)
+// ListAddresses returns the addresses of userID that q selects, at most
+// q.Limit of them and starting after q.After. See AddressQuery for the order.
+//
+// q.LocalPart is matched the way an alias is stored, so it is normalised
+// here exactly as AddAddress normalises one: ErrInvalidLocalPart for a
+// spelling no alias could have.
+func (uc *UseCase) ListAddresses(ctx context.Context, userID string, q AddressQuery) ([]Address, error) {
+	if q.LocalPart != nil {
+		lp, _, err := normalizeLocalPartAndSelf(q.LocalPart, "")
+		if err != nil {
+			return nil, err
+		}
+		q.LocalPart = lp
+	}
+	return uc.repo.ListAddresses(ctx, userID, q)
 }
 
 // GetAddress returns a single address owned by userID.

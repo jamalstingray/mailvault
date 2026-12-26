@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 )
 
 type addDomainRequest struct {
@@ -101,18 +103,144 @@ func (c *Client) DeleteDomain(ctx context.Context, id string) error {
 	return c.do(ctx, request{method: http.MethodDelete, path: "/v1/domains/" + url.PathEscape(id)}, nil)
 }
 
-// ListAddresses returns the caller's addresses. An empty domainID means every
-// domain and sends no filter.
+// ListAddressesOptions narrows a listing of addresses and says which page
+// of it to read. A zero field is not sent.
+type ListAddressesOptions struct {
+	// DomainID narrows to one domain.
+	DomainID string
+	// LocalPart narrows to the aliases with exactly this local part: one
+	// per domain at most.
+	LocalPart string
+	// CatchAll narrows to catch-alls when true, to aliases when false.
+	CatchAll *bool
+	// Limit is the most addresses to return; 0 asks for as many as the
+	// server gives in one response. A page may hold fewer than Limit and
+	// still not be the last: only AddressPage.NextCursor says.
+	Limit int
+	// Cursor is the NextCursor of the page before; empty starts at the
+	// beginning. Send the same filters with it.
+	Cursor string
+}
+
+// AddressPage is one page of a listing, oldest address first. NextCursor is
+// the Cursor of the page after it, and is empty on the last page.
+type AddressPage struct {
+	Addresses  []Address
+	NextCursor string
+}
+
+// addressPageLimit is the page size asked for when the caller names none:
+// the most the server gives. It also ends a page early when the addresses
+// on it are large, so a page is always within what do accepts in one
+// response.
+const addressPageLimit = 1000
+
+// nextCursorHeader is where the server says a listing has another page.
+const nextCursorHeader = "Next-Cursor"
+
+// ListAddressesPage returns one page of the caller's addresses.
+//
+// It always asks for a page by size. The request with no limit is the one
+// from before pages existed, which the server answers with the whole list
+// or, once that no longer fits in one response, refuses.
+func (c *Client) ListAddressesPage(ctx context.Context, o ListAddressesOptions) (AddressPage, error) {
+	limit := o.Limit
+	if limit == 0 {
+		limit = addressPageLimit
+	}
+	q := url.Values{"limit": []string{strconv.Itoa(limit)}}
+	if o.DomainID != "" {
+		q.Set("domain", o.DomainID)
+	}
+	if o.LocalPart != "" {
+		q.Set("local_part", o.LocalPart)
+	}
+	if o.CatchAll != nil {
+		q.Set("catch_all", strconv.FormatBool(*o.CatchAll))
+	}
+	if o.Cursor != "" {
+		q.Set("cursor", o.Cursor)
+	}
+
+	var page AddressPage
+	var header http.Header
+	req := request{method: http.MethodGet, path: "/v1/addresses", query: q, respHeader: &header}
+	if err := c.do(ctx, req, &page.Addresses); err != nil {
+		return AddressPage{}, err
+	}
+	page.NextCursor = header.Get(nextCursorHeader)
+	return page, nil
+}
+
+// ListAddresses returns all of the caller's addresses, oldest first, reading
+// as many pages as that takes. An empty domainID means every domain.
+//
+// The result is the whole list or an error, never part of it. An address
+// added or deleted while the pages are read may or may not appear, and every
+// other address appears once.
 func (c *Client) ListAddresses(ctx context.Context, domainID string) ([]Address, error) {
-	req := request{method: http.MethodGet, path: "/v1/addresses"}
-	if domainID != "" {
-		req.query = url.Values{"domain": []string{domainID}}
+	var all []Address
+	o := ListAddressesOptions{DomainID: domainID}
+	for {
+		page, err := c.ListAddressesPage(ctx, o)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page.Addresses...)
+		if page.NextCursor == "" {
+			return all, nil
+		}
+		// The loop ends when the server says the list has. A server that
+		// is not moving through it would never say so; this is where the
+		// reading stops instead, for the same reason one response is capped:
+		// what a broken or replaced server can make this client do is bounded.
+		if len(page.Addresses) == 0 || page.NextCursor == o.Cursor {
+			return nil, &Error{
+				StatusCode: http.StatusOK,
+				Code:       CodeInternal,
+				Message:    "the server's listing of addresses does not advance: a page that is not the last brought no new addresses",
+			}
+		}
+		o.Cursor = page.NextCursor
 	}
-	var out []Address
-	if err := c.do(ctx, req, &out); err != nil {
-		return nil, err
+}
+
+// FindAddress returns one address of a domain by name: the alias with that
+// local part, or the domain's catch-all when localPart is nil. found is
+// false when the domain has no such address.
+//
+// It asks the server for that address alone, so it costs the same on a
+// domain of ten addresses and of ten thousand.
+func (c *Client) FindAddress(ctx context.Context, domainID string, localPart *string) (a Address, found bool, err error) {
+	o := ListAddressesOptions{DomainID: domainID}
+	var want string
+	if localPart == nil {
+		catchAll := true
+		o.CatchAll = &catchAll
+	} else {
+		// As the server stores a local part, so the name sent is the name
+		// compared below.
+		want = strings.ToLower(strings.TrimSpace(*localPart))
+		o.LocalPart = want
 	}
-	return out, nil
+
+	page, err := c.ListAddressesPage(ctx, o)
+	if err != nil {
+		return Address{}, false, err
+	}
+	// Checked, not assumed. A server from before these filters existed
+	// ignores them and answers with every address of the domain, and the
+	// first of those is not the one asked for: a caller about to edit or
+	// delete what this returns must get that address or none.
+	for _, a := range page.Addresses {
+		switch {
+		case localPart == nil && a.LocalPart == nil:
+			return a, true, nil
+		case localPart != nil && a.LocalPart != nil && strings.EqualFold(*a.LocalPart, want):
+			return a, true, nil
+		}
+	}
+	return Address{}, false, nil
 }
 
 // optionalID is nil for "", which the API reads as none.

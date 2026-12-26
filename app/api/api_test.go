@@ -210,8 +210,8 @@ type fakeRouting struct {
 	addAddressErr error
 	updateErr     error
 
-	listAddrCalled   bool
-	listAddrDomainID *string
+	listAddrCalled bool
+	listAddrQuery  routing.AddressQuery
 
 	// inboxID is the pointer the last AddAddress or UpdateAddress was given.
 	inboxID *string
@@ -340,22 +340,37 @@ func (f *fakeRouting) AddAddress(_ context.Context, userID, domainID string, loc
 	return a, nil
 }
 
-func (f *fakeRouting) ListAddresses(_ context.Context, userID string, domainID *string) ([]routing.Address, error) {
+// ListAddresses keeps the listing order and the paging of the real
+// repository, and the domain filter. The other filters are only recorded:
+// what they select is the repository's to get right, and its tests'.
+func (f *fakeRouting) ListAddresses(_ context.Context, userID string, q routing.AddressQuery) ([]routing.Address, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.listAddrCalled = true
-	f.listAddrDomainID = domainID
+	f.listAddrQuery = q
+	before := func(a, b routing.AddressPosition) bool {
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.Before(b.CreatedAt)
+		}
+		return a.ID < b.ID
+	}
 	out := []routing.Address{}
 	for _, a := range f.addresses {
 		if d, ok := f.domains[a.DomainID]; !ok || d.UserID != userID {
 			continue
 		}
-		if domainID != nil && a.DomainID != *domainID {
+		if q.DomainID != nil && a.DomainID != *q.DomainID {
+			continue
+		}
+		if q.After != nil && !before(*q.After, a.Position()) {
 			continue
 		}
 		out = append(out, a)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(out, func(i, j int) bool { return before(out[i].Position(), out[j].Position()) })
+	if len(out) > q.Limit {
+		out = out[:q.Limit]
+	}
 	return out, nil
 }
 
@@ -416,7 +431,37 @@ func (f *fakeRouting) DeleteAddress(_ context.Context, userID, id string) error 
 func (f *fakeRouting) listArgs() (called bool, domainID *string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.listAddrCalled, f.listAddrDomainID
+	return f.listAddrCalled, f.listAddrQuery.DomainID
+}
+
+// listQuery is the query the last ListAddresses was given.
+func (f *fakeRouting) listQuery() routing.AddressQuery {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.listAddrQuery
+}
+
+// seedAddresses puts n aliases on domainID, s0000 onwards, all created at
+// the same instant and each forwarding to destinations.
+func (f *fakeRouting) seedAddresses(domainID string, n int, destinations []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range n {
+		f.seq++
+		lp := fmt.Sprintf("s%04d", i)
+		a := routing.Address{
+			ID:           fmt.Sprintf("00000000-0000-4000-8000-%012d", f.seq),
+			DomainID:     domainID,
+			Domain:       f.domains[domainID].Name,
+			LocalPart:    &lp,
+			Destinations: destinations,
+			Enabled:      true,
+			Version:      1,
+			CreatedAt:    testTime,
+			UpdatedAt:    testTime,
+		}
+		f.addresses[a.ID] = a
+	}
 }
 
 // fakeResolver is a map-backed forward.Repository. It is keyed exactly the

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -328,30 +330,61 @@ func (r *RoutingRepository) CreateAddress(ctx context.Context, userID, domainID 
 	return a, nil
 }
 
-const listAddressesAllSQL = `
+const listAddressesSQL = `
 SELECT ` + addressColumns + `
 FROM addresses a
 JOIN domains d ON d.id = a.domain_id
-WHERE d.user_id = $1
-ORDER BY a.created_at`
+WHERE d.user_id = $1`
 
-const listAddressesByDomainSQL = `
-SELECT ` + addressColumns + `
-FROM addresses a
-JOIN domains d ON d.id = a.domain_id
-WHERE d.user_id = $1 AND a.domain_id = $2
-ORDER BY a.created_at`
-
-// ListAddresses returns userID's addresses, optionally narrowed to one
-// domain.
-func (r *RoutingRepository) ListAddresses(ctx context.Context, userID string, domainID *string) ([]routing.Address, error) {
-	var rows pgx.Rows
-	var err error
-	if domainID == nil {
-		rows, err = r.pool.Query(ctx, listAddressesAllSQL, userID)
-	} else {
-		rows, err = r.pool.Query(ctx, listAddressesByDomainSQL, userID, *domainID)
+// listAddressesQuery writes the statement for q. Only the conditions q asks
+// for are written, each against a numbered parameter, so the planner sees
+// the query that was asked: a lookup of one alias is an index probe on
+// (domain_id, local_part), which a statement carrying every optional
+// condition behind "$n IS NULL OR ..." would not reliably be.
+//
+// The order is (created_at, id). created_at alone does not order a table
+// whose rows can share one, and the row comparison against q.After resumes
+// strictly after that place whether or not a row still sits on it.
+func listAddressesQuery(userID string, q routing.AddressQuery) (string, []any) {
+	var sql strings.Builder
+	sql.WriteString(listAddressesSQL)
+	args := []any{userID}
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
 	}
+
+	if q.DomainID != nil {
+		sql.WriteString(" AND a.domain_id = " + arg(*q.DomainID))
+	}
+	if q.LocalPart != nil {
+		sql.WriteString(" AND a.local_part = " + arg(*q.LocalPart))
+	}
+	if q.CatchAll != nil {
+		if *q.CatchAll {
+			sql.WriteString(" AND a.local_part IS NULL")
+		} else {
+			sql.WriteString(" AND a.local_part IS NOT NULL")
+		}
+	}
+	if q.After != nil {
+		sql.WriteString(" AND (a.created_at, a.id) > (" + arg(q.After.CreatedAt) + "::timestamptz, " + arg(q.After.ID) + "::uuid)")
+	}
+	sql.WriteString(" ORDER BY a.created_at, a.id LIMIT " + arg(q.Limit))
+	return sql.String(), args
+}
+
+// ListAddresses returns the addresses of userID that q selects: see
+// routing.Repository.
+func (r *RoutingRepository) ListAddresses(ctx context.Context, userID string, q routing.AddressQuery) ([]routing.Address, error) {
+	// Without a limit this is the whole table of a user who may own any
+	// number of addresses. No caller means that, so it is a bug to say so.
+	if q.Limit <= 0 {
+		return nil, fmt.Errorf("listing addresses: limit must be positive, got %d", q.Limit)
+	}
+
+	sql, args := listAddressesQuery(userID, q)
+	rows, err := r.pool.Query(ctx, sql, args...)
 	switch {
 	case isUnreadableID(err):
 		return nil, routing.ErrNotFound
@@ -368,8 +401,8 @@ func (r *RoutingRepository) ListAddresses(ctx context.Context, userID string, do
 		}
 		out = append(out, a)
 	}
-	// pgxpool.Query defers the round trip, so a 22P02 on the caller-supplied
-	// domainID surfaces here rather than from Query above — both paths are
+	// pgxpool.Query defers the round trip, so a 22P02 on a caller-supplied
+	// id surfaces here rather than from Query above — both paths are
 	// checked, because which one reports it is an implementation detail of
 	// the driver, not a property worth depending on.
 	err = rows.Err()

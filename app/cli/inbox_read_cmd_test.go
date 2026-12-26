@@ -106,11 +106,17 @@ func (h *harness) proxy(t *testing.T, intercept func(http.ResponseWriter, *http.
 	target, err := url.Parse(h.srv.URL)
 	require.NoError(t, err)
 	forward := httputil.NewSingleHostReverseProxy(target)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return newProxyServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !intercept(w, r) {
 			forward.ServeHTTP(w, r)
 		}
 	}))
+}
+
+// newProxyServer serves h for the length of the test and returns its URL.
+func newProxyServer(t *testing.T, h http.Handler) string {
+	t.Helper()
+	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return srv.URL
 }

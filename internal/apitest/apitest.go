@@ -507,22 +507,67 @@ func (s *Store) sinkInbox(userID string, inboxID *string, otherSinks int) (*stri
 	return &id, nil
 }
 
-func (s *Store) ListAddresses(_ context.Context, userID string, domainID *string) ([]routing.Address, error) {
+// SeedAliases gives domainID n aliases, a00000 onwards, each forwarding to
+// one address. It is for a test that needs more addresses than are worth
+// creating one request at a time; nothing is validated.
+func (s *Store) SeedAliases(domainID string, n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	d := s.domains[domainID]
+	for i := range n {
+		lp := fmt.Sprintf("a%05d", i)
+		a := routing.Address{
+			ID:           newID(),
+			DomainID:     domainID,
+			Domain:       d.Name,
+			LocalPart:    &lp,
+			Destinations: []string{"someone@elsewhere.example"},
+			Enabled:      true,
+			Version:      1,
+			CreatedAt:    s.tick(),
+		}
+		a.UpdatedAt = a.CreatedAt
+		s.addresses[a.ID] = a
+	}
+}
+
+// ListAddresses is routing.Repository's listing, in memory: the same
+// filters, the same order (oldest first, the id breaking a tie), the same
+// meaning of After and Limit. The local part is matched as AddAddress above
+// stores one.
+func (s *Store) ListAddresses(_ context.Context, userID string, q routing.AddressQuery) ([]routing.Address, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	before := func(a, b routing.AddressPosition) bool {
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.Before(b.CreatedAt)
+		}
+		return a.ID < b.ID
+	}
+	var localPart string
+	if q.LocalPart != nil {
+		localPart = strings.ToLower(strings.TrimSpace(*q.LocalPart))
+	}
 
 	var out []routing.Address
 	for _, a := range s.addresses {
 		d, ok := s.domains[a.DomainID]
-		if !ok || d.UserID != userID {
-			continue
+		switch {
+		case !ok || d.UserID != userID:
+		case q.DomainID != nil && a.DomainID != *q.DomainID:
+		case q.LocalPart != nil && (a.LocalPart == nil || *a.LocalPart != localPart):
+		case q.CatchAll != nil && *q.CatchAll != (a.LocalPart == nil):
+		case q.After != nil && !before(*q.After, a.Position()):
+		default:
+			out = append(out, a)
 		}
-		if domainID != nil && a.DomainID != *domainID {
-			continue
-		}
-		out = append(out, a)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	sort.Slice(out, func(i, j int) bool { return before(out[i].Position(), out[j].Position()) })
+	if len(out) > q.Limit {
+		out = out[:q.Limit]
+	}
 	return out, nil
 }
 
