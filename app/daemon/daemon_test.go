@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"filippo.io/age"
+	"github.com/mailvault/mailvault/app/api"
 	"github.com/mailvault/mailvault/app/smtpd"
 	"github.com/mailvault/mailvault/domain/forward"
 	"github.com/mailvault/mailvault/domain/inbox"
@@ -49,7 +50,7 @@ func TestHealthzReturnsOK(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 
-	newRouter(Config{}, nil, nil, nil, nil, nil, nil, nil, discardLogger()).ServeHTTP(rec, req)
+	newRouter(Config{}, api.Services{}, nil, discardLogger()).ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.JSONEq(t, `{"status":"ok"}`, rec.Body.String())
@@ -941,7 +942,7 @@ func TestRunGracefulShutdownReturnsNil(t *testing.T) {
 			httpLn:  httpLn,
 			smtpLn:  smtpLn,
 			smtpSrv: smtpSrv,
-			handler: newRouter(cfg, nil, nil, nil, nil, nil, nil, nil, discardLogger()),
+			handler: newRouter(cfg, api.Services{}, nil, discardLogger()),
 		})
 	}()
 
@@ -1010,7 +1011,7 @@ func TestRunReturnsNilWhenAnIdleHTTPConnectionIsHeldOpenAcrossShutdown(t *testin
 			httpLn:  httpLn,
 			smtpLn:  smtpLn,
 			smtpSrv: smtpSrv,
-			handler: newRouter(cfg, nil, nil, nil, nil, nil, nil, nil, discardLogger()),
+			handler: newRouter(cfg, api.Services{}, nil, discardLogger()),
 		})
 	}()
 
@@ -1981,7 +1982,7 @@ func TestRunServesOnlyTheListenersBuiltForTheRole(t *testing.T) {
 		errCh <- run(ctx, cfg, deps{
 			log:     discardLogger(),
 			httpLn:  httpLn,
-			handler: newRouter(cfg, nil, nil, nil, nil, nil, nil, nil, discardLogger()),
+			handler: newRouter(cfg, api.Services{}, nil, discardLogger()),
 		})
 	}()
 
@@ -2161,7 +2162,7 @@ func TestNewRouter_PassesTheInboxMessageLimit(t *testing.T) {
 	inboxes := inbox.New(nil, inbox.Config{MaxMessageBytes: 1 << 30}, discardLogger())
 	ts := httptest.NewServer(newRouter(
 		Config{InternalToken: testInternalToken, InboxMaxMessageBytes: 1024},
-		nil, nil, nil, nil, nil, inboxes, nil, discardLogger()))
+		api.Services{Inboxes: inboxes}, nil, discardLogger()))
 	defer ts.Close()
 
 	deposit := func(size int) map[string]any {

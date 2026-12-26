@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/mailvault/mailvault/app/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +22,7 @@ func getMTASTSPolicy(h http.Handler) *httptest.ResponseRecorder {
 func TestMTASTSPolicyIsServedWhenAnMXIsConfigured(t *testing.T) {
 	cfg := Config{MTASTSMX: "mx.example.test", MTASTSMode: "enforce", MTASTSMaxAge: 604800}
 
-	rec := getMTASTSPolicy(newRouter(cfg, nil, nil, nil, nil, nil, nil, nil, discardLogger()))
+	rec := getMTASTSPolicy(newRouter(cfg, api.Services{}, nil, discardLogger()))
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	// RFC 8461 §3.3: senders validate the media type, and the policy grammar
@@ -39,7 +40,7 @@ func TestMTASTSPolicyListsEveryMXInOrderAndNormalisesThem(t *testing.T) {
 	// shipped default rather than as an empty, unparseable "mode: " line.
 	cfg := Config{MTASTSMX: "MX1.Example.TEST., *.Backup.Example.TEST", MTASTSMaxAge: 86400}
 
-	rec := getMTASTSPolicy(newRouter(cfg, nil, nil, nil, nil, nil, nil, nil, discardLogger()))
+	rec := getMTASTSPolicy(newRouter(cfg, api.Services{}, nil, discardLogger()))
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "version: STSv1\r\nmode: testing\r\nmx: mx1.example.test\r\nmx: *.backup.example.test\r\nmax_age: 86400\r\n", rec.Body.String())
@@ -49,7 +50,7 @@ func TestMTASTSPolicyIsUnmountedWhenNoMXIsConfigured(t *testing.T) {
 	// No MX means this deployment publishes no policy, and the path must be
 	// absent rather than serve a document naming no MX — which a sender in
 	// enforce mode would read as "deliver to nobody".
-	rec := getMTASTSPolicy(newRouter(Config{}, nil, nil, nil, nil, nil, nil, nil, discardLogger()))
+	rec := getMTASTSPolicy(newRouter(Config{}, api.Services{}, nil, discardLogger()))
 
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 }

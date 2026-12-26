@@ -20,6 +20,7 @@ import (
 	"filippo.io/age"
 	"github.com/emersion/go-smtp"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mailvault/mailvault/app/api"
 	"github.com/mailvault/mailvault/app/smtpd"
 	"github.com/mailvault/mailvault/domain/account"
 	"github.com/mailvault/mailvault/domain/endpoint"
@@ -484,7 +485,7 @@ func TestEndToEndAPIThenSMTPThenRelay(t *testing.T) {
 	accounts := account.New(pg.NewAccountRepository(pool), log)
 	routes := routing.New(pg.NewRoutingRepository(pool), &net.Resolver{}, log)
 
-	ts := httptest.NewServer(newRouter(Config{RegistrationToken: ""}, accounts, routes, nil, nil, nil, nil, nil, log))
+	ts := httptest.NewServer(newRouter(Config{RegistrationToken: ""}, api.Services{Accounts: accounts, Routing: routes}, nil, log))
 	defer ts.Close()
 
 	// 1-2. Register, getting the account's first API key.
@@ -673,7 +674,12 @@ func TestEndToEndSplitRoles(t *testing.T) {
 
 	ts := httptest.NewServer(newRouter(
 		Config{RegistrationToken: "", InternalToken: testInternalToken},
-		accounts, routes, pg.NewForwardRepository(pool), pg.NewEndpointRepository(pool), nil, nil, nil, apiLog,
+		api.Services{
+			Accounts:       accounts,
+			Routing:        routes,
+			Resolver:       pg.NewForwardRepository(pool),
+			EndpointHealth: pg.NewEndpointRepository(pool),
+		}, nil, apiLog,
 	))
 	defer ts.Close()
 
@@ -1457,9 +1463,12 @@ func TestEndToEndSMTPRoleReportsEndpointHealthOverTheInternalAPI(t *testing.T) {
 	apiLog := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ts := httptest.NewServer(newRouter(
 		Config{InternalToken: testInternalToken},
-		account.New(pg.NewAccountRepository(pool), apiLog),
-		routing.New(pg.NewRoutingRepository(pool), &net.Resolver{}, apiLog),
-		pg.NewForwardRepository(pool), pg.NewEndpointRepository(pool), nil, nil, nil, apiLog,
+		api.Services{
+			Accounts:       account.New(pg.NewAccountRepository(pool), apiLog),
+			Routing:        routing.New(pg.NewRoutingRepository(pool), &net.Resolver{}, apiLog),
+			Resolver:       pg.NewForwardRepository(pool),
+			EndpointHealth: pg.NewEndpointRepository(pool),
+		}, nil, apiLog,
 	))
 	defer ts.Close()
 

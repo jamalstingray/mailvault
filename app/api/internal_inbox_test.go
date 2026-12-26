@@ -24,7 +24,7 @@ const depositPath = "/internal/v1/inbox-messages"
 // collaborator wired. A nil svc leaves the route unwired.
 func newDepositServer(t *testing.T, cfg Config, svc InboxService, log *slog.Logger) *testServer {
 	t.Helper()
-	srv := httptest.NewServer(NewRouter(cfg, newFakeAccounts(), newFakeRouting(), nil, nil, newEndpoints(), svc, log))
+	srv := httptest.NewServer(NewRouter(cfg, Services{Accounts: newFakeAccounts(), Routing: newFakeRouting(), Endpoints: newEndpoints(), Inboxes: svc}, log))
 	t.Cleanup(srv.Close)
 	return &testServer{Server: srv}
 }

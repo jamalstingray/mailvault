@@ -122,6 +122,28 @@ type handler struct {
 	log                    *slog.Logger
 }
 
+// Services are the collaborators the API is built on, by name: several are
+// optional and a route exists only where its own is present, which a
+// position in an argument list could not say.
+//
+// Accounts and Routing serve the account and address routes. Each of the
+// others may be left nil, and a nil one means its routes are not mounted:
+// see NewRouter. Leave a field unset rather than assigning it a nil pointer
+// of a concrete type, which is not a nil interface and would mount routes
+// that panic.
+type Services struct {
+	Accounts Accounts
+	Routing  Routing
+	// Resolver answers /internal/v1/resolve.
+	Resolver forward.Repository
+	// EndpointHealth records what /internal/v1/endpoint-health reports.
+	EndpointHealth EndpointHealthRecorder
+	// Endpoints serves /v1/endpoints.
+	Endpoints EndpointService
+	// Inboxes serves /v1/inboxes and /internal/v1/inbox-messages.
+	Inboxes InboxService
+}
+
 // NewRouter builds the API. Beyond /v1 it mounts exactly one more thing at
 // the root: the unauthenticated /.well-known/mailvault-webhook-keys key
 // discovery route (see below). Everything operational — /healthz and any
@@ -131,27 +153,27 @@ type handler struct {
 // instead of holding database credentials of its own: resolve (a recipient
 // lookup), endpoint-health (a delivery outcome report) and inbox-messages (an
 // encrypted message to store) are each mounted only when both
-// cfg.InternalToken and their own collaborator (resolver, healthRecorder and
-// inboxes respectively) are non-empty/non-nil. A deployment that configures
+// cfg.InternalToken and their own collaborator (Resolver, EndpointHealth and
+// Inboxes respectively) are non-empty/non-nil. A deployment that configures
 // no collaborator gets no internal surface at all: the paths 404 through the
 // same envelope as any other unknown route, rather than existing but refusing
 // every token, or existing and panicking on a nil collaborator. The routes are gated independently, so a
 // deployment can wire one without the others.
 //
-// /v1/endpoints is gated the same way, on endpoints alone: it needs no
+// /v1/endpoints is gated the same way, on Endpoints alone: it needs no
 // separate token because it sits inside the same bearer-key group as every
 // other /v1/* route, so a deployment that has not wired endpoint delivery
 // simply gets no surface for configuring it.
 //
-// /v1/inboxes is gated in the same way, on inboxes alone.
-func NewRouter(cfg Config, accounts Accounts, routes Routing, resolver forward.Repository, healthRecorder EndpointHealthRecorder, endpoints EndpointService, inboxes InboxService, log *slog.Logger) http.Handler {
+// /v1/inboxes is gated in the same way, on Inboxes alone.
+func NewRouter(cfg Config, s Services, log *slog.Logger) http.Handler {
 	h := &handler{
-		accounts:               accounts,
-		routing:                routes,
-		resolver:               resolver,
-		endpointHealthRecorder: healthRecorder,
-		endpoints:              endpoints,
-		inboxes:                inboxes,
+		accounts:               s.Accounts,
+		routing:                s.Routing,
+		resolver:               s.Resolver,
+		endpointHealthRecorder: s.EndpointHealth,
+		endpoints:              s.Endpoints,
+		inboxes:                s.Inboxes,
 		mxHost:                 cfg.MXHost,
 		signingKeys:            cfg.SigningKeys,
 		depositBodyLimit:       depositBodyLimit(cfg.InboxMaxMessageBytes),
@@ -193,7 +215,7 @@ func NewRouter(cfg Config, accounts Accounts, routes Routing, resolver forward.R
 	r.Get("/.well-known/mailvault-webhook-keys", h.webhookKeys)
 
 	r.Group(func(r chi.Router) {
-		r.Use(requireAuth(accounts, log))
+		r.Use(requireAuth(s.Accounts, log))
 
 		r.Get("/v1/me", h.me)
 
@@ -216,7 +238,7 @@ func NewRouter(cfg Config, accounts Accounts, routes Routing, resolver forward.R
 		// Gated on endpoints alone: a literal nil (the default for a
 		// deployment that has not wired endpoint delivery) leaves this
 		// surface unmounted rather than existing and panicking on first use.
-		if endpoints != nil {
+		if s.Endpoints != nil {
 			r.Route("/v1/endpoints", func(r chi.Router) {
 				r.Post("/", h.createEndpoint)
 				r.Get("/", h.listEndpoints)
@@ -227,7 +249,7 @@ func NewRouter(cfg Config, accounts Accounts, routes Routing, resolver forward.R
 			})
 		}
 
-		if inboxes != nil {
+		if s.Inboxes != nil {
 			r.Route("/v1/inboxes", func(r chi.Router) {
 				r.Post("/", h.createInbox)
 				r.Get("/", h.listInboxes)
@@ -243,7 +265,7 @@ func NewRouter(cfg Config, accounts Accounts, routes Routing, resolver forward.R
 	// The internal recipient-resolve route: only for a split deployment's
 	// SMTP role, and only once both halves of that deployment are actually
 	// present. See the doc comment above.
-	if cfg.InternalToken != "" && resolver != nil {
+	if cfg.InternalToken != "" && s.Resolver != nil {
 		r.Group(func(r chi.Router) {
 			r.Use(requireInternalToken(cfg.InternalToken))
 			r.Get("/internal/v1/resolve", h.resolve)
@@ -253,7 +275,7 @@ func NewRouter(cfg Config, accounts Accounts, routes Routing, resolver forward.R
 	// The internal delivery-health route: gated independently of resolve, on
 	// exactly the same shape — a deployment can report health without also
 	// resolving over HTTP (the all-in-one role, say), or vice versa.
-	if cfg.InternalToken != "" && healthRecorder != nil {
+	if cfg.InternalToken != "" && s.EndpointHealth != nil {
 		r.Group(func(r chi.Router) {
 			r.Use(requireInternalToken(cfg.InternalToken))
 			r.Post("/internal/v1/endpoint-health", h.endpointHealth)
@@ -261,7 +283,7 @@ func NewRouter(cfg Config, accounts Accounts, routes Routing, resolver forward.R
 	}
 
 	// The internal deposit route: gated independently too, on the same shape.
-	if cfg.InternalToken != "" && inboxes != nil {
+	if cfg.InternalToken != "" && s.Inboxes != nil {
 		r.Group(func(r chi.Router) {
 			r.Use(requireInternalToken(cfg.InternalToken))
 			r.Post("/internal/v1/inbox-messages", h.depositInbox)

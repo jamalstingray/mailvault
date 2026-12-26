@@ -147,7 +147,7 @@ func NewWith(cfg Config, ic InboxConfig) (*httptest.Server, *Store) {
 		cfg.SigningKeys = []api.SigningKey{signingKey()}
 	}
 
-	h := api.NewRouter(cfg, s, s, nil, nil, endpoints, s.inboxUC, log)
+	h := api.NewRouter(cfg, api.Services{Accounts: s, Routing: s, Endpoints: endpoints, Inboxes: s.inboxUC}, log)
 	return httptest.NewServer(h), s
 }
 

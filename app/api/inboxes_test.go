@@ -141,7 +141,7 @@ func newInboxServer(t *testing.T, svc InboxService, log *slog.Logger) (*testServ
 	t.Helper()
 	accounts := newFakeAccounts()
 	routes := newFakeRouting()
-	srv := httptest.NewServer(NewRouter(Config{}, accounts, routes, nil, nil, newEndpoints(), svc, log))
+	srv := httptest.NewServer(NewRouter(Config{}, Services{Accounts: accounts, Routing: routes, Endpoints: newEndpoints(), Inboxes: svc}, log))
 	t.Cleanup(srv.Close)
 	ts := &testServer{Server: srv, accounts: accounts, routing: routes}
 	return ts, ts.registerUser(t, "inbox@example.test")

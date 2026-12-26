@@ -91,38 +91,24 @@ func healthz(w http.ResponseWriter, _ *http.Request) {
 
 // newRouter builds the daemon's HTTP handler for the roles that serve the
 // API: the operational /healthz endpoint the daemon itself owns, plus the
-// management REST API mounted at root. accounts and routes are concrete use
-// case pointers, not interfaces: this is the one place they get wired
-// together, and the api package declares the narrower interfaces its
-// handlers actually need.
+// management REST API mounted at root.
 //
-// resolver is the same forward.Repository the SMTP side resolves recipients
-// through, handed to the API so a split deployment's smtp role can reach it
-// over /internal/v1/*. healthRecorder is the same shape of collaborator for
-// the companion /internal/v1/endpoint-health route: the smtp role reporting
-// delivery outcomes back so `endpoint list` can show health without a
-// database of its own. api.NewRouter mounts each of those routes only when
-// both cfg.InternalToken and that route's own collaborator are present, so
-// an all-role daemon with no token keeps exactly the surface it had before
-// roles existed. Both must be a literal nil or a live value and never a
-// typed nil pointer: that mount guard is an interface-nil check, and a typed
-// nil would pass it and then panic on first use.
-//
-// endpoints is the endpoint use case, gated the same way: api.NewRouter
-// mounts /v1/endpoints* only when it is non-nil, so a deployment with no
-// webhook signing key configured gets no surface for creating an endpoint it
-// could not then deliver to. It carries the same typed-nil caveat — pass a
-// literal nil, never a nil *endpoint.UseCase.
-//
-// inboxes is the inbox use case, gated the same way and with the same
-// typed-nil caveat: /v1/inboxes*, and the internal deposit route, are mounted
-// only when it is non-nil.
+// services names what the API is built on, and api.Services says which of
+// them may be absent. In short: Resolver and EndpointHealth are what a split
+// deployment's smtp role reaches over /internal/v1/*, mounted only when
+// cfg.InternalToken is set too, so an all-role daemon with no token keeps
+// exactly the surface it had before roles existed; Endpoints and Inboxes
+// mount /v1/endpoints* and /v1/inboxes* only when present, so a deployment
+// with no webhook signing key gets no surface for creating an endpoint it
+// could not then deliver to. Each must be left unset or hold a live value,
+// never a nil pointer of a concrete type: the mount guards are interface-nil
+// checks, and a typed nil would pass them and then panic on first use.
 //
 // signingKeys is the public half of the webhook signing key, published
 // unauthenticated at /.well-known/mailvault-webhook-keys. Empty serves an
 // empty key list, which means no receiver can verify a signature, so it must
 // be wired wherever endpoints are.
-func newRouter(cfg Config, accounts *account.UseCase, routes *routing.UseCase, resolver forward.Repository, healthRecorder api.EndpointHealthRecorder, endpoints api.EndpointService, inboxes api.InboxService, signingKeys []api.SigningKey, log *slog.Logger) http.Handler {
+func newRouter(cfg Config, services api.Services, signingKeys []api.SigningKey, log *slog.Logger) http.Handler {
 	r := chi.NewRouter()
 	r.Get("/healthz", healthz)
 	// The MTA-STS policy, when this deployment publishes one. Config.Validate
@@ -143,13 +129,13 @@ func newRouter(cfg Config, accounts *account.UseCase, routes *routing.UseCase, r
 		MXHost: cfg.mxHost(),
 		// The verifying half of WEBHOOK_SIGNING_KEY, or nothing when this
 		// deployment configured none — in which case /v1/endpoints is
-		// unmounted too (see the endpoints parameter), so there is no way to
+		// unmounted too (see services.Endpoints), so there is no way to
 		// create an endpoint whose signature nobody could verify.
 		SigningKeys: signingKeys,
 		// Sizes the internal deposit route's body limit, which must admit
 		// every message the inbox use case would accept.
 		InboxMaxMessageBytes: cfg.InboxMaxMessageBytes,
-	}, accounts, routes, resolver, healthRecorder, endpoints, inboxes, log))
+	}, services, log))
 	return r
 }
 
@@ -388,69 +374,25 @@ func build(ctx context.Context, cfg Config) (deps, error) {
 			"/v1/endpoints is unmounted and no webhook signature can be verified (development only)")
 	}
 
-	var (
-		pool           *pgxpool.Pool
-		pgForward      *pg.ForwardRepository
-		accounts       *account.UseCase
-		routes         *routing.UseCase
-		healthRecorder api.EndpointHealthRecorder
-		endpointRepo   *pg.EndpointRepository
-		inboxes        *inbox.UseCase
-	)
+	// Everything built on the database, for the roles that have one. Nil on
+	// the smtp role, which is what every use of it below is guarded on.
+	var db *store
+	if cfg.roleServesAPI() {
+		db, err = buildStore(ctx, cfg, validateRecipient, log)
+		if err != nil {
+			return deps{}, err
+		}
+	}
 
 	// fail closes whatever has already been built and returns err. Only the
 	// pool needs it: nothing else built below this point holds an operating
 	// system resource until the listeners, which handle their own cleanup at
 	// the one place either can fail.
 	fail := func(err error) (deps, error) {
-		if pool != nil {
-			pool.Close()
+		if db != nil {
+			db.pool.Close()
 		}
 		return deps{}, err
-	}
-
-	if cfg.roleServesAPI() {
-		pool, err = pgxpool.New(ctx, cfg.DatabaseURL)
-		if err != nil {
-			return deps{}, fmt.Errorf("connecting to database: %w", err)
-		}
-
-		// pgxpool.New only parses the DSN; it dials lazily. Without this ping, a
-		// typo'd host or wrong credentials produce a process that binds both
-		// ports, reports healthy, and then tempfails every inbound message — the
-		// same "runs but silently refuses all mail" failure that Config.Validate
-		// exists to catch for SMTP_RATE_BURST, just reachable a different way.
-		pingCtx, pingCancel := context.WithTimeout(ctx, 5*time.Second)
-		defer pingCancel()
-		if err := pool.Ping(pingCtx); err != nil {
-			return fail(fmt.Errorf("pinging database: %w", err))
-		}
-
-		// Applied here, after the ping proves the database is reachable and
-		// before anything binds a port: a schema failure must stop startup, not
-		// surface as every query failing on a daemon that already reports
-		// healthy. Nothing else in this repo applies migrations, so the README's
-		// "build it and run it" is only true because of these lines.
-		if cfg.DatabaseMigrate {
-			if err := migrate(cfg.DatabaseURL); err != nil {
-				return fail(err)
-			}
-			log.Info("database schema applied")
-		}
-
-		pgForward = pg.NewForwardRepository(pool)
-		accounts = account.New(pg.NewAccountRepository(pool), log)
-		routes = routing.New(pg.NewRoutingRepository(pool), dnsResolver(cfg.VerifyDNSResolver), log)
-		endpointRepo = pg.NewEndpointRepository(pool)
-		// *pg.EndpointRepository satisfies api.EndpointHealthRecorder
-		// directly — no adapter needed here; the pg.EndpointHealth adapter
-		// exists only for gateways/poster/http's narrower, clockless
-		// Recorder shape.
-		healthRecorder = endpointRepo
-
-		inboxCfg := cfg.inboxConfig()
-		inboxCfg.ValidateRecipient = validateRecipient
-		inboxes = inbox.New(pg.NewInboxRepository(pool), inboxCfg, log)
 	}
 
 	// Recipient resolution, built before the poster because the poster's
@@ -468,9 +410,9 @@ func build(ctx context.Context, cfg Config) (deps, error) {
 			// Both halves in one process: resolve against the database
 			// directly. This is the same repository the api role hands to
 			// /internal/v1/resolve, so the two deployments can never
-			// disagree about what a recipient resolves to. pgForward is
-			// non-nil here — roleServesAPI is what built it.
-			resolver = pgForward
+			// disagree about what a recipient resolves to. db is non-nil
+			// here — roleServesAPI is what built it.
+			resolver = db.forward
 		} else {
 			// No database credentials in this process at all: the recipient
 			// lookup is an HTTP call to the api role. A failure
@@ -504,9 +446,9 @@ func build(ctx context.Context, cfg Config) (deps, error) {
 		// nil, and a nil *pg.EndpointHealth would pass that and panic.
 		var recorder posterhttp.Recorder
 		switch {
-		case endpointRepo != nil:
+		case db != nil:
 			// all and api: straight to the database this process owns.
-			recorder = pg.NewEndpointHealth(endpointRepo)
+			recorder = pg.NewEndpointHealth(db.endpointRepo)
 		case resolverClient != nil:
 			// smtp: back over /internal/v1/endpoint-health, the same client
 			// and the same token recipient resolution already uses.
@@ -525,8 +467,8 @@ func build(ctx context.Context, cfg Config) (deps, error) {
 		}
 		delivery = poster
 
-		if endpointRepo != nil {
-			endpoints = endpoint.New(endpointRepo, poster, guard, validateRecipient, log)
+		if db != nil {
+			endpoints = endpoint.New(db.endpointRepo, poster, guard, validateRecipient, log)
 		}
 	}
 
@@ -534,73 +476,21 @@ func build(ctx context.Context, cfg Config) (deps, error) {
 		log.Warn(msg)
 	}
 
-	var (
-		relay   forward.Relay
-		smtpCfg smtpd.Config
-		smtpSrv *smtpd.Server
-		smtpLn  net.Listener
-		deposit forward.Depositor // a literal nil unless this role serves SMTP
-	)
-
+	// The SMTP half, for the roles that have one. Its zero value is what the
+	// api role keeps: no server, no listener, nothing to deliver through.
+	var smtp mail
 	if cfg.roleServesSMTP() {
-		if msg, ok := requireTLSWarning(cfg); ok {
-			log.Warn(msg)
-		}
-		if msg, ok := smtpConnectionCapWarning(cfg); ok {
-			log.Warn(msg)
-		}
-
-		if cfg.RelayAddress == "" {
-			log.Warn("RELAY_ADDRESS is empty: every inbound message will be tempfailed (development only)")
-			relay = unconfiguredRelay{}
-		} else {
-			relay, err = relaysmtp.New(cfg.relayConfig(), log)
-			if err != nil {
-				return fail(err)
-			}
-		}
-
 		// The depositor encrypts here, in the process that received the
 		// message. Only its sink differs by role: the inbox use case where
 		// the database is, and otherwise the api role over the internal API.
 		var sink depositor.Sink
-		if inboxes != nil {
-			sink = inboxes
+		if db != nil {
+			sink = db.inboxes
 		} else {
 			sink = resolverClient
 		}
-		deposit, err = depositor.New(depositor.Config{
-			Sink:            sink,
-			MaxMessageBytes: cfg.InboxMaxMessageBytes,
-			Log:             log,
-		})
-		if err != nil {
-			return fail(fmt.Errorf("building inbox depositor: %w", err))
-		}
 
-		// delivery is the poster, or a literal nil when this deployment has
-		// no signing key. Nil is not benign: forward.Deliver permanently
-		// fails any message whose recipient has endpoints attached rather
-		// than forwarding it and letting the customer believe a webhook
-		// fired. Config.Validate is what keeps that unreachable outside
-		// development.
-		uc := forward.New(resolver, relay, delivery, deposit, cfg.forwardConfig(), log)
-
-		smtpCfg = cfg.smtpConfig()
-		smtpCfg.Verifier = verify.New(cfg.verifyConfig(), dnsResolver(cfg.VerifyDNSResolver), log)
-
-		smtpSrv, err = smtpd.New(smtpCfg, uc, log)
-		if err != nil {
-			return fail(err)
-		}
-
-		// Bind the SMTP listener before HTTP: it is the one that may need to wrap
-		// the socket in TLS, and a certificate problem should surface before
-		// anything else is running. Going through smtpSrv.Listen(), rather than
-		// smtpd.Listen(cfg.smtpConfig()) again, guarantees this listener was built
-		// from the exact same Config as smtpSrv itself — projecting cfg a second
-		// time here would be a second, independent chance for the two to diverge.
-		smtpLn, err = smtpSrv.Listen()
+		smtp, err = buildMail(cfg, resolver, delivery, sink, log)
 		if err != nil {
 			return fail(err)
 		}
@@ -610,27 +500,173 @@ func build(ctx context.Context, cfg Config) (deps, error) {
 	// probe: the smtp role's listener carries nothing else.
 	var handler http.Handler
 	if cfg.roleServesAPI() {
-		handler = newRouter(cfg, accounts, routes, pgForward, healthRecorder, endpoints, inboxes, signingKeys(signer), log)
+		handler = newRouter(cfg, api.Services{
+			Accounts: db.accounts,
+			Routing:  db.routes,
+			Resolver: db.forward,
+			// *pg.EndpointRepository satisfies api.EndpointHealthRecorder
+			// directly — no adapter needed here; the pg.EndpointHealth adapter
+			// exists only for gateways/poster/http's narrower, clockless
+			// Recorder shape.
+			EndpointHealth: db.endpointRepo,
+			Endpoints:      endpoints,
+			Inboxes:        db.inboxes,
+		}, signingKeys(signer), log)
 	} else {
 		handler = healthOnlyHandler()
 	}
 
 	httpLn, err := net.Listen("tcp", cfg.HTTPAddress)
 	if err != nil {
-		if smtpLn != nil {
-			_ = smtpLn.Close()
+		if smtp.ln != nil {
+			_ = smtp.ln.Close()
 		}
 		return fail(fmt.Errorf("listening on %s: %w", cfg.HTTPAddress, err))
 	}
 
-	return deps{
-		log: log, pool: pool, httpLn: httpLn, smtpLn: smtpLn,
-		smtpSrv: smtpSrv, smtpCfg: smtpCfg, relay: relay,
+	d := deps{
+		log: log, httpLn: httpLn, smtpLn: smtp.ln,
+		smtpSrv: smtp.srv, smtpCfg: smtp.cfg, relay: smtp.relay,
 		resolver: resolver, poster: delivery,
 		endpoints: endpoints, signingKeys: signingKeys(signer),
-		inboxes: inboxes, depositor: deposit,
-		handler: handler,
+		depositor: smtp.deposit,
+		handler:   handler,
+	}
+	if db != nil {
+		d.pool, d.inboxes = db.pool, db.inboxes
+	}
+	return d, nil
+}
+
+// store is everything built on the database: the pool, and the repositories
+// and use cases over it. Only a role that serves the API has one, which is
+// what keeps database credentials out of the smtp role.
+type store struct {
+	pool         *pgxpool.Pool
+	forward      *pg.ForwardRepository
+	accounts     *account.UseCase
+	routes       *routing.UseCase
+	endpointRepo *pg.EndpointRepository
+	inboxes      *inbox.UseCase
+}
+
+// buildStore connects to the database, applies the schema when asked to, and
+// builds what sits on it. When it fails it leaves no pool open.
+func buildStore(ctx context.Context, cfg Config, validateRecipient func(string) error, log *slog.Logger) (*store, error) {
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("connecting to database: %w", err)
+	}
+
+	// pgxpool.New only parses the DSN; it dials lazily. Without this ping, a
+	// typo'd host or wrong credentials produce a process that binds both
+	// ports, reports healthy, and then tempfails every inbound message — the
+	// same "runs but silently refuses all mail" failure that Config.Validate
+	// exists to catch for SMTP_RATE_BURST, just reachable a different way.
+	pingCtx, pingCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer pingCancel()
+	if err := pool.Ping(pingCtx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("pinging database: %w", err)
+	}
+
+	// Applied here, after the ping proves the database is reachable and
+	// before anything binds a port: a schema failure must stop startup, not
+	// surface as every query failing on a daemon that already reports
+	// healthy. Nothing else in this repo applies migrations, so the README's
+	// "build it and run it" is only true because of these lines.
+	if cfg.DatabaseMigrate {
+		if err := migrate(cfg.DatabaseURL); err != nil {
+			pool.Close()
+			return nil, err
+		}
+		log.Info("database schema applied")
+	}
+
+	inboxCfg := cfg.inboxConfig()
+	inboxCfg.ValidateRecipient = validateRecipient
+
+	return &store{
+		pool:         pool,
+		forward:      pg.NewForwardRepository(pool),
+		accounts:     account.New(pg.NewAccountRepository(pool), log),
+		routes:       routing.New(pg.NewRoutingRepository(pool), dnsResolver(cfg.VerifyDNSResolver), log),
+		endpointRepo: pg.NewEndpointRepository(pool),
+		inboxes:      inbox.New(pg.NewInboxRepository(pool), inboxCfg, log),
 	}, nil
+}
+
+// mail is the SMTP half of the daemon: the server, its bound listener, and
+// what it delivers through.
+type mail struct {
+	relay   forward.Relay
+	deposit forward.Depositor
+	cfg     smtpd.Config
+	srv     *smtpd.Server
+	ln      net.Listener
+}
+
+// buildMail builds the SMTP server and binds its listener.
+//
+// resolver is how a recipient is looked up and sink is where an inbox's mail
+// is stored: both differ by role, and build chooses them. delivery posts to
+// endpoints, and is a literal nil when this deployment has no signing key.
+// Nil is not benign: forward.Deliver permanently fails any message whose
+// recipient has endpoints attached rather than forwarding it and letting the
+// customer believe a webhook fired. Config.Validate is what keeps that
+// unreachable outside development.
+func buildMail(cfg Config, resolver forward.Repository, delivery forward.Poster, sink depositor.Sink, log *slog.Logger) (mail, error) {
+	if msg, ok := requireTLSWarning(cfg); ok {
+		log.Warn(msg)
+	}
+	if msg, ok := smtpConnectionCapWarning(cfg); ok {
+		log.Warn(msg)
+	}
+
+	var m mail
+	if cfg.RelayAddress == "" {
+		log.Warn("RELAY_ADDRESS is empty: every inbound message will be tempfailed (development only)")
+		m.relay = unconfiguredRelay{}
+	} else {
+		relay, err := relaysmtp.New(cfg.relayConfig(), log)
+		if err != nil {
+			return mail{}, err
+		}
+		m.relay = relay
+	}
+
+	deposit, err := depositor.New(depositor.Config{
+		Sink:            sink,
+		MaxMessageBytes: cfg.InboxMaxMessageBytes,
+		Log:             log,
+	})
+	if err != nil {
+		return mail{}, fmt.Errorf("building inbox depositor: %w", err)
+	}
+	m.deposit = deposit
+
+	uc := forward.New(resolver, m.relay, delivery, m.deposit, cfg.forwardConfig(), log)
+
+	m.cfg = cfg.smtpConfig()
+	m.cfg.Verifier = verify.New(cfg.verifyConfig(), dnsResolver(cfg.VerifyDNSResolver), log)
+
+	m.srv, err = smtpd.New(m.cfg, uc, log)
+	if err != nil {
+		return mail{}, err
+	}
+
+	// Bind the SMTP listener before HTTP: it is the one that may need to wrap
+	// the socket in TLS, and a certificate problem should surface before
+	// anything else is running. Going through srv.Listen(), rather than
+	// smtpd.Listen(cfg.smtpConfig()) again, guarantees this listener was built
+	// from the exact same Config as the server itself — projecting cfg a
+	// second time here would be a second, independent chance for the two to
+	// diverge.
+	m.ln, err = m.srv.Listen()
+	if err != nil {
+		return mail{}, err
+	}
+	return m, nil
 }
 
 // migrate applies the embedded migrations over a connection of its own.

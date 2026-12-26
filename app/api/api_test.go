@@ -730,7 +730,7 @@ func newTestServer(t *testing.T, cfg Config) *testServer {
 	routes := newFakeRouting()
 	resolver := newFakeResolver()
 	health := newFakeHealthRecorder()
-	srv := httptest.NewServer(NewRouter(cfg, accounts, routes, resolver, health, newEndpoints(), nil, testLogger()))
+	srv := httptest.NewServer(NewRouter(cfg, Services{Accounts: accounts, Routing: routes, Resolver: resolver, EndpointHealth: health, Endpoints: newEndpoints()}, testLogger()))
 	t.Cleanup(srv.Close)
 	return &testServer{Server: srv, accounts: accounts, routing: routes, resolver: resolver, health: health}
 }
@@ -742,7 +742,7 @@ func newTestServerNoResolver(t *testing.T, cfg Config) *testServer {
 	accounts := newFakeAccounts()
 	routes := newFakeRouting()
 	health := newFakeHealthRecorder()
-	srv := httptest.NewServer(NewRouter(cfg, accounts, routes, nil, health, newEndpoints(), nil, testLogger()))
+	srv := httptest.NewServer(NewRouter(cfg, Services{Accounts: accounts, Routing: routes, EndpointHealth: health, Endpoints: newEndpoints()}, testLogger()))
 	t.Cleanup(srv.Close)
 	return &testServer{Server: srv, accounts: accounts, routing: routes, health: health}
 }
@@ -755,7 +755,7 @@ func newTestServerNoHealthRecorder(t *testing.T, cfg Config) *testServer {
 	accounts := newFakeAccounts()
 	routes := newFakeRouting()
 	resolver := newFakeResolver()
-	srv := httptest.NewServer(NewRouter(cfg, accounts, routes, resolver, nil, newEndpoints(), nil, testLogger()))
+	srv := httptest.NewServer(NewRouter(cfg, Services{Accounts: accounts, Routing: routes, Resolver: resolver, Endpoints: newEndpoints()}, testLogger()))
 	t.Cleanup(srv.Close)
 	return &testServer{Server: srv, accounts: accounts, routing: routes, resolver: resolver}
 }
@@ -917,7 +917,7 @@ func (unavailableAccounts) Authenticate(_ context.Context, key string) (account.
 func TestAuth_LookupFailureReturnsInternalWithoutCredentials(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	router := NewRouter(Config{}, unavailableAccounts{}, nil, nil, nil, nil, nil, log)
+	router := NewRouter(Config{}, Services{Accounts: unavailableAccounts{}}, log)
 	req := httptest.NewRequest(http.MethodGet, "/v1/me", nil)
 	req.Header.Set("Authorization", "Bearer mv_private")
 	w := httptest.NewRecorder()
@@ -1715,7 +1715,7 @@ func TestInternalResolve_NeverLogsTheAddress(t *testing.T) {
 	accounts := newFakeAccounts()
 	routes := newFakeRouting()
 	resolver := newFakeResolver()
-	srv := httptest.NewServer(NewRouter(Config{InternalToken: testInternalToken}, accounts, routes, resolver, newFakeHealthRecorder(), newEndpoints(), nil, log))
+	srv := httptest.NewServer(NewRouter(Config{InternalToken: testInternalToken}, Services{Accounts: accounts, Routing: routes, Resolver: resolver, EndpointHealth: newFakeHealthRecorder(), Endpoints: newEndpoints()}, log))
 	defer srv.Close()
 
 	get := func(t *testing.T) int {
@@ -1952,7 +1952,7 @@ func TestEndpoints_VerifyFailureReturnsTheChallengeTextButNeverLogsIt(t *testing
 	challenger := &failingChallenger{err: errors.New("dial tcp 10.0.0.9:443: connect: connection refused")}
 	endpoints := endpoint.New(repo, challenger, fakeEndpointURLChecker{}, parseAgeRecipient, log)
 
-	srv := httptest.NewServer(NewRouter(Config{}, accounts, routes, nil, nil, endpoints, nil, log))
+	srv := httptest.NewServer(NewRouter(Config{}, Services{Accounts: accounts, Routing: routes, Endpoints: endpoints}, log))
 	defer srv.Close()
 	ts := &testServer{Server: srv, accounts: accounts, routing: routes}
 
@@ -2068,7 +2068,7 @@ func TestEndpoints_VerifyOvertakenByAnEditIsAConflict(t *testing.T) {
 	challenger := &scriptedChallenger{refuse: map[string]bool{oldURL: true, newURL: true}}
 	endpoints := endpoint.New(newFakeEndpointRepo(), challenger, fakeEndpointURLChecker{}, parseAgeRecipient, testLogger())
 
-	srv := httptest.NewServer(NewRouter(Config{}, accounts, routes, nil, nil, endpoints, nil, testLogger()))
+	srv := httptest.NewServer(NewRouter(Config{}, Services{Accounts: accounts, Routing: routes, Endpoints: endpoints}, testLogger()))
 	defer srv.Close()
 	ts := &testServer{Server: srv, accounts: accounts, routing: routes}
 
