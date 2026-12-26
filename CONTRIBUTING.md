@@ -98,4 +98,26 @@ with `make migration/create NAME=what_it_does`, which needs the
 7. In the pull request, say what was wrong or missing, what you changed, and
    how you checked it.
 
+## Releases
+
+A release is a tag `vMAJOR.MINOR.PATCH` on `main`. `.goreleaser.yaml` says
+what it is made of: `mailvaultd` and `mailvault` for Linux and macOS, on
+amd64 and arm64, one archive each, with `checksums.txt` and notes listing the
+commits since the previous tag.
+
+To see all of it before there is a tag, with
+[goreleaser v2.13.3](https://goreleaser.com/getting-started/install/)
+installed:
+
+```bash
+make release-snapshot     # builds into dist/, publishes nothing
+```
+
+Both binaries say which build they are, `mailvault version` and
+`mailvaultd --version`, so check one from `dist/` before tagging.
+
+Pushing the tag runs the release workflow, which builds the same thing and
+leaves it as a **draft** release. Nothing is public until a maintainer reads
+the draft and publishes it. Only maintainers push tags.
+
 The project is under the [MIT license](LICENSE).

@@ -1,0 +1,110 @@
+# What a release is made of. `make release-snapshot` builds all of it
+# locally, into dist/, without publishing anything; the release workflow runs
+# the same configuration for a pushed tag and leaves the result as a draft.
+version: 2
+project_name: mailvault
+
+builds:
+  - id: mailvaultd
+    main: ./cmd/mailvaultd
+    binary: mailvaultd
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    # The commit's own time, not the clock: the same commit builds the same
+    # binary whenever it is built.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    ldflags:
+      - -s -w
+      - -X main.BuildVersion=v{{ .Version }}
+      - -X main.BuildCommit={{ .FullCommit }}
+      - -X main.BuildTime={{ .CommitDate }}
+
+  - id: mailvault
+    main: ./cmd/mailvault
+    binary: mailvault
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    ldflags:
+      - -s -w
+      - -X github.com/mailvault/mailvault/app/cli.version=v{{ .Version }}
+      - -X github.com/mailvault/mailvault/app/cli.commit={{ .FullCommit }}
+      - -X github.com/mailvault/mailvault/app/cli.date={{ .CommitDate }}
+
+# The server and the CLI are separate downloads: whoever manages addresses
+# from a laptop has no use for the daemon.
+archives:
+  - id: mailvaultd
+    ids: [mailvaultd]
+    formats: [tar.gz]
+    name_template: "mailvaultd_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - .env.example
+      - docs/*.md
+
+  - id: mailvault
+    ids: [mailvault]
+    formats: [tar.gz]
+    name_template: "mailvault_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "0.0.0-snapshot-{{ .ShortCommit }}"
+
+changelog:
+  use: git
+  sort: asc
+  abbrev: 7
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\([^)]+\))?!?:.+$'
+      order: 0
+    - title: Fixes
+      regexp: '^.*?fix(\([^)]+\))?!?:.+$'
+      order: 1
+    - title: Documentation
+      regexp: '^.*?docs(\([^)]+\))?!?:.+$'
+      order: 2
+    - title: Other changes
+      order: 999
+  filters:
+    exclude:
+      - '^test(\([^)]+\))?:'
+      - '^ci(\([^)]+\))?:'
+      - '^chore(\([^)]+\))?:'
+
+release:
+  # Nothing is public until a maintainer reads the draft and publishes it.
+  draft: true
+  prerelease: auto
+  footer: |
+    ## Install
+
+    Download the archive for your system, and `checksums.txt`, from the files below.
+    `mailvault` is the command-line client; `mailvaultd` is the server.
+
+    ```bash
+    sha256sum --check --ignore-missing checksums.txt   # macOS: shasum -a 256 --check --ignore-missing checksums.txt
+    tar -xzf mailvault_{{ .Version }}_linux_amd64.tar.gz
+    ./mailvault version                                # v{{ .Version }}
+    ```
+
+    With Go installed, the client can also be built from this tag:
+
+    ```bash
+    go install github.com/mailvault/mailvault/cmd/mailvault@{{ .Tag }}
+    ```
+
+    The server's settings are in `.env.example`, inside its archive, and the README's quick start takes it from there. The schema needs no separate step: the daemon applies its embedded migrations when it starts.

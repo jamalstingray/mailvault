@@ -172,6 +172,9 @@ make build          # builds build/mailvaultd and build/mailvault
 The examples below call it `mailvault`: put `build/mailvault` on your `PATH`,
 or write `./build/mailvault`.
 
+`mailvault version` says which build it is, and `mailvaultd --version` does
+the same for the server.
+
 ### First run
 
 Register an account on your server, or log in with a key you already have:

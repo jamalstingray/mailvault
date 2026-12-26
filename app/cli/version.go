@@ -1,8 +1,7 @@
 package cli
 
 import (
-	"runtime/debug"
-
+	"github.com/mailvault/mailvault/internal/buildinfo"
 	"github.com/spf13/cobra"
 )
 
@@ -21,27 +20,8 @@ var (
 // buildInfo returns the version, commit and build date, consulting the
 // embedded build info for whatever ldflags did not set.
 func buildInfo() (v, c, d string) {
-	v, c, d = version, commit, date
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return v, c, d
-	}
-	if v == "dev" && info.Main.Version != "" && info.Main.Version != "(devel)" {
-		v = info.Main.Version
-	}
-	for _, s := range info.Settings {
-		switch s.Key {
-		case "vcs.revision":
-			if c == "" {
-				c = s.Value
-			}
-		case "vcs.time":
-			if d == "" {
-				d = s.Value
-			}
-		}
-	}
-	return v, c, d
+	b := buildinfo.Resolve(buildinfo.Info{Version: version, Commit: commit, Date: date})
+	return b.Version, b.Commit, b.Date
 }
 
 func newVersionCmd(g *globals) *cobra.Command {

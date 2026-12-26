@@ -1,7 +1,9 @@
 package main
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -20,6 +22,53 @@ func TestHelpExitsCleanly(t *testing.T) {
 	assert.NotContains(t, string(out), "panic:",
 		"mailvaultd --help must not panic")
 	assert.Contains(t, string(out), "OPTIONS", "expected conf-generated usage text")
+}
+
+// buildDaemon builds the daemon the way a release does, with whatever linker
+// flags the test gives it, and returns the binary.
+func buildDaemon(t *testing.T, ldflags string) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "mailvaultd")
+	args := []string{"build", "-o", bin}
+	if ldflags != "" {
+		args = append(args, "-ldflags", ldflags)
+	}
+	//nolint:gosec // G204: the arguments are this test's own
+	out, err := exec.Command("go", append(args, ".")...).CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	return bin
+}
+
+// --version says which build this is and exits 0, without needing a valid
+// configuration: it is what an operator runs to check what was installed.
+func TestVersionPrintsTheStampedBuildAndExitsCleanly(t *testing.T) {
+	bin := buildDaemon(t, "-X main.BuildVersion=v1.2.3 -X main.BuildCommit=abc1234 -X main.BuildTime=2026-12-25T10:00:00Z")
+
+	for _, flag := range []string{"--version", "-v"} {
+		cmd := exec.Command(bin, flag) //nolint:gosec // G204: the binary this test just built
+		// A configuration that could not start a daemon: --version must not care.
+		cmd.Env = append(os.Environ(), "ENVIRONMENT=production", "ROLE=nonsense")
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+
+		require.NoError(t, err, "%s must exit 0, stderr:\n%s", flag, stderr.String())
+		assert.Equal(t, "mailvaultd v1.2.3 (commit abc1234, built 2026-12-25T10:00:00Z)\n", string(out), flag)
+		assert.Empty(t, stderr.String(), flag)
+	}
+}
+
+// A build nobody stamped still answers, with what the toolchain recorded and
+// never with a placeholder.
+func TestVersionOfAnUnstampedBuildHasNoPlaceholder(t *testing.T) {
+	bin := buildDaemon(t, "")
+
+	out, err := exec.Command(bin, "--version").Output() //nolint:gosec // G204: the binary this test just built
+
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(string(out), "mailvaultd "), "%s", out)
+	assert.NotContains(t, string(out), "undefined")
+	assert.NotContains(t, string(out), "unknown")
 }
 
 // TestInvalidConfigExitsNonZero confirms an actual config error (as opposed

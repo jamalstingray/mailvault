@@ -1,9 +1,11 @@
-.PHONY: build test test-full lint modules vuln vuln-source check print-golangci-lint-version migration/create
+.PHONY: build test test-full lint modules vuln vuln-source check release-snapshot \
+	print-golangci-lint-version print-goreleaser-version migration/create
 
 # The versions of the tools the targets below run. The CI workflow calls
 # these targets and reads these versions, so what passes here passes there.
 GOVULNCHECK_VERSION   := v1.11.0
 GOLANGCI_LINT_VERSION := v2.16.0
+GORELEASER_VERSION    := v2.13.3
 
 # govulncheck is built at that version into build/tools, under a name that
 # carries it, so changing the version above builds the new one.
@@ -67,6 +69,22 @@ vuln-source: $(GOVULNCHECK)
 
 # Everything CI checks, in one command.
 check: modules lint test-full vuln vuln-source
+
+# Everything a release is made of, built into dist/ from the working tree:
+# both binaries for every platform, the archives, checksums.txt. It publishes
+# nothing and needs no tag. goreleaser is installed from its releases, so,
+# as with the linter, this checks it is the version the release workflow runs.
+release-snapshot:
+	@found="$$(goreleaser --version 2>/dev/null | awk '/^GitVersion:/ {print $$2}')"; \
+	if [ "$$found" != "$(GORELEASER_VERSION)" ]; then \
+		echo "release-snapshot: goreleaser $(GORELEASER_VERSION) is required, found '$$found'" >&2; \
+		exit 1; \
+	fi
+	goreleaser check
+	goreleaser release --snapshot --clean
+
+print-goreleaser-version:
+	@echo $(GORELEASER_VERSION)
 
 migration/create:
 	migrate create -ext sql -dir gateways/repository/pg/migrations -seq $(NAME)

@@ -8,6 +8,7 @@ RUN go mod download
 
 COPY . .
 
+ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_TIME=undefined
 
@@ -23,7 +24,7 @@ ARG BUILD_TIME=undefined
 RUN commit="$(cat BUILD_COMMIT 2>/dev/null || echo "${COMMIT}")" \
     && built="$(cat BUILD_TIME 2>/dev/null || echo "${BUILD_TIME}")" \
     && CGO_ENABLED=0 go build -trimpath \
-        -ldflags="-s -w -X main.BuildCommit=${commit} -X main.BuildTime=${built}" \
+        -ldflags="-s -w -X main.BuildVersion=${VERSION} -X main.BuildCommit=${commit} -X main.BuildTime=${built}" \
         -o /out/mailvaultd ./cmd/mailvaultd
 
 # Runtime --------------------------------------------------------------------
