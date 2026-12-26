@@ -1,0 +1,9 @@
+From: Ada <ada@sender.test>
+To: hi@example.test
+Subject: Hello from a local sender
+Date: Fri, 25 Dec 2026 10:00:00 +0000
+Message-ID: <hello-1@sender.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+This message was sent to a MailVault server running on this machine.

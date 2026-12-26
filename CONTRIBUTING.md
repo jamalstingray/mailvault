@@ -71,7 +71,11 @@ gateways/       what implements those interfaces: PostgreSQL, the relay, HTTP
 pkg/mailvault   the Go client for the API, which the CLI is built on
 internal/       helpers shared by the above, and test support
 docs/           webhooks, inboxes and message verification, in depth
+examples/local  a database, a DNS server and a mailbox to run the server against
 ```
+
+To watch a change handle real mail, [examples/local](examples/local/README.md)
+is the short way: it needs Docker and no domain of your own.
 
 A rule belongs in `domain/`; `app/` translates a protocol into a call to it
 and `gateways/` gives it somewhere to store or send. The database schema is

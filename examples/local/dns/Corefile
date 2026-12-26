@@ -1,0 +1,16 @@
+# This server is the whole DNS as far as MailVault can tell. It answers one
+# question, the TXT record that proves example.test is yours, with the value
+# in MAILVAULT_TXT, and says "no such domain" to every other. It never asks
+# another DNS server.
+. {
+    template IN TXT {
+        match ^_mailvault\.example\.test\.$
+        answer "{{ .Name }} 5 IN TXT {$MAILVAULT_TXT}"
+        fallthrough
+    }
+    template ANY ANY {
+        rcode NXDOMAIN
+        authority ". 5 IN SOA ns.local. hostmaster.local. 1 60 60 60 5"
+    }
+    errors
+}

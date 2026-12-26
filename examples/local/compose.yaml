@@ -1,0 +1,38 @@
+# What a MailVault server needs around it, on one machine and with no public
+# DNS: a database, a DNS server that answers for a made-up domain, and a
+# mailbox to forward to. README.md in this directory is the walkthrough.
+#
+# Every port is published on 127.0.0.1 only. If one is taken, set the
+# variable next to it, for example: POSTGRES_PORT=5433 docker compose up -d
+name: mailvault-local
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: mailvault
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+
+  # Answers one question, the TXT record that verifies example.test, with
+  # the value of MAILVAULT_TXT, and "no such domain" to every other. See
+  # dns/Corefile.
+  dns:
+    image: coredns/coredns:1.15.0
+    command: ["-conf", "/etc/coredns/Corefile"]
+    environment:
+      MAILVAULT_TXT: ${MAILVAULT_TXT:-mailvault-verify=not-set-yet}
+    volumes:
+      - ./dns:/etc/coredns:ro
+    ports:
+      - "127.0.0.1:${DNS_PORT:-5354}:53/udp"
+      - "127.0.0.1:${DNS_PORT:-5354}:53/tcp"
+
+  # Accepts whatever MailVault relays and shows it in a web page. Nothing it
+  # receives is sent on anywhere.
+  mailbox:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "127.0.0.1:${MAILBOX_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILBOX_WEB_PORT:-8025}:8025"

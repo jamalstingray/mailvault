@@ -72,6 +72,10 @@ What a development server does not do, each with a warning in its log:
 
 Receiving real mail also needs a domain whose DNS you control: a domain is
 verified by a TXT record, and mail reaches the server through its MX record.
+To see mail flow without one, [examples/local](examples/local/README.md)
+runs a database, a DNS server and a mailbox beside the server, on this
+machine only: you add a made-up domain, verify it, send it a message and
+watch the message arrive.
 
 ### Run it in production
 
@@ -699,6 +703,7 @@ relay client directly should know the normalisation exists.
 | [docs/webhooks.md](docs/webhooks.md) | Receiving mail at your own HTTP endpoint: the payload, its signature, decrypting it, and what your reply means. |
 | [docs/inbox.md](docs/inbox.md) | Keeping mail in an encrypted inbox and reading it from the CLI or the API. |
 | [docs/verification.md](docs/verification.md) | Running the server: how a message is accepted, quarantined or rejected, and the `VERIFY_*` settings. |
+| [examples/local](examples/local/README.md) | Trying all of it on one machine, with no public DNS. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Building, testing and sending a change. |
 
 ## Roadmap
