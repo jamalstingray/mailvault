@@ -141,6 +141,30 @@ func TestClient_PlainHTTPToARemoteHostIsRefused(t *testing.T) {
 	assert.Contains(t, err.Error(), "plain http")
 }
 
+// The way round the refusal is named in the words of whoever is reading: a
+// flag for the person at the command line, and nothing about the Go option
+// the client library takes, which they have no way to pass.
+func TestExecute_ThePlainHTTPRefusalNamesTheFlag(t *testing.T) {
+	for _, output := range []string{"text", "json"} {
+		code, stdout, stderr := run(t, "--api-url", "http://mail.example.com", "--api-key", "k", "--output", output, "whoami")
+
+		assert.Equal(t, 2, code, output)
+		assert.Empty(t, stdout, output)
+		assert.Contains(t, stderr, "plain http", output)
+		assert.Contains(t, stderr, `mail.example.com`, output)
+		assert.Contains(t, stderr, "https", output)
+		assert.Contains(t, stderr, "--insecure", output)
+		assert.Contains(t, stderr, "already protected", output)
+		assert.NotContains(t, stderr, "WithInsecureHTTP", output)
+	}
+
+	// And with the flag the request goes out: refused by nobody here, it
+	// fails on the network instead, which is a different exit code.
+	code, _, stderr := run(t, "--api-url", "http://mail.example.invalid", "--api-key", "k", "--insecure", "--timeout", "2s", "whoami")
+	assert.NotEqual(t, 2, code, stderr)
+	assert.NotContains(t, stderr, "plain http")
+}
+
 func TestClient_PlainHTTPToLoopbackIsAllowed(t *testing.T) {
 	c, err := newTestGlobals(t, "http://127.0.0.1:3000", "k").client()
 

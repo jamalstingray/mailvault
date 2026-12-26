@@ -35,6 +35,12 @@ const (
 // rejected credential.
 var ErrNoAPIKey = errors.New("mailvault: no api key configured")
 
+// ErrPlainHTTP is what New returns, wrapped with the host, for a base URL
+// that would send the API key over plain http to a host other than this
+// machine. Use https. WithInsecureHTTP lifts the refusal, and is for a
+// connection something else already protects.
+var ErrPlainHTTP = errors.New("mailvault: refusing to send an api key over plain http")
+
 // Error is a failure the API reported.
 type Error struct {
 	StatusCode int

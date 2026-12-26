@@ -5,6 +5,11 @@
 // The types here mirror the API's wire shapes field for field, so a caller
 // that re-encodes them produces the same JSON the server sent. Errors from
 // every method are *Error, carrying the API's stable error code.
+//
+// A client is built with New from the server's URL, which should be https:
+// the API key is a bearer credential and goes out with every request. New
+// refuses plain http to any host but this machine; see WithInsecureHTTP for
+// the one case in which to lift that.
 package mailvault
 
 import "time"

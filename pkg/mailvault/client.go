@@ -62,17 +62,21 @@ func WithHTTPClient(h *http.Client) Option { return func(c *config) { c.httpClie
 // WithUserAgent overrides the User-Agent header.
 func WithUserAgent(ua string) Option { return func(c *config) { c.userAgent = ua } }
 
-// WithInsecureHTTP permits plain http to a host that is not loopback. It
-// exists for a deployment behind a trusted tunnel; it means the API key
-// travels in the clear, so it is never the default. See New.
+// WithInsecureHTTP permits plain http to a host that is not loopback. Use
+// https instead wherever you can. This is for a connection that something
+// else already protects, such as a tunnel or a private network link you
+// trust: without that, the API key travels in the clear to anyone on the
+// path, which is why it is never the default. See New.
 func WithInsecureHTTP() Option { return func(c *config) { c.insecureHTTP = true } }
 
 // New builds a client for the API at baseURL.
 //
-// Because every authenticated request carries a bearer API key, plain http is
-// refused unless the host is loopback — a key sent in the clear to a remote
-// host is a compromised key, and the mistake is invisible at the time it is
-// made. WithInsecureHTTP turns the refusal off deliberately.
+// Give it an https URL. Because every authenticated request carries a bearer
+// API key, plain http is refused with ErrPlainHTTP unless the host is
+// loopback — a key sent in the clear to a remote host is a compromised key,
+// and the mistake is invisible at the time it is made. WithInsecureHTTP
+// turns the refusal off deliberately, for a connection already protected by
+// other means.
 func New(baseURL string, opts ...Option) (*Client, error) {
 	cfg := config{userAgent: defaultUserAgent}
 	for _, o := range opts {
@@ -98,7 +102,7 @@ func New(baseURL string, opts ...Option) (*Client, error) {
 	case "https":
 	case "http":
 		if !cfg.insecureHTTP && !isLoopback(u.Hostname()) {
-			return nil, fmt.Errorf("refusing to send an api key over plain http to %q: use https, or pass --insecure if the connection is already protected", u.Host)
+			return nil, fmt.Errorf("%w to %q: use https, or WithInsecureHTTP if the connection is already protected", ErrPlainHTTP, u.Host)
 		}
 	default:
 		return nil, fmt.Errorf("base url scheme must be http or https, got %q", u.Scheme)

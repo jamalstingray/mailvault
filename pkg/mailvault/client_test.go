@@ -53,6 +53,31 @@ func TestNew_AcceptsAndRejectsBaseURLs(t *testing.T) {
 	}
 }
 
+// The refusal is addressed to whoever is writing Go against this package:
+// it names the option that lifts it, and not a flag of the command-line
+// client, which a program importing the package does not have.
+func TestNew_ThePlainHTTPRefusalSpeaksToAGoCaller(t *testing.T) {
+	for _, url := range []string{"http://mail.example.com", "http://10.0.0.7:3000", "http://mailvault.internal/api"} {
+		_, err := New(url, WithAPIKey("k"))
+
+		require.Error(t, err, url)
+		require.ErrorIs(t, err, ErrPlainHTTP, "a caller can tell this refusal from a malformed URL")
+		msg := err.Error()
+		assert.Contains(t, msg, "plain http")
+		assert.Contains(t, msg, "https", "what to do instead comes first")
+		assert.Contains(t, msg, "WithInsecureHTTP", "the way out a Go program has")
+		assert.Contains(t, msg, "already protected", "and when that way out is the right one")
+		assert.NotContains(t, msg, "--", "no command-line flag: this is a library")
+	}
+
+	// Every other refusal of a base URL is a different error.
+	for _, url := range []string{"ftp://mail.example.com", "https://", "https://user:pass@example.com", "://nope"} { //nolint:gosec // G101: a made-up userinfo string
+		_, err := New(url)
+		require.Error(t, err, url)
+		assert.NotErrorIs(t, err, ErrPlainHTTP, url)
+	}
+}
+
 func TestNew_TrimsTheTrailingSlash(t *testing.T) {
 	withSlash, err := New("https://example.com/api/")
 	require.NoError(t, err)

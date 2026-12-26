@@ -209,6 +209,15 @@ func (g *globals) client() (*mailvault.Client, error) {
 	}
 
 	c, err := mailvault.New(g.apiURL, opts...)
+	if errors.Is(err, mailvault.ErrPlainHTTP) {
+		// The client library names its own option; whoever is at the
+		// command line has a flag instead.
+		host := g.apiURL
+		if u, perr := url.Parse(g.apiURL); perr == nil && u.Host != "" {
+			host = u.Host
+		}
+		return nil, usagef("refusing to send an api key over plain http to %q: use https, or pass --insecure if the connection is already protected", host)
+	}
 	if err != nil {
 		// A bad base URL is the operator's input, not a server failure.
 		return nil, &codedError{code: exitUsage, kind: "usage", err: err}
