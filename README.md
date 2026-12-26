@@ -266,6 +266,10 @@ Domains and addresses are named, not addressed by UUID: `example.com` and
 `hi@example.com` work wherever an id does. API keys are the exception — they
 are revoked by id, because key names are not unique.
 
+`keys list` shows when each key was last used, to the minute: a key in
+constant use is recorded once a minute, not once a request, so the time shown
+can be up to a minute behind.
+
 ### Scripting
 
 `--output json` prints the API's own JSON to stdout and nothing else; every

@@ -9,16 +9,10 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
-	"time"
 
 	"github.com/mailvault/mailvault/domain/account"
 	"github.com/mailvault/mailvault/internal/safecause"
 )
-
-// touchTimeout bounds the asynchronous last-used update. It is short on
-// purpose: the request it belongs to has already been answered, so a slow
-// database must not leave goroutines piling up behind it.
-const touchTimeout = 2 * time.Second
 
 // ctxKey is unexported so nothing outside this package can plant a user in a
 // request context; UserFrom is the only way to read one back out.
@@ -57,10 +51,11 @@ func bearerToken(header string) (string, bool) {
 //
 // Every credential failure — missing header, malformed header, unknown key, revoked key
 // — produces the identical 401 body, so the response cannot be used to probe
-// which keys exist. On success TouchKey runs in its own goroutine on a
-// background context: recording last-used is bookkeeping, and it must never
-// add latency to, or fail, the request that triggered it.
+// which keys exist. On success the key's last use is recorded, in the
+// background and at most once a minute: it is bookkeeping, and it must never
+// add latency to, or fail, the request that triggered it. See lastUsed.
 func requireAuth(accounts Accounts, log *slog.Logger) func(http.Handler) http.Handler {
+	used := newLastUsed(accounts)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token, ok := bearerToken(r.Header.Get("Authorization"))
@@ -80,14 +75,7 @@ func requireAuth(accounts Accounts, log *slog.Logger) func(http.Handler) http.Ha
 				return
 			}
 
-			// context.Background, not r.Context: the request context is
-			// cancelled the moment the response is written, which is exactly
-			// when this goroutine starts running.
-			go func(keyID string) { //nolint:gosec // G118: detached on purpose, see above
-				ctx, cancel := context.WithTimeout(context.Background(), touchTimeout)
-				defer cancel()
-				_ = accounts.TouchKey(ctx, keyID)
-			}(key.ID)
+			used.record(key)
 
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userCtxKey, user)))
 		})

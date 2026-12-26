@@ -30,9 +30,11 @@ type User struct {
 
 // APIKey is one of a user's bearer credentials.
 type APIKey struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	CreatedAt  time.Time  `json:"created_at"`
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
+	// LastUsedAt is nil for a key never used. The server keeps it to the
+	// minute, so it can be up to a minute behind the key's latest request.
 	LastUsedAt *time.Time `json:"last_used_at"`
 
 	// Key is the plaintext credential. The API populates it on exactly two
