@@ -163,6 +163,30 @@ healthy and fails every query. Set `DATABASE_MIGRATE=false` if you run
 migrations out of band instead. The `smtp` role opens no database pool and
 never runs migrations.
 
+### Recovering an account
+
+An account's API keys are the only way in to it, and each is shown once, when
+it is made. Someone who never received the answer to `register`, or who lost
+or revoked every key, cannot get back in through the API: there is no
+password, and the email cannot be registered a second time. Whoever operates
+the server can issue that account a new key:
+
+```bash
+mailvaultd issue-key you@example.com              # the key is named "recovery"
+mailvaultd issue-key you@example.com "new laptop" # or as you name it
+```
+
+Run it with the server's own configuration in the environment, where `ROLE`
+is `all` or `api`: it reads `DATABASE_URL` and nothing else. In a container
+that is `docker exec <container> mailvaultd issue-key you@example.com`. The
+key is printed on stdout and nothing else is, so it can be piped to where it
+is going; what is said about it goes to stderr. It shows up in `mailvault keys
+list` like any other key, and nothing the account already had is revoked: a
+key that leaked still has to be revoked by its holder.
+
+The command does not check who is asking. Confirming that the request comes
+from the account's holder is yours to do before you run it.
+
 ## The `mailvault` CLI
 
 `mailvault` is the command-line client for a running server. It manages
@@ -252,7 +276,7 @@ file: without it the mail cannot be read by anyone.
 
 ```
 mailvault whoami
-mailvault keys list | new <name> | revoke <key-id>
+mailvault keys list | new <name> | revoke <key-id> [--force]
 mailvault domain add <domain> | list | show <domain> | verify <domain> | rm <domain>
 mailvault addr add <address> --to <dest> | list [--domain <domain>] | show <address>
 mailvault addr set <address> [--to <dest>] [--enable|--disable] | rm <address>
@@ -273,6 +297,16 @@ are revoked by id, because key names are not unique.
 `keys list` shows when each key was last used, to the minute: a key in
 constant use is recorded once a minute, not once a request, so the time shown
 can be up to a minute behind.
+
+An account has no password, so its keys are the only way in. Revoking the
+last one would leave nobody able to sign in to it, and the server refuses:
+`DELETE /v1/keys/{id}` answers `409 last_key` and revokes nothing. `keys
+revoke` then asks before going ahead, or takes `--force` where there is no
+terminal to ask on; over HTTP the same choice is `?force=true`. That is there
+for a leaked key that happens to be the only one. To replace a key, create the
+new one with `keys new`, `login` with it, and revoke the old one last. An
+account left with no key is [recovered by whoever runs the
+server](#recovering-an-account).
 
 ### Scripting
 

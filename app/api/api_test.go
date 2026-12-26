@@ -164,12 +164,21 @@ func (f *fakeAccounts) ListKeys(_ context.Context, userID string) ([]account.API
 	return out, nil
 }
 
-func (f *fakeAccounts) RevokeKey(_ context.Context, userID, keyID string) error {
+func (f *fakeAccounts) RevokeKey(_ context.Context, userID, keyID string, force bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	k, ok := f.keys[keyID]
 	if !ok || k.UserID != userID || k.RevokedAt != nil {
 		return account.ErrKeyNotFound
+	}
+	live := 0
+	for _, other := range f.keys {
+		if other.UserID == userID && other.RevokedAt == nil {
+			live++
+		}
+	}
+	if live == 1 && !force {
+		return account.ErrLastKey
 	}
 	now := testTime
 	k.RevokedAt = &now

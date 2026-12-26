@@ -371,7 +371,7 @@ func exitCodeFor(err error) int {
 			return exitUnauthorized
 		case mailvault.CodeNotFound:
 			return exitNotFound
-		case mailvault.CodeConflict:
+		case mailvault.CodeConflict, mailvault.CodeLastKey:
 			return exitConflict
 		case mailvault.CodeValidation:
 			return exitValidation

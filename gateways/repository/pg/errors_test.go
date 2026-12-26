@@ -68,7 +68,7 @@ func TestRepositories_AFaultIsNotReportedAsNotFound(t *testing.T) {
 	cancel()
 
 	calls := map[string]func() error{
-		"RevokeKey":    func() error { return accounts.RevokeKey(ctx, id, id) },
+		"RevokeKey":    func() error { return accounts.RevokeKey(ctx, id, id, false) },
 		"TouchKey":     func() error { return accounts.TouchKey(ctx, id) },
 		"GetDomain":    func() error { _, err := routes.GetDomain(ctx, id, id); return err },
 		"DeleteDomain": func() error { return routes.DeleteDomain(ctx, id, id) },

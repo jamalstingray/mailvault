@@ -46,13 +46,13 @@ func TestAccountRepository_RoundTrip(t *testing.T) {
 	_, gotSecond, err := repo.FindByKeyHash(ctx, "hash3")
 	require.NoError(t, err)
 	assert.Equal(t, second.ID, gotSecond.ID)
-	require.NoError(t, repo.RevokeKey(ctx, u.ID, second.ID))
+	require.NoError(t, repo.RevokeKey(ctx, u.ID, second.ID, false))
 
 	other, err := repo.CreateUserWithKey(ctx, "c@d.test", "default", "hash4")
 	require.NoError(t, err)
-	assert.ErrorIs(t, repo.RevokeKey(ctx, other.ID, k.ID), account.ErrKeyNotFound, "not the owner")
-	require.NoError(t, repo.RevokeKey(ctx, u.ID, k.ID))
-	assert.ErrorIs(t, repo.RevokeKey(ctx, u.ID, k.ID), account.ErrKeyNotFound, "already revoked")
+	assert.ErrorIs(t, repo.RevokeKey(ctx, other.ID, k.ID, false), account.ErrKeyNotFound, "not the owner")
+	require.NoError(t, repo.RevokeKey(ctx, u.ID, k.ID, true), "the last key, so it has to be forced")
+	assert.ErrorIs(t, repo.RevokeKey(ctx, u.ID, k.ID, true), account.ErrKeyNotFound, "already revoked")
 	_, _, err = repo.FindByKeyHash(ctx, "hash1")
 	assert.ErrorIs(t, err, account.ErrKeyNotFound, "revoked keys are not found")
 	keys, _ = repo.ListKeys(ctx, u.ID)
@@ -76,7 +76,7 @@ func TestAccountRepository_GarbageKeyIDIsNotFound(t *testing.T) {
 	require.NoError(t, err)
 
 	const garbage = "not-a-uuid"
-	assert.ErrorIs(t, repo.RevokeKey(ctx, u.ID, garbage), account.ErrKeyNotFound)
+	assert.ErrorIs(t, repo.RevokeKey(ctx, u.ID, garbage, false), account.ErrKeyNotFound)
 	assert.ErrorIs(t, repo.TouchKey(ctx, garbage), account.ErrKeyNotFound)
 }
 

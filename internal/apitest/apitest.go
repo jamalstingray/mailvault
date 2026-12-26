@@ -304,13 +304,22 @@ func (s *Store) ListKeys(_ context.Context, userID string) ([]account.APIKey, er
 	return out, nil
 }
 
-func (s *Store) RevokeKey(_ context.Context, userID, keyID string) error {
+func (s *Store) RevokeKey(_ context.Context, userID, keyID string, force bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	k, ok := s.keys[keyID]
 	if !ok || k.UserID != userID || k.RevokedAt != nil {
 		return account.ErrKeyNotFound
+	}
+	live := 0
+	for _, other := range s.keys {
+		if other.UserID == userID && other.RevokedAt == nil {
+			live++
+		}
+	}
+	if live == 1 && !force {
+		return account.ErrLastKey
 	}
 	t := s.tick()
 	k.RevokedAt = &t

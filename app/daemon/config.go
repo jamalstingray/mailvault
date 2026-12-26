@@ -47,6 +47,11 @@ const internalTokenMinLength = 32
 
 // Config holds all runtime settings, sourced from the environment.
 type Config struct {
+	// Args is what the command line holds after its flags: empty to serve,
+	// or a command such as CommandIssueKey and its arguments. It is not a
+	// setting and has no environment variable.
+	Args conf.Args
+
 	Environment     string        `conf:"env:ENVIRONMENT,default:development"`
 	HTTPAddress     string        `conf:"env:HTTP_ADDRESS,default:0.0.0.0:3000"`
 	ShutdownTimeout time.Duration `conf:"env:SHUTDOWN_TIMEOUT,default:15s"`

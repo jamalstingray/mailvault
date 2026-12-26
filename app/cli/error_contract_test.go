@@ -112,6 +112,10 @@ func TestErrorCodes_EveryCodeOfTheSDKHasAChosenExitCode(t *testing.T) {
 		mailvault.CodeInternal:            exitUnavailable,
 		mailvault.CodeTooManyRequests:     exitUnavailable,
 		mailvault.CodeEndpointNotVerified: exitEndpointUnverified,
+		// Refused because of the state the account is in, with nothing
+		// written. `keys revoke` turns it into a question before it gets
+		// this far.
+		mailvault.CodeLastKey: exitConflict,
 		// The CLI never sends a method a route does not take: if the server
 		// says so, something is wrong that no exit code describes.
 		mailvault.CodeMethodNotAllowed: exitFailure,

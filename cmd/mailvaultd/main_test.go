@@ -95,3 +95,51 @@ func TestDaemonDoesNotLinkTheDecryptionPackage(t *testing.T) {
 		assert.False(t, strings.HasSuffix(dep, "pkg/mailvault/inboxcrypt"), "mailvaultd links %s", dep)
 	}
 }
+
+// nowhereEnv is a configuration that loads but can reach nothing: no
+// database behind the URL and no fixed port. A run that wrongly went on to
+// serve fails at once on the database instead of touching one.
+func nowhereEnv() []string {
+	return append(os.Environ(),
+		"ENVIRONMENT=development",
+		"ROLE=all",
+		"DATABASE_URL=postgres://nobody@127.0.0.1:1/none?sslmode=disable&connect_timeout=2",
+		"HTTP_ADDRESS=127.0.0.1:0",
+		"SMTP_ADDRESS=127.0.0.1:0",
+	)
+}
+
+// With no argument mailvaultd serves, so a mistyped command must not be read
+// as none: an operator who meant to issue a key would have started a second
+// server instead.
+func TestAnUnknownCommandIsRefusedInsteadOfServing(t *testing.T) {
+	bin := buildDaemon(t, "")
+
+	cmd := exec.Command(bin, "isue-key", "owner@example.com") //nolint:gosec // G204: the binary this test just built
+	cmd.Env = nowhereEnv()
+	out, err := cmd.CombinedOutput()
+
+	var exit *exec.ExitError
+	require.ErrorAs(t, err, &exit, "%s", out)
+	assert.Equal(t, 2, exit.ExitCode(), "%s", out)
+	assert.Contains(t, string(out), `unknown command "isue-key"`)
+	assert.NotContains(t, string(out), "database", "nothing was started")
+}
+
+// issue-key is dispatched to, and its refusals come back as the command's
+// own, with nothing on stdout where the key would have been.
+func TestIssueKeyWithoutAnEmailPrintsItsUsage(t *testing.T) {
+	bin := buildDaemon(t, "")
+
+	cmd := exec.Command(bin, "issue-key") //nolint:gosec // G204: the binary this test just built
+	cmd.Env = nowhereEnv()
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+
+	var exit *exec.ExitError
+	require.ErrorAs(t, err, &exit, "%s", stderr.String())
+	assert.Equal(t, 1, exit.ExitCode())
+	assert.Contains(t, stderr.String(), "usage: mailvaultd issue-key <email> [key-name]")
+	assert.Empty(t, string(out))
+}

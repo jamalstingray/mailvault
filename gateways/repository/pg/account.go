@@ -61,6 +61,22 @@ func (r *AccountRepository) CreateUserWithKey(ctx context.Context, email, keyNam
 	return u, nil
 }
 
+const findUserByEmailSQL = `SELECT id::text, email, created_at FROM users WHERE email = $1`
+
+// FindUserByEmail returns the user registered under email, or
+// account.ErrUserNotFound.
+func (r *AccountRepository) FindUserByEmail(ctx context.Context, email string) (account.User, error) {
+	var u account.User
+	err := r.pool.QueryRow(ctx, findUserByEmailSQL, email).Scan(&u.ID, &u.Email, &u.CreatedAt)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return account.User{}, account.ErrUserNotFound
+	case err != nil:
+		return account.User{}, fmt.Errorf("finding user by email: %w", err)
+	}
+	return u, nil
+}
+
 const createKeySQL = `
 INSERT INTO api_keys (user_id, name, hash)
 VALUES ($1, $2, $3)
@@ -150,22 +166,43 @@ func (r *AccountRepository) ListKeys(ctx context.Context, userID string) ([]acco
 	return keys, nil
 }
 
+// The user's live keys are locked before they are counted, in id order so
+// that two revocations queue instead of deadlocking. Counting without the
+// lock is not enough: two requests, each revoking one of the last two keys,
+// would both count two and both go through. With it, the second waits for the
+// first, finds that key gone when it is let in, and counts one.
+//
+// The first column says whether the key is the caller's live key at all, so
+// that "not yours" and "your last" stay different answers.
 const revokeKeySQL = `
-UPDATE api_keys SET revoked_at = now()
-WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`
+WITH live AS (
+    SELECT id FROM api_keys
+    WHERE user_id = $2 AND revoked_at IS NULL
+    ORDER BY id
+    FOR UPDATE
+), revoked AS (
+    UPDATE api_keys SET revoked_at = now()
+    WHERE id = $1 AND id IN (SELECT id FROM live)
+      AND ($3::boolean OR (SELECT count(*) FROM live) > 1)
+    RETURNING id
+)
+SELECT EXISTS (SELECT 1 FROM live WHERE id = $1), EXISTS (SELECT 1 FROM revoked)`
 
 // RevokeKey revokes keyID, provided it belongs to userID and isn't already
-// revoked; either mismatch reports ErrKeyNotFound.
-func (r *AccountRepository) RevokeKey(ctx context.Context, userID, keyID string) error {
-	tag, err := r.pool.Exec(ctx, revokeKeySQL, keyID, userID)
+// revoked; either mismatch reports ErrKeyNotFound. The user's last live key
+// is revoked only with force, and reports ErrLastKey without it.
+func (r *AccountRepository) RevokeKey(ctx context.Context, userID, keyID string, force bool) error {
+	var found, revoked bool
+	err := r.pool.QueryRow(ctx, revokeKeySQL, keyID, userID, force).Scan(&found, &revoked)
 	switch {
 	case isUnreadableID(err):
 		return account.ErrKeyNotFound
 	case err != nil:
 		return fmt.Errorf("revoking key: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
+	case !found:
 		return account.ErrKeyNotFound
+	case !revoked:
+		return account.ErrLastKey
 	}
 	return nil
 }

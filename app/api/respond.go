@@ -28,6 +28,11 @@ const (
 	codeTooLarge           = "too_large"
 	codeInboxFull          = "inbox_full"
 
+	// codeLastKey is its own code, not codeConflict: a client has to be able
+	// to tell "this would lock the account" from any other 409 before it
+	// decides to repeat the request with force.
+	codeLastKey = "last_key"
+
 	// codeEndpointNotVerified is its own code, distinct from
 	// codeVerificationFailed above: that one means a domain's TXT record
 	// was not found, this one means an HTTP endpoint did not answer its
@@ -117,6 +122,9 @@ func mapError(err error) (status int, code, msg string) {
 		return http.StatusNotFound, codeNotFound, "api key not found"
 	case errors.Is(err, account.ErrUnauthorized):
 		return http.StatusUnauthorized, codeUnauthorized, msgUnauthorized
+	case errors.Is(err, account.ErrLastKey):
+		return http.StatusConflict, codeLastKey,
+			"this is the account's last API key: revoking it leaves no way to sign in. Create another key first, or repeat the request with ?force=true to revoke it anyway"
 	case errors.Is(err, account.ErrInvalidKeyName):
 		return http.StatusBadRequest, codeValidation, "name must be 1-100 characters, none of them a control character"
 

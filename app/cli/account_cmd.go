@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/mailvault/mailvault/pkg/mailvault"
@@ -271,18 +272,39 @@ func newKeysCmd(g *globals) *cobra.Command {
 		},
 	}
 
+	var force bool
 	revoke := &cobra.Command{
 		Use:   "revoke <key-id>",
 		Short: "Revoke one of your keys, including the one in use",
 		Long: "Revoke a key by id, as shown by: mailvault keys list\n\n" +
-			"Keys are addressed by id rather than name because names are not unique.",
+			"Keys are addressed by id rather than name because names are not unique.\n\n" +
+			"The last key on the account is a special case. Once it is revoked nobody\n" +
+			"can sign in to the account again, and only whoever operates the server can\n" +
+			"issue it a new key. The server refuses that revocation unless it is forced,\n" +
+			"so this command asks first, or takes --force where there is no terminal to\n" +
+			"ask on. To replace a key, create the new one before revoking the old.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := g.client()
 			if err != nil {
 				return err
 			}
-			if err := c.RevokeKey(cmd.Context(), args[0]); err != nil {
+
+			// The plain request goes first even with --force: only the
+			// server knows whether this key is the last, and a script that
+			// always passes --force should not be told its account is
+			// locked when it is not.
+			last := false
+			err = c.RevokeKey(cmd.Context(), args[0])
+			var apiErr *mailvault.Error
+			if errors.As(err, &apiErr) && apiErr.Code == mailvault.CodeLastKey {
+				last = true
+				if err := g.confirm("revoke the last key on this account, leaving no way to sign in to it", force); err != nil {
+					return err
+				}
+				err = c.ForceRevokeKey(cmd.Context(), args[0])
+			}
+			if err != nil {
 				return err
 			}
 
@@ -291,9 +313,13 @@ func newKeysCmd(g *globals) *cobra.Command {
 				return p.OK()
 			}
 			p.Notef("Revoked key %s.", args[0])
+			if last {
+				p.Notef("The account has no key left. Whoever operates the server can issue a new one.")
+			}
 			return nil
 		},
 	}
+	revoke.Flags().BoolVar(&force, "force", false, "revoke the account's last key without asking")
 
 	cmd.AddCommand(list, newKey, revoke)
 	return cmd

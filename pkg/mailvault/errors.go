@@ -20,6 +20,12 @@ const (
 	CodeInternal           = "internal"
 	CodeTooManyRequests    = "too_many_requests"
 
+	// CodeLastKey is RevokeKey refusing to revoke the account's only
+	// remaining key, which would leave nobody able to sign in to it. It is
+	// not CodeConflict, so that it can be told from every other refusal
+	// before anyone reaches for ForceRevokeKey.
+	CodeLastKey = "last_key"
+
 	// CodeEndpointNotVerified is VerifyEndpoint's failure: the endpoint did
 	// not complete the handshake, because it was unreachable, answered
 	// outside 2xx or did not echo the challenge token. Error.Message says

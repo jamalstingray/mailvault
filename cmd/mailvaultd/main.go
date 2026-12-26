@@ -52,8 +52,24 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	if err := daemon.Run(ctx, cfg); err != nil {
-		slog.Default().Error("daemon failed", slog.String("error", err.Error()))
-		os.Exit(1)
+	// With no argument the binary serves. An argument is a command for
+	// whoever operates the server, run against the same configuration; one
+	// that is not known is refused, because serving is the last thing a
+	// mistyped command should do.
+	switch command := cfg.Args.Num(0); command {
+	case "":
+		if err := daemon.Run(ctx, cfg); err != nil {
+			slog.Default().Error("daemon failed", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+	case daemon.CommandIssueKey:
+		if err := daemon.IssueKey(ctx, cfg, cfg.Args[1:], os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "mailvaultd "+daemon.CommandIssueKey+":", err)
+			os.Exit(1)
+		}
+	default:
+		fmt.Fprintf(os.Stderr, "mailvaultd: unknown command %q: run it with no argument to serve, or with %s <email> to issue an API key\n",
+			command, daemon.CommandIssueKey)
+		os.Exit(2)
 	}
 }

@@ -872,17 +872,24 @@ Global Flags:
 ==== mailvault keys revoke
 aliases: 
 flags:
-
+  --force bool default="false"
 help:
 Revoke a key by id, as shown by: mailvault keys list
 
 Keys are addressed by id rather than name because names are not unique.
 
+The last key on the account is a special case. Once it is revoked nobody
+can sign in to the account again, and only whoever operates the server can
+issue it a new key. The server refuses that revocation unless it is forced,
+so this command asks first, or takes --force where there is no terminal to
+ask on. To replace a key, create the new one before revoking the old.
+
 Usage:
   mailvault keys revoke <key-id> [flags]
 
 Flags:
-  -h, --help   help for revoke
+      --force   revoke the account's last key without asking
+  -h, --help    help for revoke
 
 Global Flags:
       --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)

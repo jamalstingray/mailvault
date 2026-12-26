@@ -189,4 +189,33 @@ func TestAuthenticatedMethodsRequireAKey(t *testing.T) {
 	_, err = c.CreateKey(ctx, "x")
 	assert.ErrorIs(t, err, ErrNoAPIKey)
 	assert.ErrorIs(t, c.RevokeKey(ctx, "k1"), ErrNoAPIKey)
+	assert.ErrorIs(t, c.ForceRevokeKey(ctx, "k1"), ErrNoAPIKey)
+}
+
+// The API refuses to revoke an account's last key, with a code of its own.
+// RevokeKey hands that refusal to the caller untouched, so a program that
+// revokes keys cannot lock its account by accident.
+func TestRevokeKey_TheLastKeyIsRefusedWithItsOwnCode(t *testing.T) {
+	srv, got := recordingServer(t, http.StatusConflict, `{"error":"last_key","message":"this is the account's last API key"}`)
+	c, err := New(srv.URL, WithAPIKey("k"), WithHTTPClient(srv.Client()))
+	require.NoError(t, err)
+
+	err = c.RevokeKey(context.Background(), "k1")
+	var apiErr *Error
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, CodeLastKey, apiErr.Code)
+	assert.Empty(t, got.query, "RevokeKey never forces")
+}
+
+// ForceRevokeKey is the same request with force, and says so in its name:
+// taking an account's last key is a decision, not an option left set.
+func TestForceRevokeKey(t *testing.T) {
+	srv, got := recordingServer(t, http.StatusNoContent, "")
+	c, err := New(srv.URL, WithAPIKey("k"), WithHTTPClient(srv.Client()))
+	require.NoError(t, err)
+
+	require.NoError(t, c.ForceRevokeKey(context.Background(), "../domains/d1"))
+	assert.Equal(t, http.MethodDelete, got.method)
+	assert.Equal(t, "/v1/keys/..%2Fdomains%2Fd1", got.escapedPath)
+	assert.Equal(t, "force=true", got.query)
 }

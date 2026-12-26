@@ -55,6 +55,9 @@ type Repository interface {
 	// that creates one. It returns ErrEmailTaken if email is already
 	// registered.
 	CreateUserWithKey(ctx context.Context, email, keyName, keyHash string) (User, error)
+	// FindUserByEmail returns ErrUserNotFound when nobody registered email,
+	// which is given already normalised.
+	FindUserByEmail(ctx context.Context, email string) (User, error)
 	// CreateKey adds a further key to an existing user.
 	CreateKey(ctx context.Context, userID, name, hash string) (APIKey, error)
 	// FindByKeyHash returns ErrKeyNotFound for an unknown hash and for a
@@ -65,8 +68,11 @@ type Repository interface {
 	// ListKeys excludes revoked keys.
 	ListKeys(ctx context.Context, userID string) ([]APIKey, error)
 	// RevokeKey returns ErrKeyNotFound when keyID is not owned by userID or
-	// is already revoked.
-	RevokeKey(ctx context.Context, userID, keyID string) error
+	// is already revoked. When keyID is the user's last live key it returns
+	// ErrLastKey and revokes nothing, unless force is set. Counting the keys
+	// and revoking one must be a single step: two revocations of an
+	// account's last two keys may not both go through.
+	RevokeKey(ctx context.Context, userID, keyID string, force bool) error
 }
 
 // UseCase implements account registration, authentication, and API key
@@ -161,6 +167,35 @@ func (uc *UseCase) CreateKey(ctx context.Context, userID, name string) (APIKey, 
 	return apiKey, plaintext, nil
 }
 
+// IssueKey adds a key to the account registered under email, for whoever
+// operates the server to hand to its holder. It is the way back in for an
+// account with no usable key: the last one was revoked, or the registration
+// response that carried the only one never arrived. Nothing is revoked.
+//
+// It authenticates nobody, so it must stay out of reach of the API: the
+// caller is trusted to have checked, by its own means, that the person
+// asking holds the account. It returns ErrUserNotFound for an email nobody
+// registered.
+func (uc *UseCase) IssueKey(ctx context.Context, email, name string) (User, APIKey, string, error) {
+	normalized, err := mailaddr.Normalize(email)
+	if err != nil {
+		return User{}, APIKey{}, "", ErrInvalidEmail
+	}
+
+	user, err := uc.repo.FindUserByEmail(ctx, normalized)
+	if err != nil {
+		return User{}, APIKey{}, "", err
+	}
+
+	apiKey, plaintext, err := uc.CreateKey(ctx, user.ID, name)
+	if err != nil {
+		return User{}, APIKey{}, "", err
+	}
+
+	uc.log.InfoContext(ctx, "api key issued by the operator", "user_id", user.ID, "key_id", apiKey.ID)
+	return user, apiKey, plaintext, nil
+}
+
 // ListKeys returns userID's non-revoked API keys.
 func (uc *UseCase) ListKeys(ctx context.Context, userID string) ([]APIKey, error) {
 	return uc.repo.ListKeys(ctx, userID)
@@ -168,10 +203,15 @@ func (uc *UseCase) ListKeys(ctx context.Context, userID string) ([]APIKey, error
 
 // RevokeKey revokes keyID, provided it belongs to userID and isn't already
 // revoked.
-func (uc *UseCase) RevokeKey(ctx context.Context, userID, keyID string) error {
-	if err := uc.repo.RevokeKey(ctx, userID, keyID); err != nil {
+//
+// The user's last key is refused with ErrLastKey: an account with no key has
+// no way back in, since there is no password and its email is taken. force
+// revokes it anyway, which is for the holder of a leaked key who would rather
+// lose the account than leave it open.
+func (uc *UseCase) RevokeKey(ctx context.Context, userID, keyID string, force bool) error {
+	if err := uc.repo.RevokeKey(ctx, userID, keyID, force); err != nil {
 		return err
 	}
-	uc.log.InfoContext(ctx, "api key revoked", "user_id", userID, "key_id", keyID)
+	uc.log.InfoContext(ctx, "api key revoked", "user_id", userID, "key_id", keyID, "forced", force)
 	return nil
 }

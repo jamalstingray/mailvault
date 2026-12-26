@@ -42,6 +42,13 @@ func (m *memRepo) CreateUserWithKey(_ context.Context, email, keyName, keyHash s
 	m.keys[keyHash] = APIKey{ID: "k-" + keyHash[:8], UserID: u.ID, Name: keyName}
 	return u, nil
 }
+func (m *memRepo) FindUserByEmail(_ context.Context, email string) (User, error) {
+	u, ok := m.users[email]
+	if !ok {
+		return User{}, ErrUserNotFound
+	}
+	return u, nil
+}
 func (m *memRepo) CreateKey(_ context.Context, userID, name, hash string) (APIKey, error) {
 	k := APIKey{ID: "k-" + hash[:8], UserID: userID, Name: name}
 	m.keys[hash] = k
@@ -75,9 +82,18 @@ func (m *memRepo) ListKeys(_ context.Context, userID string) ([]APIKey, error) {
 	}
 	return out, nil
 }
-func (m *memRepo) RevokeKey(_ context.Context, userID, id string) error {
+func (m *memRepo) RevokeKey(_ context.Context, userID, id string, force bool) error {
+	live := 0
+	for _, k := range m.keys {
+		if k.UserID == userID && k.RevokedAt == nil {
+			live++
+		}
+	}
 	for h, k := range m.keys {
 		if k.ID == id && k.UserID == userID && k.RevokedAt == nil {
+			if live == 1 && !force {
+				return ErrLastKey
+			}
 			now := k.CreatedAt
 			k.RevokedAt = &now
 			m.keys[h] = k
@@ -159,7 +175,7 @@ func TestAuthenticate_UnknownRevokedAndMalformedAllYieldUnauthorized(t *testing.
 	u, key, err := uc(m).Register(context.Background(), "a@b.test")
 	require.NoError(t, err)
 	_, k, _ := uc(m).Authenticate(context.Background(), key)
-	require.NoError(t, uc(m).RevokeKey(context.Background(), u.ID, k.ID))
+	require.NoError(t, uc(m).RevokeKey(context.Background(), u.ID, k.ID, true))
 	for _, in := range []string{key, "mv_doesnotexist", "", "Bearer x", strings.TrimPrefix(key, KeyPrefix)} {
 		_, _, err := uc(m).Authenticate(context.Background(), in)
 		assert.ErrorIs(t, err, ErrUnauthorized, in)
@@ -216,4 +232,80 @@ func TestNewKey_IsUniqueAndHighEntropy(t *testing.T) {
 	assert.NotEqual(t, ha, hb)
 	assert.Equal(t, HashKey(a), ha)
 	assert.Len(t, ha, 64)
+}
+
+// The last key is the repository's to protect, because only it can count and
+// revoke in one step. What the use case owes is to carry the caller's choice
+// down unchanged and the refusal back up as the sentinel the API maps.
+func TestRevokeKey_TheLastKeyGoesOnlyWhenForced(t *testing.T) {
+	m := newMem()
+	u, key, err := uc(m).Register(context.Background(), "a@b.test")
+	require.NoError(t, err)
+	_, k, err := uc(m).Authenticate(context.Background(), key)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, uc(m).RevokeKey(context.Background(), u.ID, k.ID, false), ErrLastKey)
+	_, _, err = uc(m).Authenticate(context.Background(), key)
+	require.NoError(t, err, "a refused revocation leaves the key working")
+
+	require.NoError(t, uc(m).RevokeKey(context.Background(), u.ID, k.ID, true))
+	_, _, err = uc(m).Authenticate(context.Background(), key)
+	assert.ErrorIs(t, err, ErrUnauthorized)
+}
+
+// An account that has lost every key has one way back: whoever operates the
+// server issues it a new one. The key belongs to the account the email
+// names, however the operator typed it, and nothing the account already had
+// is touched.
+func TestIssueKey_GivesARegisteredEmailANewKeyAndLeavesTheOthers(t *testing.T) {
+	m := newMem()
+	u, first, err := uc(m).Register(context.Background(), "owner@example.com")
+	require.NoError(t, err)
+
+	got, k, plaintext, err := uc(m).IssueKey(context.Background(), " Owner@Example.COM ", " recovery ")
+	require.NoError(t, err)
+	assert.Equal(t, u.ID, got.ID)
+	assert.Equal(t, "owner@example.com", got.Email)
+	assert.Equal(t, "recovery", k.Name)
+	assert.True(t, strings.HasPrefix(plaintext, KeyPrefix))
+	_, stored := m.keys[HashKey(plaintext)]
+	assert.True(t, stored, "repository must receive the hash, not the key")
+
+	for _, key := range []string{plaintext, first} {
+		who, _, err := uc(m).Authenticate(context.Background(), key)
+		require.NoError(t, err)
+		assert.Equal(t, u.ID, who.ID)
+	}
+}
+
+// It is also the way back for an account whose only key was revoked.
+func TestIssueKey_ReachesAnAccountWithNoKeyLeft(t *testing.T) {
+	m := newMem()
+	u, first, err := uc(m).Register(context.Background(), "owner@example.com")
+	require.NoError(t, err)
+	_, k, err := uc(m).Authenticate(context.Background(), first)
+	require.NoError(t, err)
+	require.NoError(t, uc(m).RevokeKey(context.Background(), u.ID, k.ID, true))
+
+	_, _, plaintext, err := uc(m).IssueKey(context.Background(), "owner@example.com", "recovery")
+	require.NoError(t, err)
+	who, _, err := uc(m).Authenticate(context.Background(), plaintext)
+	require.NoError(t, err)
+	assert.Equal(t, u.ID, who.ID)
+}
+
+func TestIssueKey_RefusesWhatItCannotAttachAKeyTo(t *testing.T) {
+	m := newMem()
+	_, _, err := uc(m).Register(context.Background(), "owner@example.com")
+	require.NoError(t, err)
+	before := len(m.keys)
+
+	_, _, _, err = uc(m).IssueKey(context.Background(), "nobody@example.com", "recovery")
+	assert.ErrorIs(t, err, ErrUserNotFound)
+	_, _, _, err = uc(m).IssueKey(context.Background(), "not an address", "recovery")
+	assert.ErrorIs(t, err, ErrInvalidEmail)
+	_, _, _, err = uc(m).IssueKey(context.Background(), "owner@example.com", "  ")
+	assert.ErrorIs(t, err, ErrInvalidKeyName)
+
+	assert.Len(t, m.keys, before, "a refusal writes no key")
 }

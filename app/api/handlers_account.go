@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -122,13 +123,34 @@ func (h *handler) createKey(w http.ResponseWriter, r *http.Request) {
 }
 
 // revokeKey revokes one of the caller's keys, including the one in use.
+//
+// The account's last key is the exception: revoking it leaves an account
+// nobody can sign in to, so it is refused with codeLastKey unless the request
+// carries ?force=true. Force is not a second confirmation for its own sake.
+// It is what keeps a leaked key revocable at once when it is the only one.
 func (h *handler) revokeKey(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.user(w, r)
 	if !ok {
 		return
 	}
 
-	if err := h.accounts.RevokeKey(r.Context(), user.ID, chi.URLParam(r, "id")); err != nil {
+	// Not r.URL.Query(), which drops the pairs it cannot decode: a mangled
+	// force must not be read as "not forced" any more than as "forced".
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, codeValidation, "the query string is malformed")
+		return
+	}
+	force := false
+	if values, present := query["force"]; present {
+		if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
+			writeError(w, http.StatusBadRequest, codeValidation, "force must be true or false")
+			return
+		}
+		force = values[0] == "true"
+	}
+
+	if err := h.accounts.RevokeKey(r.Context(), user.ID, chi.URLParam(r, "id"), force); err != nil {
 		h.fail(w, r, err)
 		return
 	}

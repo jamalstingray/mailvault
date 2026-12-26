@@ -81,9 +81,25 @@ func (c *Client) CreateKey(ctx context.Context, name string) (APIKey, error) {
 }
 
 // RevokeKey revokes one of the caller's keys, including the one in use.
+//
+// The account's last key is refused, with an *Error whose Code is
+// CodeLastKey: an account with no key cannot be signed in to again. Create
+// another key first, or use ForceRevokeKey.
 func (c *Client) RevokeKey(ctx context.Context, id string) error {
 	return c.do(ctx, request{
 		method: http.MethodDelete,
 		path:   "/v1/keys/" + url.PathEscape(id),
+	}, nil)
+}
+
+// ForceRevokeKey revokes a key even when it is the account's last. After
+// that nobody can sign in to the account, and only whoever operates the
+// server can issue it a new key. It exists for a key that has leaked and has
+// to stop working now.
+func (c *Client) ForceRevokeKey(ctx context.Context, id string) error {
+	return c.do(ctx, request{
+		method: http.MethodDelete,
+		path:   "/v1/keys/" + url.PathEscape(id),
+		query:  url.Values{"force": []string{"true"}},
 	}, nil)
 }

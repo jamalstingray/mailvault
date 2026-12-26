@@ -329,3 +329,58 @@ func TestRegisterCommand_LabelsTheEmailAsWhoamiDoes(t *testing.T) {
 	require.Equal(t, 0, code, stderr)
 	assert.Contains(t, whoami, "email:")
 }
+
+// onlyKeyID returns the id of the account's single key.
+func (h *harness) onlyKeyID(t *testing.T) string {
+	t.Helper()
+	code, stdout, stderr := h.run(t, "--output", "json", "keys", "list")
+	require.Equal(t, 0, code, stderr)
+	var keys []struct{ ID string }
+	require.NoError(t, json.Unmarshal([]byte(stdout), &keys))
+	require.Len(t, keys, 1)
+	return keys[0].ID
+}
+
+// Revoking the last key locks the account for good, so a script has to say
+// that it means to: with no terminal to ask on, the command refuses, names
+// --force, and leaves the key working.
+func TestKeysRevoke_TheLastKeyIsNotRevokedWithoutForce(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	id := h.onlyKeyID(t)
+
+	code, _, stderr := h.run(t, "keys", "revoke", id)
+	require.Equal(t, 2, code, stderr)
+	assert.Contains(t, stderr, "last key")
+	assert.Contains(t, stderr, "--force")
+
+	code, _, stderr = h.run(t, "whoami")
+	assert.Equal(t, 0, code, "the key still works: %s", stderr)
+}
+
+func TestKeysRevoke_ForceRevokesTheLastKey(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	id := h.onlyKeyID(t)
+
+	code, _, stderr := h.run(t, "keys", "revoke", id, "--force")
+	require.Equal(t, 0, code, stderr)
+	assert.Contains(t, stderr, "no key left", "the command says what state the account is in now")
+
+	code, _, _ = h.run(t, "whoami")
+	assert.Equal(t, 3, code, "the revoked key is refused")
+}
+
+// --force is only about the last key: a key that has a sibling is revoked
+// without it, as before, and the command does not claim the account is locked.
+func TestKeysRevoke_AKeyThatIsNotTheLastNeedsNoForce(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	id := h.onlyKeyID(t)
+	code, _, stderr := h.run(t, "keys", "new", "ci")
+	require.Equal(t, 0, code, stderr)
+
+	code, _, stderr = h.run(t, "keys", "revoke", id)
+	require.Equal(t, 0, code, stderr)
+	assert.NotContains(t, stderr, "no key left")
+}

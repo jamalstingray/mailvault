@@ -74,7 +74,7 @@ type Accounts interface {
 	TouchKey(ctx context.Context, keyID string) error
 	CreateKey(ctx context.Context, userID, name string) (account.APIKey, string, error)
 	ListKeys(ctx context.Context, userID string) ([]account.APIKey, error)
-	RevokeKey(ctx context.Context, userID, keyID string) error
+	RevokeKey(ctx context.Context, userID, keyID string, force bool) error
 }
 
 // Routing is the slice of the routing use case this API needs.

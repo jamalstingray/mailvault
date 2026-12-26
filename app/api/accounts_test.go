@@ -124,7 +124,7 @@ func TestAuth_MissingOrBadBearerIs401(t *testing.T) {
 	// A revoked key must be indistinguishable from one that never existed.
 	key := ts.registerUser(t, "a@b.test")
 	keyID := ts.accounts.keyIDFor(key)
-	status, _ := ts.do(t, http.MethodDelete, "/v1/keys/"+keyID, key, nil)
+	status, _ := ts.do(t, http.MethodDelete, "/v1/keys/"+keyID+"?force=true", key, nil)
 	require.Equal(t, http.StatusNoContent, status)
 
 	_, revoked := ts.raw(t, http.MethodGet, "/v1/me", key, nil)
@@ -187,4 +187,58 @@ func TestKeys_ListCreateRevoke(t *testing.T) {
 	status, body := ts.do(t, http.MethodDelete, "/v1/keys/does-not-exist", key, nil)
 	assert.Equal(t, http.StatusNotFound, status)
 	assert.Equal(t, "not_found", body["error"])
+}
+
+// An account whose last key is revoked cannot be signed in to again: there
+// is no password, and its email is taken. So that revocation is refused with
+// a code of its own, which a client can tell from any other conflict, and
+// goes through only when the request says force. Force is what keeps a
+// leaked key revocable at once even when it is the only one.
+func TestKeys_TheLastKeyIsRevokedOnlyWithForce(t *testing.T) {
+	ts := newTestServer(t, Config{})
+	key := ts.registerUser(t, "a@b.test")
+	id := ts.accounts.keyIDFor(key)
+
+	for _, path := range []string{"/v1/keys/" + id, "/v1/keys/" + id + "?force=false"} {
+		status, body := ts.do(t, http.MethodDelete, path, key, nil)
+		require.Equal(t, http.StatusConflict, status, path)
+		assert.Equal(t, "last_key", body["error"], path)
+		assert.Contains(t, body["message"], "force=true", "the refusal says how to go ahead")
+	}
+	status, _ := ts.do(t, http.MethodGet, "/v1/me", key, nil)
+	require.Equal(t, http.StatusOK, status, "a refused revocation leaves the key working")
+
+	status, _ = ts.do(t, http.MethodDelete, "/v1/keys/"+id+"?force=true", key, nil)
+	require.Equal(t, http.StatusNoContent, status)
+	status, _ = ts.do(t, http.MethodGet, "/v1/me", key, nil)
+	assert.Equal(t, http.StatusUnauthorized, status)
+}
+
+// A key that is not the last needs no force, and is not harmed by it.
+func TestKeys_AKeyThatIsNotTheLastNeedsNoForce(t *testing.T) {
+	ts := newTestServer(t, Config{})
+	key := ts.registerUser(t, "a@b.test")
+
+	for _, query := range []string{"", "?force=true"} {
+		status, created := ts.do(t, http.MethodPost, "/v1/keys", key, map[string]any{"name": "ci"})
+		require.Equal(t, http.StatusCreated, status)
+		status, _ = ts.do(t, http.MethodDelete, "/v1/keys/"+created["id"].(string)+query, key, nil)
+		assert.Equal(t, http.StatusNoContent, status, query)
+	}
+}
+
+// force decides whether an account can be locked for good, so a value that
+// is neither true nor false is refused instead of being read as one of them.
+func TestKeys_ForceMustBeTrueOrFalse(t *testing.T) {
+	ts := newTestServer(t, Config{})
+	key := ts.registerUser(t, "a@b.test")
+	id := ts.accounts.keyIDFor(key)
+
+	for _, query := range []string{"?force=1", "?force=yes", "?force=TRUE", "?force=", "?force=true&force=false", "?force=%zz"} {
+		status, body := ts.do(t, http.MethodDelete, "/v1/keys/"+id+query, key, nil)
+		assert.Equal(t, http.StatusBadRequest, status, query)
+		assert.Equal(t, "validation", body["error"], query)
+	}
+	status, _ := ts.do(t, http.MethodGet, "/v1/me", key, nil)
+	assert.Equal(t, http.StatusOK, status, "nothing was revoked")
 }
