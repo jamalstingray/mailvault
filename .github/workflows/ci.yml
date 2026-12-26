@@ -3,40 +3,65 @@ on:
   push: { branches: [main] }
   pull_request:
 
+# Every job reads the repository and nothing else.
+permissions:
+  contents: read
+
+# Each job runs a Makefile target, the same one a contributor runs. Tool
+# versions are set in the Makefile; actions are pinned to the commit of the
+# release named beside them.
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with: { go-version-file: go.mod }
-      - run: go test -race -coverprofile=coverage.out ./...
+      - run: make modules
+      - run: make test-full
+      - name: Coverage summary
+        if: ${{ !cancelled() && hashFiles('coverage.out') != '' }}
+        run: |
+          {
+            echo '### Coverage'
+            echo '```'
+            go tool cover -func=coverage.out | tail -n 1
+            echo '```'
+            echo 'The full profile is the `coverage` artifact of this run.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() && hashFiles('coverage.out') != '' }}
+        with:
+          name: coverage
+          path: coverage.out
+          if-no-files-found: error
 
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with: { go-version-file: go.mod }
-      - uses: golangci/golangci-lint-action@v7
-        with: { version: v2.16.0 }
+      # `make lint` runs the golangci-lint already installed; here the action
+      # installs it, at the version the Makefile names, and runs the same
+      # `golangci-lint run` over the same .golangci.yml.
+      - id: tools
+        run: echo "golangci-lint=$(make -s print-golangci-lint-version)" >> "$GITHUB_OUTPUT"
+      - uses: golangci/golangci-lint-action@9fae48acfc02a90574d7c304a1758ef9895495fa # v7.0.1
+        with:
+          version: ${{ steps.tools.outputs.golangci-lint }}
 
   vuln:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with: { go-version-file: go.mod }
-      - run: go install golang.org/x/vuln/cmd/govulncheck@latest
-      # The gate is the artefact we actually ship. Scanning the linked binary
-      # is stricter than scanning source: it reports only what survived into
-      # it, so a finding here is always reachable in production.
-      - run: go build -o build/mailvaultd ./cmd/mailvaultd
-      - run: govulncheck -mode=binary build/mailvaultd
-      # Informational, never gating. `./...` also covers internal/testpg, which
-      # pulls github.com/docker/docker through ory/dockertest (already at its
-      # latest, v3.12.0). GO-2026-4883 and GO-2026-4887 have no fixed upstream
-      # version and are imported only from _test.go files, so they can never
-      # reach the binary above — failing the build on them would train everyone
-      # to ignore this job. Read the output when it changes.
-      - run: govulncheck ./... || true
+      # Builds and scans both executables that ship. A finding fails the job.
+      - run: make vuln
+      # The source scan, which also covers test-only imports. Its findings
+      # are reported as a warning; a scan that could not run fails the job.
+      - run: make vuln-source
