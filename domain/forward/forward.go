@@ -404,7 +404,7 @@ func (uc *UseCase) Deliver(ctx context.Context, routes []Route, raw []byte, env 
 		return fmt.Errorf("%w: %w", ErrRelayTemporary, err)
 	}
 
-	var anyPermanent, anyTemporary bool
+	var failed batch
 	for i, o := range outcomes {
 		if o.Err == nil {
 			continue
@@ -416,21 +416,14 @@ func (uc *UseCase) Deliver(ctx context.Context, routes []Route, raw []byte, env 
 			uc.log.Warn("relay outcome failed",
 				slog.Int("destination_index", i),
 				slog.Int("code", relayErr.Code))
-			if relayErr.Permanent {
-				anyPermanent = true
-			} else {
-				anyTemporary = true
-			}
+			failed.add(relayErr.Permanent)
 			continue
 		}
 		uc.log.Warn("relay outcome failed", slog.Int("destination_index", i))
-		anyTemporary = true
+		failed.add(false)
 	}
-	if anyPermanent {
-		return ErrRelayPermanent
-	}
-	if anyTemporary {
-		return ErrRelayTemporary
+	if err := failed.result(ErrRelayPermanent, ErrRelayTemporary); err != nil {
+		return err
 	}
 
 	// Deliberately logs no sender, no subject, no body, and no recipient
@@ -521,31 +514,20 @@ func (uc *UseCase) deposit(ctx context.Context, routes []Route, raw []byte, env 
 		return ErrPostTemporary
 	}
 
-	var anyPermanent, anyTemporary bool
+	var failed batch
 	for _, o := range outcomes {
 		if o.Err == nil {
 			continue
 		}
 		// Logs the inbox id and whether the sender will retry, never the
 		// recipient.
-		var pe *PostError
-		permanent := errors.As(o.Err, &pe) && pe.Permanent
+		_, permanent := postFailure(o.Err)
 		uc.log.Warn("inbox outcome failed",
 			slog.String("inbox_id", o.InboxID),
 			slog.Bool("permanent", permanent))
-		if permanent {
-			anyPermanent = true
-		} else {
-			anyTemporary = true
-		}
+		failed.add(permanent)
 	}
-	if anyPermanent {
-		return ErrPostPermanent
-	}
-	if anyTemporary {
-		return ErrPostTemporary
-	}
-	return nil
+	return failed.result(ErrPostPermanent, ErrPostTemporary)
 }
 
 // post delivers raw to every endpoint attached to every route, and collapses
@@ -591,33 +573,57 @@ func (uc *UseCase) post(ctx context.Context, routes []Route, raw []byte, env Pos
 		return ErrPostTemporary
 	}
 
-	var anyPermanent, anyTemporary bool
+	var failed batch
 	for _, o := range outcomes {
 		if o.Err == nil {
 			continue
 		}
-		var pe *PostError
-		if errors.As(o.Err, &pe) {
-			// Logs the endpoint id and status, never the URL or the
-			// recipient.
-			uc.log.Warn("endpoint outcome failed",
-				slog.String("endpoint_id", o.EndpointID),
-				slog.Int("status", pe.Status))
-			if pe.Permanent {
-				anyPermanent = true
-			} else {
-				anyTemporary = true
-			}
-			continue
+		// Logs the endpoint id and, when the endpoint answered, its status:
+		// never the URL or the recipient.
+		pe, permanent := postFailure(o.Err)
+		attrs := []any{slog.String("endpoint_id", o.EndpointID)}
+		if pe != nil {
+			attrs = append(attrs, slog.Int("status", pe.Status))
 		}
-		uc.log.Warn("endpoint outcome failed", slog.String("endpoint_id", o.EndpointID))
-		anyTemporary = true
+		uc.log.Warn("endpoint outcome failed", attrs...)
+		failed.add(permanent)
 	}
-	if anyPermanent {
-		return ErrPostPermanent
+	return failed.result(ErrPostPermanent, ErrPostTemporary)
+}
+
+// postFailure reads one failed outcome of a deposit or a post: the
+// *PostError it carries, if it carries one, and whether it is permanent. An
+// error that does not say is not permanent: the transport may simply not
+// have reached the target, and the sender's retry is how that is found out.
+func postFailure(err error) (pe *PostError, permanent bool) {
+	if errors.As(err, &pe) {
+		return pe, pe.Permanent
 	}
-	if anyTemporary {
-		return ErrPostTemporary
+	return nil, false
+}
+
+// batch is what the failed outcomes of one transport's targets add up to.
+type batch struct{ permanent, temporary bool }
+
+// add records one failed outcome.
+func (b *batch) add(permanent bool) {
+	if permanent {
+		b.permanent = true
+	} else {
+		b.temporary = true
+	}
+}
+
+// result is the one answer a batch collapses to. A mixed batch resolves to
+// the permanent error, because retrying can only reproduce that failure
+// while duplicating deliveries that already succeeded; otherwise any failure
+// is the temporary one, and no failure is nil.
+func (b batch) result(permanent, temporary error) error {
+	switch {
+	case b.permanent:
+		return permanent
+	case b.temporary:
+		return temporary
 	}
 	return nil
 }
