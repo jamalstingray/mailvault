@@ -20,12 +20,20 @@ func NormalizeDomain(domain string) (string, error) {
 
 	// The IDNA pass comes before any look at the dots, because it makes
 	// dots: it reads "。", "．" and "｡" as the dot between labels and turns
-	// each into ".". Checking the labels first lets "example.com。" out as
+	// each into ".". Checking the labels first let "example.com。" out as
 	// "example.com.". The pass itself leaves empty labels and a root dot as
 	// they are.
 	ascii, err := idna.Lookup.ToASCII(d)
 	if err != nil {
 		return "", fmt.Errorf("normalising domain %q: %w", domain, err)
+	}
+
+	// A domain is written with "." and nothing else. If the pass came back
+	// with more dots than it was given, one of them was made from another
+	// character, and the name is refused like any other that holds a
+	// character a domain cannot: what was typed is not what would be stored.
+	if strings.Count(ascii, ".") != strings.Count(d, ".") {
+		return "", fmt.Errorf("%w: %q separates labels with a character other than \".\"", ErrInvalidDomain, domain)
 	}
 	ascii = strings.TrimSuffix(ascii, ".")
 	if ascii == "" {

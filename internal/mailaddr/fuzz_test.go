@@ -37,6 +37,11 @@ func FuzzNormalizeDomain(f *testing.F) {
 				t.Fatalf("NormalizeDomain(%q) = %q, which is not lower-case ASCII without spaces", in, got)
 			}
 		}
+		// Every dot in the result was a dot in the input: none was made
+		// from another character.
+		if strings.Count(got, ".") > strings.Count(in, ".") {
+			t.Fatalf("NormalizeDomain(%q) = %q, which has a dot the input did not", in, got)
+		}
 		again, err := NormalizeDomain(got)
 		if err != nil {
 			t.Fatalf("NormalizeDomain(%q) = %q, which it then refuses: %v", in, got, err)

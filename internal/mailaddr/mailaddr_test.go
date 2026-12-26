@@ -32,33 +32,31 @@ func TestNormalizeDomainRejectsEmpty(t *testing.T) {
 	}
 }
 
-// IDNA reads three more characters as the dot between labels and turns each
-// into ".". They are held to the rules of "." itself: one at the very end is
-// the root dot and is dropped, and an empty label is refused. Otherwise
-// "example.com。" comes out as "example.com.", a second spelling of
-// "example.com" that is stored but never matched.
-func TestNormalizeDomainHoldsEveryFullStopToTheRulesOfTheDot(t *testing.T) {
+// IDNA reads three more characters as the dot between labels and would turn
+// each into ".". A domain is written with "." and nothing else: any of the
+// three is refused, wherever it stands, like any other character a domain
+// name cannot hold. Reading them as dots let "example.com。" out as
+// "example.com.", a second spelling of "example.com" that was stored but
+// never matched.
+func TestNormalizeDomainRefusesAFullStopThatIsNotTheDot(t *testing.T) {
 	for _, stop := range []string{"\u3002", "\uff0e", "\uff61"} {
-		for _, in := range []string{"example.com" + stop, "example" + stop + "com", "Example" + stop + "COM" + stop} {
-			got, err := NormalizeDomain(in)
-			require.NoError(t, err, in)
-			assert.Equal(t, "example.com", got, in)
-		}
 		for _, in := range []string{
+			"example.com" + stop,
+			"example" + stop + "com",
+			"Example" + stop + "COM" + stop,
 			"example" + stop + stop + "com",
 			"example." + stop + "com",
 			stop + "example.com",
 			"example.com" + stop + ".",
 			"example.com." + stop,
 			"example.com" + stop + stop,
+			"b\u00fccher" + stop + "example",
+			stop,
 		} {
 			got, err := NormalizeDomain(in)
 			assert.ErrorIs(t, err, ErrInvalidDomain, in)
 			assert.Empty(t, got, in)
 		}
-		got, err := NormalizeDomain(stop)
-		assert.ErrorIs(t, err, ErrEmptyDomain, stop)
-		assert.Empty(t, got, stop)
 	}
 }
 
