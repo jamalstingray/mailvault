@@ -98,17 +98,64 @@ func validateInboxID(in *string) *string {
 	return &id
 }
 
+// sinks is where an address delivers: destinations it forwards to, endpoints
+// it posts to, and an inbox it stores in. The same shape is what a caller
+// asks for and, once validateSinks has been through it, what is stored.
+type sinks struct {
+	destinations []string
+	endpointIDs  []string
+	inboxID      *string
+}
+
+// subject is the address a set of sinks is for, as far as the rules care.
+type subject struct {
+	userID     string
+	domainName string
+	// self is "local@domain" for an alias and "" for a catch-all, which is
+	// also how the two are told apart: a catch-all has no address of its own.
+	self string
+}
+
+func (s subject) catchAll() bool { return s.self == "" }
+
+// validateSinks applies the rules on where an address may deliver, which are
+// the same whether it is being created or edited, and returns what to store.
+//
+// The address must deliver somewhere: a destination, an endpoint or an
+// inbox. A catch-all takes endpoints and an inbox only. Destinations may be
+// empty, but only when another sink takes over.
+func (uc *UseCase) validateSinks(ctx context.Context, of subject, in sinks) (sinks, error) {
+	if of.catchAll() && len(in.destinations) > 0 {
+		return sinks{}, ErrCatchAllDestinations
+	}
+
+	endpoints, err := validateEndpoints(in.endpointIDs)
+	if err != nil {
+		return sinks{}, err
+	}
+
+	inbox := validateInboxID(in.inboxID)
+
+	var dests []string
+	if len(in.destinations) > 0 {
+		dests, err = uc.validateDestinations(ctx, of.userID, of.domainName, of.self, in.destinations)
+		if err != nil {
+			return sinks{}, err
+		}
+	}
+	if len(dests) == 0 && len(endpoints) == 0 && inbox == nil {
+		return sinks{}, ErrNoSinks
+	}
+	return sinks{destinations: dests, endpointIDs: endpoints, inboxID: inbox}, nil
+}
+
 // AddAddress creates an alias (localPart non-nil) or a catch-all (localPart
-// nil) under domainID, which must be owned by userID. The address must
-// deliver somewhere: destinations, endpointIDs or inboxID. A catch-all takes
-// endpoints and an inbox only.
+// nil) under domainID, which must be owned by userID. Where it may deliver
+// is validateSinks' to say.
 func (uc *UseCase) AddAddress(ctx context.Context, userID, domainID string, localPart *string, destinations, endpointIDs []string, inboxID *string) (Address, error) {
 	domain, err := uc.repo.GetDomain(ctx, userID, domainID)
 	if err != nil {
 		return Address{}, err
-	}
-	if localPart == nil && len(destinations) > 0 {
-		return Address{}, ErrCatchAllDestinations
 	}
 
 	normLocalPart, self, err := normalizeLocalPartAndSelf(localPart, domain.Name)
@@ -116,26 +163,14 @@ func (uc *UseCase) AddAddress(ctx context.Context, userID, domainID string, loca
 		return Address{}, err
 	}
 
-	endpoints, err := validateEndpoints(endpointIDs)
+	to, err := uc.validateSinks(ctx,
+		subject{userID: userID, domainName: domain.Name, self: self},
+		sinks{destinations: destinations, endpointIDs: endpointIDs, inboxID: inboxID})
 	if err != nil {
 		return Address{}, err
 	}
 
-	inbox := validateInboxID(inboxID)
-
-	// Destinations may be empty, but only when another sink takes over.
-	var dests []string
-	if len(destinations) > 0 {
-		dests, err = uc.validateDestinations(ctx, userID, domain.Name, self, destinations)
-		if err != nil {
-			return Address{}, err
-		}
-	}
-	if len(dests) == 0 && len(endpoints) == 0 && inbox == nil {
-		return Address{}, ErrNoSinks
-	}
-
-	addr, err := uc.repo.CreateAddress(ctx, userID, domainID, normLocalPart, dests, endpoints, inbox)
+	addr, err := uc.repo.CreateAddress(ctx, userID, domainID, normLocalPart, to.destinations, to.endpointIDs, to.inboxID)
 	if err != nil {
 		return Address{}, err
 	}
@@ -147,7 +182,7 @@ func (uc *UseCase) AddAddress(ctx context.Context, userID, domainID string, loca
 
 // UpdateAddress replaces an existing address's destinations, endpoint
 // attachments, inbox and enabled flag, subject to the same validation as
-// AddAddress.
+// AddAddress: validateSinks, applied to the address as it is stored.
 //
 // ifVersion, unless zero, is the Address.Version the caller's edit was based
 // on: if the address has been edited since, nothing is written and the
@@ -160,33 +195,19 @@ func (uc *UseCase) UpdateAddress(ctx context.Context, userID, id string, destina
 		return Address{}, err
 	}
 
-	if existing.LocalPart == nil && len(destinations) > 0 {
-		return Address{}, ErrCatchAllDestinations
-	}
 	self := ""
 	if existing.LocalPart != nil {
 		self = *existing.LocalPart + "@" + existing.Domain
 	}
 
-	endpoints, err := validateEndpoints(endpointIDs)
+	to, err := uc.validateSinks(ctx,
+		subject{userID: userID, domainName: existing.Domain, self: self},
+		sinks{destinations: destinations, endpointIDs: endpointIDs, inboxID: inboxID})
 	if err != nil {
 		return Address{}, err
 	}
 
-	inbox := validateInboxID(inboxID)
-
-	var dests []string
-	if len(destinations) > 0 {
-		dests, err = uc.validateDestinations(ctx, userID, existing.Domain, self, destinations)
-		if err != nil {
-			return Address{}, err
-		}
-	}
-	if len(dests) == 0 && len(endpoints) == 0 && inbox == nil {
-		return Address{}, ErrNoSinks
-	}
-
-	addr, err := uc.repo.UpdateAddress(ctx, userID, id, dests, endpoints, inbox, enabled, ifVersion)
+	addr, err := uc.repo.UpdateAddress(ctx, userID, id, to.destinations, to.endpointIDs, to.inboxID, enabled, ifVersion)
 	if err != nil {
 		return Address{}, err
 	}
