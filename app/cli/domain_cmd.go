@@ -70,8 +70,18 @@ func newDomainCmd(g *globals) *cobra.Command {
 		Args:    groupArgs,
 		RunE:    groupRunE,
 	}
+	cmd.AddCommand(
+		newDomainAddCmd(g),
+		newDomainListCmd(g),
+		newDomainShowCmd(g),
+		newDomainVerifyCmd(g),
+		newDomainRmCmd(g),
+	)
+	return cmd
+}
 
-	add := &cobra.Command{
+func newDomainAddCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
 		Use:   "add <domain>",
 		Short: "Claim a domain and print the TXT record that proves it is yours",
 		Args:  usageArgs(cobra.ExactArgs(1)),
@@ -94,8 +104,10 @@ func newDomainCmd(g *globals) *cobra.Command {
 			return nil
 		},
 	}
+}
 
-	list := &cobra.Command{
+func newDomainListCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
 		Use:   "list",
 		Short: "List the domains on your account",
 		Args:  usageArgs(cobra.NoArgs),
@@ -128,8 +140,10 @@ func newDomainCmd(g *globals) *cobra.Command {
 			return nil
 		},
 	}
+}
 
-	show := &cobra.Command{
+func newDomainShowCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
 		Use:   "show <domain>",
 		Short: "Show one domain, by name or id",
 		Args:  usageArgs(cobra.ExactArgs(1)),
@@ -158,8 +172,10 @@ func newDomainCmd(g *globals) *cobra.Command {
 			return nil
 		},
 	}
+}
 
-	verify := &cobra.Command{
+func newDomainVerifyCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
 		Use:   "verify <domain>",
 		Short: "Check the domain's TXT record and mark it verified",
 		Long: "Check the verification TXT record and mark the domain verified.\n\n" +
@@ -191,7 +207,9 @@ func newDomainCmd(g *globals) *cobra.Command {
 			return nil
 		},
 	}
+}
 
+func newDomainRmCmd(g *globals) *cobra.Command {
 	var force bool
 	rm := &cobra.Command{
 		Use:     "rm <domain>",
@@ -223,7 +241,5 @@ func newDomainCmd(g *globals) *cobra.Command {
 		},
 	}
 	rm.Flags().BoolVar(&force, "force", false, "do not ask for confirmation")
-
-	cmd.AddCommand(add, list, show, verify, rm)
-	return cmd
+	return rm
 }

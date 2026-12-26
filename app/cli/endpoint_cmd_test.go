@@ -254,6 +254,61 @@ func TestEndpointUpdate_NoEncryptTurnsEncryptionOff(t *testing.T) {
 	assert.False(t, e.Encrypt)
 }
 
+// With the encryption turned off there is no key in use, and none is left on
+// the endpoint to suggest otherwise.
+func TestEndpointUpdate_NoEncryptAlsoDropsTheKey(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	addEndpoint(t, h, "prod")
+
+	// What the command sends is what is pinned here: this server would drop
+	// the key of an unencrypted endpoint by itself.
+	var sent mailvault.AddEndpointInput
+	apiURL := h.proxy(t, func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodPatch {
+			body, err := io.ReadAll(r.Body)
+			assert.NoError(t, err)
+			assert.NoError(t, json.Unmarshal(body, &sent))
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		return false
+	})
+
+	code, stdout, stderr := h.run(t, "--api-url", apiURL, "--output", "json", "endpoint", "update", "prod", "--no-encrypt")
+	require.Equal(t, 0, code, stderr)
+
+	assert.Equal(t, "prod", sent.Name, "the update was seen")
+	assert.False(t, sent.Encrypt)
+	assert.Empty(t, sent.AgeRecipient)
+
+	var e mailvault.Endpoint
+	require.NoError(t, json.Unmarshal([]byte(stdout), &e))
+	assert.Empty(t, e.AgeRecipient)
+}
+
+func TestEndpointUpdate_FormatChangesOnlyWhenNamed(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	addEndpoint(t, h, "prod")
+
+	var e mailvault.Endpoint
+	code, stdout, stderr := h.run(t, "--output", "json", "endpoint", "show", "prod")
+	require.Equal(t, 0, code, stderr)
+	require.NoError(t, json.Unmarshal([]byte(stdout), &e))
+	require.Equal(t, "json", e.Format, "the format an endpoint is created with")
+
+	code, stdout, stderr = h.run(t, "--output", "json", "endpoint", "update", "prod", "--format", "raw")
+	require.Equal(t, 0, code, stderr)
+	require.NoError(t, json.Unmarshal([]byte(stdout), &e))
+	assert.Equal(t, "raw", e.Format)
+
+	// And it stays as it was set when something else is changed.
+	code, stdout, stderr = h.run(t, "--output", "json", "endpoint", "update", "prod", "--url", "https://hooks.test/new")
+	require.Equal(t, 0, code, stderr)
+	require.NoError(t, json.Unmarshal([]byte(stdout), &e))
+	assert.Equal(t, "raw", e.Format, "changing the url alone must not put the format back")
+}
+
 // TestEndpointUpdate_ReportsAConflictWhenTheEndpointChangedSinceItWasRead:
 // update reads the endpoint, changes the fields named on the command line
 // and sends the whole configuration back. If someone edits the endpoint in

@@ -168,9 +168,28 @@ func newAddrCmd(g *globals) *cobra.Command {
 		Args:    groupArgs,
 		RunE:    groupRunE,
 	}
+	cmd.AddCommand(
+		newAddrAddCmd(g),
+		newAddrListCmd(g),
+		newAddrShowCmd(g),
+		newAddrSetCmd(g),
+		newAddrRmCmd(g),
+	)
+	return cmd
+}
 
-	var addTo, addEndpoints []string
-	var addInbox string
+// addrAddFlags is what addr add was given besides the address.
+type addrAddFlags struct {
+	to, endpoints []string
+	inbox         string
+
+	// inboxGiven is whether --inbox was on the command line at all: an
+	// empty --inbox is a mistake to report, not the same as none.
+	inboxGiven bool
+}
+
+func newAddrAddCmd(g *globals) *cobra.Command {
+	var f addrAddFlags
 	add := &cobra.Command{
 		Use:   "add <alias@domain|@domain>",
 		Short: "Create an alias, or a catch-all when written as @domain",
@@ -185,71 +204,80 @@ func newAddrCmd(g *globals) *cobra.Command {
 			"anyone tries, so it takes --endpoint or --inbox and never --to.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			destinations := splitDestinations(addTo)
-			endpointNames := splitDestinations(addEndpoints)
-			withInbox := cmd.Flags().Changed("inbox")
-			if withInbox && addInbox == "" {
-				return usagef("--inbox needs an inbox name or id")
-			}
-			if len(destinations) == 0 && len(endpointNames) == 0 && !withInbox {
-				return usagef("an address needs somewhere to go: pass --to you@example.com, --endpoint <name>, --inbox <name>, or a combination")
-			}
-			local, domainName, ok := splitAddressArg(args[0])
-			if !ok {
-				return usagef("%q is not an address: write hi@example.com, or @example.com for the catch-all", args[0])
-			}
-			if local == nil && len(destinations) > 0 {
-				return usagef("a catch-all delivers to endpoints and inboxes only: pass --endpoint <name> or --inbox <name> instead of --to")
-			}
-
-			c, err := g.client()
-			if err != nil {
-				return err
-			}
-			d, err := resolveDomain(cmd.Context(), c, domainName)
-			if err != nil {
-				return err
-			}
-			endpointIDs, err := resolveEndpointIDs(cmd.Context(), c, endpointNames)
-			if err != nil {
-				return err
-			}
-			var inboxID string
-			if withInbox {
-				inboxID, err = resolveInboxID(cmd.Context(), c, addInbox)
-				if err != nil {
-					return err
-				}
-			}
-			a, err := c.AddAddress(cmd.Context(), d.ID, local, destinations, endpointIDs, inboxID)
-			if err != nil {
-				return err
-			}
-
-			p := g.printer()
-			if p.json {
-				return p.JSON(a)
-			}
-			endpointDisplay, inboxNames := savedAddrNames(cmd.Context(), c, p, a)
-			p.Fields(
-				"address:", formatAddress(a),
-				"forwards to:", strings.Join(a.Destinations, ", "),
-				"endpoints:", strings.Join(endpointDisplayNames(a.EndpointIDs, endpointDisplay), ", "),
-				"inbox:", inboxDisplayName(a.InboxID, inboxNames),
-				"id:", a.ID,
-			)
-			if d.Status != mailvault.StatusVerified {
-				p.Notef("")
-				p.Notef("Note: %s is not verified yet, so mail to it is refused.", d.Domain)
-				p.Notef("Publish its TXT record, then run: mailvault domain verify %s", d.Domain)
-			}
-			return nil
+			f.inboxGiven = cmd.Flags().Changed("inbox")
+			return runAddrAdd(cmd.Context(), g, args[0], f)
 		},
 	}
-	add.Flags().StringArrayVar(&addTo, "to", nil, "destination address; repeatable, or comma-separated")
-	add.Flags().StringArrayVar(&addEndpoints, "endpoint", nil, "attach this endpoint, by name or id; repeatable, or comma-separated")
-	add.Flags().StringVar(&addInbox, "inbox", "", "store mail in this inbox, by name or id")
+	add.Flags().StringArrayVar(&f.to, "to", nil, "destination address; repeatable, or comma-separated")
+	add.Flags().StringArrayVar(&f.endpoints, "endpoint", nil, "attach this endpoint, by name or id; repeatable, or comma-separated")
+	add.Flags().StringVar(&f.inbox, "inbox", "", "store mail in this inbox, by name or id")
+	return add
+}
 
+// runAddrAdd creates the address written as arg. What the command line alone
+// shows to be wrong is refused before the server is asked anything.
+func runAddrAdd(ctx context.Context, g *globals, arg string, f addrAddFlags) error {
+	destinations := splitDestinations(f.to)
+	endpointNames := splitDestinations(f.endpoints)
+	if f.inboxGiven && f.inbox == "" {
+		return usagef("--inbox needs an inbox name or id")
+	}
+	if len(destinations) == 0 && len(endpointNames) == 0 && !f.inboxGiven {
+		return usagef("an address needs somewhere to go: pass --to you@example.com, --endpoint <name>, --inbox <name>, or a combination")
+	}
+	local, domainName, ok := splitAddressArg(arg)
+	if !ok {
+		return usagef("%q is not an address: write hi@example.com, or @example.com for the catch-all", arg)
+	}
+	if local == nil && len(destinations) > 0 {
+		return usagef("a catch-all delivers to endpoints and inboxes only: pass --endpoint <name> or --inbox <name> instead of --to")
+	}
+
+	c, err := g.client()
+	if err != nil {
+		return err
+	}
+	d, err := resolveDomain(ctx, c, domainName)
+	if err != nil {
+		return err
+	}
+	endpointIDs, err := resolveEndpointIDs(ctx, c, endpointNames)
+	if err != nil {
+		return err
+	}
+	var inboxID string
+	if f.inboxGiven {
+		inboxID, err = resolveInboxID(ctx, c, f.inbox)
+		if err != nil {
+			return err
+		}
+	}
+	a, err := c.AddAddress(ctx, d.ID, local, destinations, endpointIDs, inboxID)
+	if err != nil {
+		return err
+	}
+
+	p := g.printer()
+	if p.json {
+		return p.JSON(a)
+	}
+	endpointDisplay, inboxNames := savedAddrNames(ctx, c, p, a)
+	p.Fields(
+		"address:", formatAddress(a),
+		"forwards to:", strings.Join(a.Destinations, ", "),
+		"endpoints:", strings.Join(endpointDisplayNames(a.EndpointIDs, endpointDisplay), ", "),
+		"inbox:", inboxDisplayName(a.InboxID, inboxNames),
+		"id:", a.ID,
+	)
+	if d.Status != mailvault.StatusVerified {
+		p.Notef("")
+		p.Notef("Note: %s is not verified yet, so mail to it is refused.", d.Domain)
+		p.Notef("Publish its TXT record, then run: mailvault domain verify %s", d.Domain)
+	}
+	return nil
+}
+
+func newAddrListCmd(g *globals) *cobra.Command {
 	var listDomain string
 	list := &cobra.Command{
 		Use:   "list",
@@ -299,8 +327,11 @@ func newAddrCmd(g *globals) *cobra.Command {
 		},
 	}
 	list.Flags().StringVar(&listDomain, "domain", "", "only addresses on this domain, by name or id")
+	return list
+}
 
-	show := &cobra.Command{
+func newAddrShowCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
 		Use:   "show <alias@domain|@domain>",
 		Short: "Show one address, by address or id",
 		Args:  usageArgs(cobra.ExactArgs(1)),
@@ -343,10 +374,21 @@ func newAddrCmd(g *globals) *cobra.Command {
 			return nil
 		},
 	}
+}
 
-	var setTo, setEndpoints []string
-	var setInbox string
-	var enable, disable, noInbox bool
+// addrSetFlags is what addr set was given besides the address. A flag that
+// was not given leaves that part of the address as it is, so the flags that
+// carry a value also record whether they were given.
+type addrSetFlags struct {
+	to, endpoints            []string
+	inbox                    string
+	noInbox, enable, disable bool
+
+	toGiven, endpointsGiven, inboxGiven bool
+}
+
+func newAddrSetCmd(g *globals) *cobra.Command {
+	var f addrSetFlags
 	set := &cobra.Command{
 		Use:   "set <alias@domain|@domain>",
 		Short: "Change an address's destinations, endpoints, inbox, or enable state",
@@ -359,105 +401,137 @@ func newAddrCmd(g *globals) *cobra.Command {
 			"written and it exits 5: run it again.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if enable && disable {
-				return usagef("--enable and --disable contradict each other")
-			}
-			changingInbox := cmd.Flags().Changed("inbox")
-			if changingInbox && noInbox {
-				return usagef("--inbox and --no-inbox contradict each other")
-			}
-			if changingInbox && setInbox == "" {
-				return usagef("--inbox needs an inbox name or id: pass --no-inbox to detach")
-			}
-			changingTo := cmd.Flags().Changed("to")
-			changingEndpoints := cmd.Flags().Changed("endpoint")
-			if !changingTo && !changingEndpoints && !changingInbox && !noInbox && !enable && !disable {
-				return usagef("nothing to change: pass --to, --endpoint, --inbox, --no-inbox, --enable, or --disable")
-			}
-
-			c, err := g.client()
-			if err != nil {
-				return err
-			}
-			a, err := resolveAddress(cmd.Context(), c, args[0])
-			if err != nil {
-				return err
-			}
-
-			// Read-modify-write: the API's PUT replaces the alias wholesale,
-			// so every field this command does not change is carried over
-			// from what was just read, along with the version it was read
-			// at. If the address is edited in between, the server refuses
-			// the update instead of letting it undo that edit.
-			destinations := a.Destinations
-			if changingTo {
-				if a.LocalPart == nil {
-					return usagef("a catch-all delivers to endpoints and inboxes only: pass --endpoint <name> or --inbox <name> instead of --to")
-				}
-				destinations = splitDestinations(setTo)
-				if len(destinations) == 0 {
-					return usagef("--to needs at least one destination")
-				}
-			}
-			endpointIDs := a.EndpointIDs
-			if changingEndpoints {
-				endpointIDs, err = resolveEndpointIDs(cmd.Context(), c, splitDestinations(setEndpoints))
-				if err != nil {
-					return err
-				}
-			}
-			enabled := a.Enabled
-			if enable {
-				enabled = true
-			}
-			if disable {
-				enabled = false
-			}
-
-			var inboxID string
-			switch {
-			case noInbox:
-			case changingInbox:
-				inboxID, err = resolveInboxID(cmd.Context(), c, setInbox)
-				if err != nil {
-					return err
-				}
-			case a.InboxID != nil:
-				inboxID = *a.InboxID
-			}
-
-			updated, err := c.UpdateAddress(cmd.Context(), a.ID, destinations, endpointIDs, inboxID, enabled,
-				mailvault.IfAddressVersion(a.Version))
-			if err != nil {
-				return err
-			}
-
-			p := g.printer()
-			if p.json {
-				return p.JSON(updated)
-			}
-			state := "enabled"
-			if !updated.Enabled {
-				state = "disabled"
-			}
-			endpointNames, inboxNames := savedAddrNames(cmd.Context(), c, p, updated)
-			p.Fields(
-				"address:", formatAddress(updated),
-				"forwards to:", strings.Join(updated.Destinations, ", "),
-				"endpoints:", strings.Join(endpointDisplayNames(updated.EndpointIDs, endpointNames), ", "),
-				"inbox:", inboxDisplayName(updated.InboxID, inboxNames),
-				"state:", state,
-			)
-			return nil
+			f.toGiven = cmd.Flags().Changed("to")
+			f.endpointsGiven = cmd.Flags().Changed("endpoint")
+			f.inboxGiven = cmd.Flags().Changed("inbox")
+			return runAddrSet(cmd.Context(), g, args[0], f)
 		},
 	}
-	set.Flags().StringArrayVar(&setTo, "to", nil, "replace the destinations; repeatable, or comma-separated")
-	set.Flags().StringArrayVar(&setEndpoints, "endpoint", nil, "replace the attached endpoints, by name or id; repeatable, or comma-separated")
-	set.Flags().StringVar(&setInbox, "inbox", "", "store mail in this inbox, by name or id")
-	set.Flags().BoolVar(&noInbox, "no-inbox", false, "stop storing mail in an inbox")
-	set.Flags().BoolVar(&enable, "enable", false, "start accepting mail to this address")
-	set.Flags().BoolVar(&disable, "disable", false, "stop accepting mail to this address")
+	set.Flags().StringArrayVar(&f.to, "to", nil, "replace the destinations; repeatable, or comma-separated")
+	set.Flags().StringArrayVar(&f.endpoints, "endpoint", nil, "replace the attached endpoints, by name or id; repeatable, or comma-separated")
+	set.Flags().StringVar(&f.inbox, "inbox", "", "store mail in this inbox, by name or id")
+	set.Flags().BoolVar(&f.noInbox, "no-inbox", false, "stop storing mail in an inbox")
+	set.Flags().BoolVar(&f.enable, "enable", false, "start accepting mail to this address")
+	set.Flags().BoolVar(&f.disable, "disable", false, "stop accepting mail to this address")
+	return set
+}
 
+// check refuses what the command line alone shows to be wrong.
+func (f addrSetFlags) check() error {
+	if f.enable && f.disable {
+		return usagef("--enable and --disable contradict each other")
+	}
+	if f.inboxGiven && f.noInbox {
+		return usagef("--inbox and --no-inbox contradict each other")
+	}
+	if f.inboxGiven && f.inbox == "" {
+		return usagef("--inbox needs an inbox name or id: pass --no-inbox to detach")
+	}
+	if !f.toGiven && !f.endpointsGiven && !f.inboxGiven && !f.noInbox && !f.enable && !f.disable {
+		return usagef("nothing to change: pass --to, --endpoint, --inbox, --no-inbox, --enable, or --disable")
+	}
+	return nil
+}
+
+// addrChange is an address as addr set is about to write it.
+type addrChange struct {
+	destinations, endpointIDs []string
+	inboxID                   string
+	enabled                   bool
+}
+
+// change is a with the flags applied: every part no flag names is carried
+// over from a as it was just read.
+func (f addrSetFlags) change(ctx context.Context, c *mailvault.Client, a mailvault.Address) (addrChange, error) {
+	to := addrChange{destinations: a.Destinations, endpointIDs: a.EndpointIDs, enabled: a.Enabled}
+
+	if f.toGiven {
+		if a.LocalPart == nil {
+			return addrChange{}, usagef("a catch-all delivers to endpoints and inboxes only: pass --endpoint <name> or --inbox <name> instead of --to")
+		}
+		to.destinations = splitDestinations(f.to)
+		if len(to.destinations) == 0 {
+			return addrChange{}, usagef("--to needs at least one destination")
+		}
+	}
+	if f.endpointsGiven {
+		ids, err := resolveEndpointIDs(ctx, c, splitDestinations(f.endpoints))
+		if err != nil {
+			return addrChange{}, err
+		}
+		to.endpointIDs = ids
+	}
+	if f.enable {
+		to.enabled = true
+	}
+	if f.disable {
+		to.enabled = false
+	}
+
+	switch {
+	case f.noInbox:
+	case f.inboxGiven:
+		id, err := resolveInboxID(ctx, c, f.inbox)
+		if err != nil {
+			return addrChange{}, err
+		}
+		to.inboxID = id
+	case a.InboxID != nil:
+		to.inboxID = *a.InboxID
+	}
+	return to, nil
+}
+
+// runAddrSet changes the address written as arg.
+func runAddrSet(ctx context.Context, g *globals, arg string, f addrSetFlags) error {
+	if err := f.check(); err != nil {
+		return err
+	}
+
+	c, err := g.client()
+	if err != nil {
+		return err
+	}
+	a, err := resolveAddress(ctx, c, arg)
+	if err != nil {
+		return err
+	}
+
+	// Read-modify-write: the API's PUT replaces the alias wholesale,
+	// so every field this command does not change is carried over
+	// from what was just read, along with the version it was read
+	// at. If the address is edited in between, the server refuses
+	// the update instead of letting it undo that edit.
+	to, err := f.change(ctx, c, a)
+	if err != nil {
+		return err
+	}
+	updated, err := c.UpdateAddress(ctx, a.ID, to.destinations, to.endpointIDs, to.inboxID, to.enabled,
+		mailvault.IfAddressVersion(a.Version))
+	if err != nil {
+		return err
+	}
+
+	p := g.printer()
+	if p.json {
+		return p.JSON(updated)
+	}
+	state := "enabled"
+	if !updated.Enabled {
+		state = "disabled"
+	}
+	endpointNames, inboxNames := savedAddrNames(ctx, c, p, updated)
+	p.Fields(
+		"address:", formatAddress(updated),
+		"forwards to:", strings.Join(updated.Destinations, ", "),
+		"endpoints:", strings.Join(endpointDisplayNames(updated.EndpointIDs, endpointNames), ", "),
+		"inbox:", inboxDisplayName(updated.InboxID, inboxNames),
+		"state:", state,
+	)
+	return nil
+}
+
+func newAddrRmCmd(g *globals) *cobra.Command {
 	var force bool
 	rm := &cobra.Command{
 		Use:     "rm <alias@domain|@domain>",
@@ -489,7 +563,5 @@ func newAddrCmd(g *globals) *cobra.Command {
 		},
 	}
 	rm.Flags().BoolVar(&force, "force", false, "do not ask for confirmation")
-
-	cmd.AddCommand(add, list, show, set, rm)
-	return cmd
+	return rm
 }

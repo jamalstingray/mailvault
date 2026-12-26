@@ -261,6 +261,26 @@ func TestAddrSet_PreservesWhatItWasNotAskedToChange(t *testing.T) {
 	assert.True(t, a.Enabled)
 }
 
+// The other half of the same rule: an address that is accepting mail goes on
+// accepting it when something else about it is changed.
+func TestAddrSet_AnEnabledAddressStaysEnabledWhenItsDestinationsChange(t *testing.T) {
+	h := newHarness(t)
+	setupDomain(t, h)
+	code, _, stderr := h.run(t, "addr", "add", "hi@example.com", "--to", "a@x.com")
+	require.Equal(t, 0, code, stderr)
+
+	code, stdout, stderr := h.run(t, "--output", "json", "addr", "set", "hi@example.com", "--to", "c@z.com")
+	require.Equal(t, 0, code, stderr)
+
+	var a struct {
+		Destinations []string `json:"destinations"`
+		Enabled      bool     `json:"enabled"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &a))
+	assert.Equal(t, []string{"c@z.com"}, a.Destinations)
+	assert.True(t, a.Enabled, "an edit to the destinations must not silently stop the alias")
+}
+
 // TestAddrSet_ReportsAConflictWhenTheAddressChangedSinceItWasRead: addr set
 // reads the address, changes what was named and sends everything else back
 // as it read it. Here a destination is removed between that read and that

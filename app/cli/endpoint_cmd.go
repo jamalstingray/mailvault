@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/mailvault/mailvault/pkg/mailvault"
@@ -135,9 +136,25 @@ func newEndpointCmd(g *globals) *cobra.Command {
 		Args:    groupArgs,
 		RunE:    groupRunE,
 	}
+	cmd.AddCommand(
+		newEndpointAddCmd(g),
+		newEndpointListCmd(g),
+		newEndpointShowCmd(g),
+		newEndpointVerifyCmd(g),
+		newEndpointUpdateCmd(g),
+		newEndpointRmCmd(g),
+	)
+	return cmd
+}
 
-	var addURL, addKey, addFormat string
-	var addNoEncrypt bool
+// endpointAddFlags is what endpoint add was given besides the name.
+type endpointAddFlags struct {
+	url, key, format string
+	noEncrypt        bool
+}
+
+func newEndpointAddCmd(g *globals) *cobra.Command {
+	var f endpointAddFlags
 	add := &cobra.Command{
 		Use:   "add <name>",
 		Short: "Create an endpoint and attempt to verify it",
@@ -150,40 +167,48 @@ func newEndpointCmd(g *globals) *cobra.Command {
 			"and this prints what it must answer. Retry with: mailvault endpoint verify <name>.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			encrypt, ageRecipient, err := resolveEncryptFlags(addKey, addNoEncrypt)
-			if err != nil {
-				return err
-			}
-			c, err := g.client()
-			if err != nil {
-				return err
-			}
-			e, err := c.AddEndpoint(cmd.Context(), mailvault.AddEndpointInput{
-				Name:         args[0],
-				URL:          addURL,
-				AgeRecipient: ageRecipient,
-				Encrypt:      encrypt,
-				Format:       addFormat,
-			})
-			if err != nil {
-				return err
-			}
-
-			p := g.printer()
-			if p.json {
-				return p.JSON(e)
-			}
-			printEndpointResult(g, e)
-			return nil
+			return runEndpointAdd(cmd.Context(), g, args[0], f)
 		},
 	}
-	add.Flags().StringVar(&addURL, "url", "", "the https URL mail is posted to (required)")
-	add.Flags().StringVar(&addKey, "key", "", "the endpoint's age public key (age1...)")
-	add.Flags().StringVar(&addFormat, "format", "json", "payload format: json or raw")
-	add.Flags().BoolVar(&addNoEncrypt, "no-encrypt", false, "send the payload unencrypted (signed only)")
+	add.Flags().StringVar(&f.url, "url", "", "the https URL mail is posted to (required)")
+	add.Flags().StringVar(&f.key, "key", "", "the endpoint's age public key (age1...)")
+	add.Flags().StringVar(&f.format, "format", "json", "payload format: json or raw")
+	add.Flags().BoolVar(&f.noEncrypt, "no-encrypt", false, "send the payload unencrypted (signed only)")
 	_ = add.MarkFlagRequired("url")
+	return add
+}
 
-	list := &cobra.Command{
+// runEndpointAdd creates the endpoint called name.
+func runEndpointAdd(ctx context.Context, g *globals, name string, f endpointAddFlags) error {
+	encrypt, ageRecipient, err := resolveEncryptFlags(f.key, f.noEncrypt)
+	if err != nil {
+		return err
+	}
+	c, err := g.client()
+	if err != nil {
+		return err
+	}
+	e, err := c.AddEndpoint(ctx, mailvault.AddEndpointInput{
+		Name:         name,
+		URL:          f.url,
+		AgeRecipient: ageRecipient,
+		Encrypt:      encrypt,
+		Format:       f.format,
+	})
+	if err != nil {
+		return err
+	}
+
+	p := g.printer()
+	if p.json {
+		return p.JSON(e)
+	}
+	printEndpointResult(g, e)
+	return nil
+}
+
+func newEndpointListCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
 		Use:   "list",
 		Short: "List your endpoints",
 		Args:  usageArgs(cobra.NoArgs),
@@ -213,8 +238,10 @@ func newEndpointCmd(g *globals) *cobra.Command {
 			return nil
 		},
 	}
+}
 
-	show := &cobra.Command{
+func newEndpointShowCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
 		Use:   "show <name|id>",
 		Short: "Show one endpoint",
 		Args:  usageArgs(cobra.ExactArgs(1)),
@@ -236,8 +263,10 @@ func newEndpointCmd(g *globals) *cobra.Command {
 			return nil
 		},
 	}
+}
 
-	verify := &cobra.Command{
+func newEndpointVerifyCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
 		Use:   "verify <name|id>",
 		Short: "Re-run the verification handshake",
 		Long: "Re-run the verification handshake against the endpoint's own URL.\n\n" +
@@ -267,9 +296,20 @@ func newEndpointCmd(g *globals) *cobra.Command {
 			return nil
 		},
 	}
+}
 
-	var updURL, updKey, updFormat string
-	var updNoEncrypt bool
+// endpointUpdateFlags is what endpoint update was given besides the name. A
+// flag that was not given leaves that setting as it is, so --url and
+// --format also record whether they were given.
+type endpointUpdateFlags struct {
+	url, key, format string
+	noEncrypt        bool
+
+	urlGiven, formatGiven bool
+}
+
+func newEndpointUpdateCmd(g *globals) *cobra.Command {
+	var f endpointUpdateFlags
 	update := &cobra.Command{
 		Use:   "update <name|id>",
 		Short: "Change an endpoint's url, key, or format",
@@ -283,61 +323,75 @@ func newEndpointCmd(g *globals) *cobra.Command {
 			"written and it exits 5: run it again.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if updKey != "" && updNoEncrypt {
-				return usagef("--key and --no-encrypt cannot be combined: pass one or the other")
-			}
-			c, err := g.client()
-			if err != nil {
-				return err
-			}
-			e, err := resolveEndpoint(cmd.Context(), c, args[0])
-			if err != nil {
-				return err
-			}
-
-			// Everything not named on the command line is sent back as it
-			// was just read, so the version it was read at goes with it: if
-			// the endpoint is edited in between, the server refuses this
-			// update instead of letting it undo that edit.
-			in := mailvault.AddEndpointInput{
-				Name:         e.Name,
-				URL:          e.URL,
-				AgeRecipient: e.AgeRecipient,
-				Encrypt:      e.Encrypt,
-				Format:       e.Format,
-				Version:      e.Version,
-			}
-			if cmd.Flags().Changed("url") {
-				in.URL = updURL
-			}
-			if cmd.Flags().Changed("format") {
-				in.Format = updFormat
-			}
-			switch {
-			case updNoEncrypt:
-				in.Encrypt, in.AgeRecipient = false, ""
-			case updKey != "":
-				in.Encrypt, in.AgeRecipient = true, updKey
-			}
-
-			updated, err := c.UpdateEndpoint(cmd.Context(), e.ID, in)
-			if err != nil {
-				return err
-			}
-
-			p := g.printer()
-			if p.json {
-				return p.JSON(updated)
-			}
-			printEndpointResult(g, updated)
-			return nil
+			f.urlGiven = cmd.Flags().Changed("url")
+			f.formatGiven = cmd.Flags().Changed("format")
+			return runEndpointUpdate(cmd.Context(), g, args[0], f)
 		},
 	}
-	update.Flags().StringVar(&updURL, "url", "", "the https URL mail is posted to")
-	update.Flags().StringVar(&updKey, "key", "", "the endpoint's age public key (age1...)")
-	update.Flags().StringVar(&updFormat, "format", "", "payload format: json or raw")
-	update.Flags().BoolVar(&updNoEncrypt, "no-encrypt", false, "send the payload unencrypted (signed only)")
+	update.Flags().StringVar(&f.url, "url", "", "the https URL mail is posted to")
+	update.Flags().StringVar(&f.key, "key", "", "the endpoint's age public key (age1...)")
+	update.Flags().StringVar(&f.format, "format", "", "payload format: json or raw")
+	update.Flags().BoolVar(&f.noEncrypt, "no-encrypt", false, "send the payload unencrypted (signed only)")
+	return update
+}
 
+// change is e with the flags applied.
+//
+// Everything not named on the command line is sent back as it
+// was just read, so the version it was read at goes with it: if
+// the endpoint is edited in between, the server refuses this
+// update instead of letting it undo that edit.
+func (f endpointUpdateFlags) change(e mailvault.Endpoint) mailvault.AddEndpointInput {
+	in := mailvault.AddEndpointInput{
+		Name:         e.Name,
+		URL:          e.URL,
+		AgeRecipient: e.AgeRecipient,
+		Encrypt:      e.Encrypt,
+		Format:       e.Format,
+		Version:      e.Version,
+	}
+	if f.urlGiven {
+		in.URL = f.url
+	}
+	if f.formatGiven {
+		in.Format = f.format
+	}
+	switch {
+	case f.noEncrypt:
+		in.Encrypt, in.AgeRecipient = false, ""
+	case f.key != "":
+		in.Encrypt, in.AgeRecipient = true, f.key
+	}
+	return in
+}
+
+// runEndpointUpdate changes the endpoint named by arg.
+func runEndpointUpdate(ctx context.Context, g *globals, arg string, f endpointUpdateFlags) error {
+	if f.key != "" && f.noEncrypt {
+		return usagef("--key and --no-encrypt cannot be combined: pass one or the other")
+	}
+	c, err := g.client()
+	if err != nil {
+		return err
+	}
+	e, err := resolveEndpoint(ctx, c, arg)
+	if err != nil {
+		return err
+	}
+	updated, err := c.UpdateEndpoint(ctx, e.ID, f.change(e))
+	if err != nil {
+		return err
+	}
+
+	p := g.printer()
+	if p.json {
+		return p.JSON(updated)
+	}
+	printEndpointResult(g, updated)
+	return nil
+}
+
+func newEndpointRmCmd(g *globals) *cobra.Command {
 	var rmForce bool
 	rm := &cobra.Command{
 		Use:     "rm <name|id>",
@@ -370,7 +424,5 @@ func newEndpointCmd(g *globals) *cobra.Command {
 		},
 	}
 	rm.Flags().BoolVar(&rmForce, "force", false, "do not ask for confirmation")
-
-	cmd.AddCommand(add, list, show, verify, update, rm)
-	return cmd
+	return rm
 }

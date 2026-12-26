@@ -1,0 +1,1008 @@
+==== mailvault 
+aliases: 
+flags:
+
+help:
+mailvault is the command-line client for a MailVault server: domains, forwarding
+addresses, encrypted inboxes and API keys.
+
+Start with:  mailvault login --api-url https://mail.example.com
+
+Usage:
+  mailvault [flags]
+  mailvault [command]
+
+Available Commands:
+  addr        Manage the addresses that receive mail
+  completion  Generate the autocompletion script for the specified shell
+  domain      Claim and verify the domains you receive mail for
+  endpoint    Manage the HTTP endpoints mail can be posted to
+  help        Help about any command
+  inbox       Manage inboxes, which store mail encrypted to a key only you hold
+  keys        Manage the API keys on your account
+  login       Store an API key for this server after checking it works
+  logout      Remove the stored API key from this machine
+  register    Create an account on this server and store its API key
+  version     Print the version of this binary
+  whoami      Show the account the stored key belongs to
+
+Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+  -h, --help               help for mailvault
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+Use "mailvault [command] --help" for more information about a command.
+
+==== mailvault addr
+aliases: address, addresses
+flags:
+
+help:
+Manage the addresses that receive mail
+
+Usage:
+  mailvault addr [flags]
+  mailvault addr [command]
+
+Aliases:
+  addr, address, addresses
+
+Available Commands:
+  add         Create an alias, or a catch-all when written as @domain
+  list        List your addresses
+  rm          Remove an address
+  set         Change an address's destinations, endpoints, inbox, or enable state
+  show        Show one address, by address or id
+
+Flags:
+  -h, --help   help for addr
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+Use "mailvault addr [command] --help" for more information about a command.
+
+==== mailvault addr add
+aliases: 
+flags:
+  --endpoint stringArray default="[]"
+  --inbox string default=""
+  --to stringArray default="[]"
+help:
+Create an address.
+
+Write it as you would send to it: hi@example.com for an alias, or @example.com for the domain's catch-all, which takes every local part no alias claims.
+
+An address needs somewhere to go: --to, --endpoint, --inbox, or a combination. --to and --endpoint may be repeated and each value may be a comma-separated list; --endpoint takes a name or id from mailvault endpoint add, and --inbox the name or id of one inbox from mailvault inbox add.
+
+A catch-all delivers to endpoints and inboxes only: it accepts every local part anyone tries, so it takes --endpoint or --inbox and never --to.
+
+Usage:
+  mailvault addr add <alias@domain|@domain> [flags]
+
+Flags:
+      --endpoint stringArray   attach this endpoint, by name or id; repeatable, or comma-separated
+  -h, --help                   help for add
+      --inbox string           store mail in this inbox, by name or id
+      --to stringArray         destination address; repeatable, or comma-separated
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault addr list
+aliases: 
+flags:
+  --domain string default=""
+help:
+List your addresses
+
+Usage:
+  mailvault addr list [flags]
+
+Flags:
+      --domain string   only addresses on this domain, by name or id
+  -h, --help            help for list
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault addr rm
+aliases: remove, delete
+flags:
+  --force bool default="false"
+help:
+Remove an address
+
+Usage:
+  mailvault addr rm <alias@domain|@domain> [flags]
+
+Aliases:
+  rm, remove, delete
+
+Flags:
+      --force   do not ask for confirmation
+  -h, --help    help for rm
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault addr set
+aliases: 
+flags:
+  --disable bool default="false"
+  --enable bool default="false"
+  --endpoint stringArray default="[]"
+  --inbox string default=""
+  --no-inbox bool default="false"
+  --to stringArray default="[]"
+help:
+Change an address.
+
+Anything not named is preserved: --to alone leaves the endpoints, inbox and enable state alone, and likewise for --endpoint, --inbox/--no-inbox and --enable/--disable. The local part cannot be changed, because that would silently repoint an address people already write to.
+
+If the address is changed by someone else while this command runs, nothing is written and it exits 5: run it again.
+
+Usage:
+  mailvault addr set <alias@domain|@domain> [flags]
+
+Flags:
+      --disable                stop accepting mail to this address
+      --enable                 start accepting mail to this address
+      --endpoint stringArray   replace the attached endpoints, by name or id; repeatable, or comma-separated
+  -h, --help                   help for set
+      --inbox string           store mail in this inbox, by name or id
+      --no-inbox               stop storing mail in an inbox
+      --to stringArray         replace the destinations; repeatable, or comma-separated
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault addr show
+aliases: 
+flags:
+
+help:
+Show one address, by address or id
+
+Usage:
+  mailvault addr show <alias@domain|@domain> [flags]
+
+Flags:
+  -h, --help   help for show
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault domain
+aliases: domains
+flags:
+
+help:
+Claim and verify the domains you receive mail for
+
+Usage:
+  mailvault domain [flags]
+  mailvault domain [command]
+
+Aliases:
+  domain, domains
+
+Available Commands:
+  add         Claim a domain and print the TXT record that proves it is yours
+  list        List the domains on your account
+  rm          Remove a domain and every address on it
+  show        Show one domain, by name or id
+  verify      Check the domain's TXT record and mark it verified
+
+Flags:
+  -h, --help   help for domain
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+Use "mailvault domain [command] --help" for more information about a command.
+
+==== mailvault domain add
+aliases: 
+flags:
+
+help:
+Claim a domain and print the TXT record that proves it is yours
+
+Usage:
+  mailvault domain add <domain> [flags]
+
+Flags:
+  -h, --help   help for add
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault domain list
+aliases: 
+flags:
+
+help:
+List the domains on your account
+
+Usage:
+  mailvault domain list [flags]
+
+Flags:
+  -h, --help   help for list
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault domain rm
+aliases: remove, delete
+flags:
+  --force bool default="false"
+help:
+Remove a domain and every address on it
+
+Usage:
+  mailvault domain rm <domain> [flags]
+
+Aliases:
+  rm, remove, delete
+
+Flags:
+      --force   do not ask for confirmation
+  -h, --help    help for rm
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault domain show
+aliases: 
+flags:
+
+help:
+Show one domain, by name or id
+
+Usage:
+  mailvault domain show <domain> [flags]
+
+Flags:
+  -h, --help   help for show
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault domain verify
+aliases: 
+flags:
+
+help:
+Check the verification TXT record and mark the domain verified.
+
+Exit code 8 means the record was not found — DNS may not have propagated yet, so retrying later is reasonable. Exit code 7 means the lookup itself failed.
+
+Usage:
+  mailvault domain verify <domain> [flags]
+
+Flags:
+  -h, --help   help for verify
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault endpoint
+aliases: endpoints
+flags:
+
+help:
+Manage the HTTP endpoints mail can be posted to
+
+Usage:
+  mailvault endpoint [flags]
+  mailvault endpoint [command]
+
+Aliases:
+  endpoint, endpoints
+
+Available Commands:
+  add         Create an endpoint and attempt to verify it
+  list        List your endpoints
+  rm          Delete an endpoint
+  show        Show one endpoint
+  update      Change an endpoint's url, key, or format
+  verify      Re-run the verification handshake
+
+Flags:
+  -h, --help   help for endpoint
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+Use "mailvault endpoint [command] --help" for more information about a command.
+
+==== mailvault endpoint add
+aliases: 
+flags:
+  --format string default="json"
+  --key string default=""
+  --no-encrypt bool default="false"
+  --url string default="" required
+help:
+Create an HTTP endpoint that mail can be delivered to, and immediately attempt its verification handshake.
+
+The payload is encrypted to --key, an age public key, before it leaves the server. Pass --no-encrypt only if the receiver cannot hold a key: the payload is then sent in the clear, signed but readable by anything that can see the request.
+
+A handshake failure does not fail this command: the endpoint is stored pending, and this prints what it must answer. Retry with: mailvault endpoint verify <name>.
+
+Usage:
+  mailvault endpoint add <name> [flags]
+
+Flags:
+      --format string   payload format: json or raw (default "json")
+  -h, --help            help for add
+      --key string      the endpoint's age public key (age1...)
+      --no-encrypt      send the payload unencrypted (signed only)
+      --url string      the https URL mail is posted to (required)
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault endpoint list
+aliases: 
+flags:
+
+help:
+List your endpoints
+
+Usage:
+  mailvault endpoint list [flags]
+
+Flags:
+  -h, --help   help for list
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault endpoint rm
+aliases: remove, delete
+flags:
+  --force bool default="false"
+help:
+Delete an endpoint and detach it from every address it is attached to.
+
+Usage:
+  mailvault endpoint rm <name|id> [flags]
+
+Aliases:
+  rm, remove, delete
+
+Flags:
+      --force   do not ask for confirmation
+  -h, --help    help for rm
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault endpoint show
+aliases: 
+flags:
+
+help:
+Show one endpoint
+
+Usage:
+  mailvault endpoint show <name|id> [flags]
+
+Flags:
+  -h, --help   help for show
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault endpoint update
+aliases: 
+flags:
+  --format string default=""
+  --key string default=""
+  --no-encrypt bool default="false"
+  --url string default=""
+help:
+Change an endpoint's configuration. Anything not named is preserved, the same way mailvault addr set works.
+
+Changing --url resets verification: the handshake is re-run against the new address, and the endpoint goes back to pending until it answers.
+
+--key and --no-encrypt are mutually exclusive; pass one to change the encryption setting, or neither to leave it as it is.
+
+If the endpoint is changed by someone else while this command runs, nothing is written and it exits 5: run it again.
+
+Usage:
+  mailvault endpoint update <name|id> [flags]
+
+Flags:
+      --format string   payload format: json or raw
+  -h, --help            help for update
+      --key string      the endpoint's age public key (age1...)
+      --no-encrypt      send the payload unencrypted (signed only)
+      --url string      the https URL mail is posted to
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault endpoint verify
+aliases: 
+flags:
+
+help:
+Re-run the verification handshake against the endpoint's own URL.
+
+A failed handshake is reported as an error naming what went wrong - unreachable, wrong status, or a reply that did not echo the challenge token - and exits 10; with --output json the error is endpoint_not_verified. The endpoint stays pending.
+
+Usage:
+  mailvault endpoint verify <name|id> [flags]
+
+Flags:
+  -h, --help   help for verify
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault inbox
+aliases: inboxes
+flags:
+
+help:
+Manage inboxes, which store mail encrypted to a key only you hold
+
+Usage:
+  mailvault inbox [flags]
+  mailvault inbox [command]
+
+Aliases:
+  inbox, inboxes
+
+Available Commands:
+  add         Create an inbox and its key
+  cursor      Print the sequence number of the newest message
+  drop        Delete one message
+  list        List your inboxes
+  messages    List the messages in an inbox
+  read        Decrypt and print one message
+  rm          Delete an inbox and its mail
+  show        Show one inbox
+  wait        Wait for a message, then decrypt and print it
+
+Flags:
+  -h, --help   help for inbox
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+Use "mailvault inbox [command] --help" for more information about a command.
+
+==== mailvault inbox add
+aliases: 
+flags:
+  --recipient string default=""
+help:
+Create an inbox. Mail stored in it is encrypted to a key only you hold; we cannot decrypt what we store.
+
+The key is generated on this machine and written to inboxes/<name>.key beside the config file; only its public half is sent. If that file already exists it is used as it is. Back it up: without it the mail in the inbox cannot be read by anyone.
+
+--recipient registers an age public key made elsewhere, and writes no file.
+
+Attach an address to the inbox with: mailvault addr add @example.com --inbox <name>.
+
+Usage:
+  mailvault inbox add <name> [flags]
+
+Flags:
+  -h, --help               help for add
+      --recipient string   use this age public key (age1...) instead of generating one
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault inbox cursor
+aliases: 
+flags:
+
+help:
+Print the highest sequence number the inbox has given out, 0 for a new inbox. Record it before causing mail to be sent, then pass it as --since to see only what arrived afterwards.
+
+Usage:
+  mailvault inbox cursor <name|id> [flags]
+
+Flags:
+  -h, --help   help for cursor
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault inbox drop
+aliases: 
+flags:
+
+help:
+Delete one message
+
+Usage:
+  mailvault inbox drop <name|id> <seq> [flags]
+
+Flags:
+  -h, --help   help for drop
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault inbox list
+aliases: 
+flags:
+
+help:
+List your inboxes
+
+Usage:
+  mailvault inbox list [flags]
+
+Flags:
+  -h, --help   help for list
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault inbox messages
+aliases: 
+flags:
+  --limit int default="0"
+  --since int64 default="0"
+  --to string default=""
+help:
+List the messages in an inbox, oldest first: sequence number, recipient, time and size. It needs no key, because nothing is decrypted.
+
+Usage:
+  mailvault inbox messages <name|id> [flags]
+
+Flags:
+  -h, --help        help for messages
+      --limit int   at most this many messages (default: the server's)
+      --since int   only messages after this sequence number
+      --to string   only messages received for this address
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault inbox read
+aliases: 
+flags:
+  --identity string default=""
+help:
+Fetch one message, decrypt it on this machine and print it. With --output json it is the whole decrypted payload, with the message's seq and the inbox's name added.
+
+Usage:
+  mailvault inbox read <name|id> <seq> [flags]
+
+Flags:
+  -h, --help              help for read
+      --identity string   read the inbox's secret key from this file (default: MAILVAULT_INBOX_IDENTITY, then the key file beside the config file)
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault inbox rm
+aliases: remove, delete
+flags:
+  --force bool default="false"
+help:
+Delete an inbox and the mail stored in it, and detach it from every address. The local key file is left in place.
+
+Usage:
+  mailvault inbox rm <name|id> [flags]
+
+Aliases:
+  rm, remove, delete
+
+Flags:
+      --force   do not ask for confirmation
+  -h, --help    help for rm
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault inbox show
+aliases: 
+flags:
+
+help:
+Show one inbox
+
+Usage:
+  mailvault inbox show <name|id> [flags]
+
+Flags:
+  -h, --help   help for show
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault inbox wait
+aliases: 
+flags:
+  --consume bool default="false"
+  --identity string default=""
+  --since int64 default="0"
+  --to string default=""
+  --wait duration default="2m0s"
+help:
+Print the first message after --since, waiting up to --wait for one to arrive. The output is that of inbox read. If nothing arrives the exit code is 9.
+
+Take --since from mailvault inbox cursor before causing mail to be sent, or use --consume to delete each message once it is printed.
+
+Usage:
+  mailvault inbox wait <name|id> [flags]
+
+Flags:
+      --consume           delete the message once it is printed
+  -h, --help              help for wait
+      --identity string   read the inbox's secret key from this file (default: MAILVAULT_INBOX_IDENTITY, then the key file beside the config file)
+      --since int         only a message after this sequence number
+      --to string         only a message received for this address
+      --wait duration     how long to wait in all; 0 checks once (default 2m0s)
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault keys
+aliases: 
+flags:
+
+help:
+Manage the API keys on your account
+
+Usage:
+  mailvault keys [flags]
+  mailvault keys [command]
+
+Available Commands:
+  list        List your keys
+  new         Mint an additional API key
+  revoke      Revoke one of your keys, including the one in use
+
+Flags:
+  -h, --help   help for keys
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+Use "mailvault keys [command] --help" for more information about a command.
+
+==== mailvault keys list
+aliases: 
+flags:
+
+help:
+List your keys
+
+Usage:
+  mailvault keys list [flags]
+
+Flags:
+  -h, --help   help for list
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault keys new
+aliases: 
+flags:
+
+help:
+Mint an additional API key
+
+Usage:
+  mailvault keys new <name> [flags]
+
+Flags:
+  -h, --help   help for new
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault keys revoke
+aliases: 
+flags:
+
+help:
+Revoke a key by id, as shown by: mailvault keys list
+
+Keys are addressed by id rather than name because names are not unique.
+
+Usage:
+  mailvault keys revoke <key-id> [flags]
+
+Flags:
+  -h, --help   help for revoke
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault login
+aliases: 
+flags:
+  --api-key string default=""
+help:
+Store an API key so later commands need no flags.
+
+The key is checked against the server before it is written, so a typo fails here rather than on your next command. With no --api-key the key is read from the terminal without echoing, or from stdin when piped.
+
+Usage:
+  mailvault login [flags]
+
+Flags:
+      --api-key string   the API key to store; read from stdin or the terminal if omitted
+  -h, --help             help for login
+
+Global Flags:
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault logout
+aliases: 
+flags:
+
+help:
+Remove the stored API key.
+
+This deletes the local copy only. The key remains valid on the server until it is revoked with: mailvault keys revoke <id>
+
+Usage:
+  mailvault logout [flags]
+
+Flags:
+  -h, --help   help for logout
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault register
+aliases: 
+flags:
+  --email string default=""
+  --token string default=""
+help:
+Create an account and store the API key it returns.
+
+A server may require a registration token, which its operator issues; pass it with --token.
+
+Usage:
+  mailvault register [flags]
+
+Flags:
+      --email string   email address for the new account
+  -h, --help           help for register
+      --token string   registration token, if this server requires one
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault version
+aliases: 
+flags:
+
+help:
+Print the version of this binary
+
+Usage:
+  mailvault version [flags]
+
+Flags:
+  -h, --help   help for version
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
+==== mailvault whoami
+aliases: 
+flags:
+
+help:
+Show the account the stored key belongs to
+
+Usage:
+  mailvault whoami [flags]
+
+Flags:
+  -h, --help   help for whoami
+
+Global Flags:
+      --api-key string     API key to authenticate with (env MAILVAULT_API_KEY)
+      --api-url string     base URL of the MailVault API (env MAILVAULT_API_URL)
+      --config string      path to the config file (env MAILVAULT_CONFIG)
+      --insecure           allow plain http to a remote host (env MAILVAULT_INSECURE)
+      --output string      output format: text or json (env MAILVAULT_OUTPUT)
+      --timeout duration   timeout for each API request (default 30s)
+
