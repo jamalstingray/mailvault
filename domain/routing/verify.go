@@ -16,75 +16,175 @@ func TXTName(domain string) string { return "_mailvault." + domain }
 // TXTValue is the exact TXT record value VerifyDomain looks for.
 func TXTValue(token string) string { return "mailvault-verify=" + token }
 
-// VerifyDomain looks up the domain's verification TXT record and updates
-// its status accordingly.
+// lookupRecords returns the values published at name's verification record.
+// A name with no such record is an empty answer, not an error. Any other
+// failure (a resolver outage, a timeout) is ErrDNSUnavailable, which every
+// caller treats as no answer at all: a flaky resolver must never look like a
+// record that was taken down.
+func (uc *UseCase) lookupRecords(ctx context.Context, name, domainID string) ([]string, error) {
+	recs, err := uc.dns.LookupTXT(ctx, TXTName(name))
+	if err != nil {
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+			return nil, nil
+		}
+		// Deliberately omits the error itself: *net.DNSError carries the
+		// looked-up name, which encodes the domain being verified.
+		uc.log.WarnContext(ctx, "domain verification: dns lookup unavailable", "domain_id", domainID)
+		return nil, fmt.Errorf("%w: dns lookup failed", ErrDNSUnavailable)
+	}
+	return recs, nil
+}
+
+// published reports whether token's record is among recs.
+func published(recs []string, token string) bool {
+	want := TXTValue(token)
+	for _, r := range recs {
+		if strings.TrimSpace(r) == want {
+			return true
+		}
+	}
+	return false
+}
+
+// VerifyDomain looks up the domain's verification TXT record and acts on
+// what it finds. A DNS failure that is not "no such record" changes nothing
+// and returns ErrDNSUnavailable.
 //
-// A DNS error that isn't "no such record" (a resolver outage, a timeout)
-// leaves the domain's status untouched and returns ErrDNSUnavailable: a
-// transient DNS failure must not be indistinguishable from a domain that
-// genuinely failed verification, or a flaky resolver would revoke a
-// previously verified domain. Anything else — no record found, or none of
-// the records match — sets the status to StatusFailed and returns
-// ErrVerificationFailed. A prior StatusVerified domain can move back to
-// StatusFailed this way: re-verification is not one-directional.
+// For a claim that does not hold the domain:
+//
+//   - its record is not published: StatusFailed, ErrVerificationFailed (a
+//     StatusSuperseded claim keeps that status: see markRefused);
+//   - published, and nobody holds the domain: StatusVerified;
+//   - published, and so is the holder's: StatusFailed, ErrDomainTaken. DNS
+//     vouches for both, and the holder keeps what it has;
+//   - published, and the holder's is gone: a contest. The claim waits as
+//     StatusPending and the answer is a *ContestedError naming when the
+//     contest can be settled. Verifying again from then on, with the two
+//     records as they were, makes this claim the holder and the other one
+//     StatusSuperseded.
+//
+// For the claim that holds the domain, the call only records whether its
+// record is still there. A missing record takes nothing away: people remove
+// it once the domain works, and losing the domain for that would stop their
+// mail without anyone else having asked for it. Finding the record ends a
+// contest.
 func (uc *UseCase) VerifyDomain(ctx context.Context, userID, id string) (Domain, error) {
 	d, err := uc.repo.GetDomain(ctx, userID, id)
 	if err != nil {
 		return Domain{}, err
 	}
 
-	recs, err := uc.dns.LookupTXT(ctx, TXTName(d.Name))
+	recs, err := uc.lookupRecords(ctx, d.Name, id)
 	if err != nil {
-		var dnsErr *net.DNSError
-		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
-			recs = nil
-		} else {
-			// Deliberately omits the error itself: *net.DNSError carries the
-			// looked-up name, which encodes the domain being verified.
-			uc.log.WarnContext(ctx, "domain verification: dns lookup unavailable",
-				"domain_id", id)
-			return Domain{}, fmt.Errorf("%w: dns lookup failed", ErrDNSUnavailable)
+		return Domain{}, err
+	}
+	mine := published(recs, d.VerificationToken)
+	now := uc.now()
+
+	if d.Status == StatusVerified {
+		if err := uc.repo.RecordTXTCheck(ctx, id, mine, now); err != nil {
+			return Domain{}, err
 		}
+		if !mine {
+			uc.log.InfoContext(ctx, "verified domain: record not found, claim kept", "domain_id", id)
+		}
+		return uc.repo.GetDomain(ctx, userID, id)
 	}
 
-	want := TXTValue(d.VerificationToken)
-	matched := false
-	for _, r := range recs {
-		if strings.TrimSpace(r) == want {
-			matched = true
-			break
-		}
-	}
-
-	if !matched {
-		if err := uc.repo.SetDomainStatus(ctx, id, StatusFailed, nil); err != nil {
+	if !mine {
+		if err := uc.markRefused(ctx, d); err != nil {
 			return Domain{}, err
 		}
 		uc.log.InfoContext(ctx, "domain verification failed", "domain_id", id)
 		return Domain{}, ErrVerificationFailed
 	}
 
-	now := time.Now()
-	if err := uc.repo.SetDomainStatus(ctx, id, StatusVerified, &now); err != nil {
-		// Another account already holds the verified claim on this name
-		// (idx_domains_one_verified). The TXT record matched, so this is not
-		// a verification failure in the DNS sense — but the row must not be
-		// left pending either, or the caller would keep retrying a claim that
-		// can never be granted while the other one stands. Recording it as
-		// failed says what is true: this claim routes no mail. A failure to
-		// write even that is returned as-is rather than masked, so a database
-		// fault never looks like a squatting conflict.
+	holder, err := uc.repo.VerifiedDomain(ctx, d.Name)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return uc.takeFreeDomain(ctx, d, now)
+	case err != nil:
+		return Domain{}, err
+	}
+
+	if published(recs, holder.VerificationToken) {
+		// Seeing the holder's record is an answer about it like any other,
+		// and it ends a contest whoever asked.
+		if err := uc.repo.RecordTXTCheck(ctx, holder.ID, true, now); err != nil {
+			return Domain{}, err
+		}
+		return Domain{}, uc.refuseTaken(ctx, d)
+	}
+
+	if holder.ContestedUntil == nil || now.Before(*holder.ContestedUntil) {
+		until, err := uc.repo.OpenContest(ctx, holder.ID, now.Add(uc.contestWindow), now)
+		if err != nil {
+			return Domain{}, err
+		}
+		// Waiting, not refused: the record matched.
+		if err := uc.repo.SetDomainStatus(ctx, id, StatusPending, nil); err != nil {
+			return Domain{}, err
+		}
+		if holder.ContestedUntil == nil {
+			uc.log.WarnContext(ctx, "domain contested: a second account proved its record and the holder's is gone",
+				"domain_id", holder.ID, "claimant_domain_id", id, "until", until)
+		}
+		return Domain{}, &ContestedError{Until: until}
+	}
+
+	if err := uc.repo.SupersedeDomain(ctx, holder.ID, id, now); err != nil {
 		if errors.Is(err, ErrDomainTaken) {
-			if setErr := uc.repo.SetDomainStatus(ctx, id, StatusFailed, nil); setErr != nil {
-				return Domain{}, setErr
-			}
-			uc.log.WarnContext(ctx, "domain verification refused: already verified by another account",
-				"domain_id", id)
-			return Domain{}, ErrDomainTaken
+			return Domain{}, uc.refuseTaken(ctx, d)
 		}
 		return Domain{}, err
 	}
-	uc.log.InfoContext(ctx, "domain verified", "domain_id", id)
-
+	uc.log.WarnContext(ctx, "domain changed hands: the contest ended with the holder's record still gone",
+		"domain_id", id, "superseded_domain_id", holder.ID)
 	return uc.repo.GetDomain(ctx, userID, id)
+}
+
+// takeFreeDomain verifies a claim on a domain nobody holds.
+func (uc *UseCase) takeFreeDomain(ctx context.Context, d Domain, now time.Time) (Domain, error) {
+	if err := uc.repo.SetDomainStatus(ctx, d.ID, StatusVerified, &now); err != nil {
+		// Another account took the verified claim on this name between the
+		// look and the write (idx_domains_one_verified).
+		if errors.Is(err, ErrDomainTaken) {
+			return Domain{}, uc.refuseTaken(ctx, d)
+		}
+		return Domain{}, err
+	}
+	if err := uc.repo.RecordTXTCheck(ctx, d.ID, true, now); err != nil {
+		return Domain{}, err
+	}
+	uc.log.InfoContext(ctx, "domain verified", "domain_id", d.ID)
+	return uc.repo.GetDomain(ctx, d.UserID, d.ID)
+}
+
+// refuseTaken records a claim that lost to the holder and returns
+// ErrDomainTaken.
+//
+// The TXT record matched, so this is not a verification failure in the DNS
+// sense. But the row must not be left pending either, or the caller would
+// keep retrying a claim that cannot be granted while the other one stands.
+// Recording it as failed says what is true: this claim routes no mail. A
+// failure to write even that is returned as-is rather than masked, so a
+// database fault never looks like a squatting conflict.
+func (uc *UseCase) refuseTaken(ctx context.Context, d Domain) error {
+	if err := uc.markRefused(ctx, d); err != nil {
+		return err
+	}
+	uc.log.WarnContext(ctx, "domain verification refused: already verified by another account", "domain_id", d.ID)
+	return ErrDomainTaken
+}
+
+// markRefused records that a claim was looked at and does not hold its
+// domain. That is StatusFailed, except for a claim that is StatusSuperseded:
+// it routes no mail either way, and "superseded" is what tells its account
+// why. It stops being that when the claim contests the domain in its turn.
+func (uc *UseCase) markRefused(ctx context.Context, d Domain) error {
+	if d.Status == StatusSuperseded {
+		return nil
+	}
+	return uc.repo.SetDomainStatus(ctx, d.ID, StatusFailed, nil)
 }

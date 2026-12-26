@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/mailvault/mailvault/domain/routing"
 	"github.com/stretchr/testify/assert"
@@ -318,4 +319,57 @@ func TestAddresses_EndpointIDsRoundTrip(t *testing.T) {
 	})
 	require.Equal(t, http.StatusOK, status)
 	assert.Equal(t, []any{"ep-3"}, updated["endpoint_ids"])
+}
+
+// A claim whose record is published while the holder's is gone opens a
+// contest, and the answer has to say two things a plain conflict does not:
+// that the claim is not refused, and when to verify again.
+func TestDomains_VerifyOfAContestedDomainSaysWhenToComeBack(t *testing.T) {
+	ts := newTestServer(t, Config{})
+	key := ts.registerUser(t, "a@b.test")
+	id := ts.addDomain(t, key, "example.com")
+
+	until := time.Date(2027, 1, 13, 9, 0, 0, 0, time.FixedZone("BRT", -3*3600))
+	ts.routing.setVerifyErr(&routing.ContestedError{Until: until})
+	t.Cleanup(func() { ts.routing.setVerifyErr(nil) })
+
+	status, body := ts.do(t, http.MethodPost, "/v1/domains/"+id+"/verify", key, nil)
+	require.Equal(t, http.StatusConflict, status)
+	assert.Equal(t, "domain_contested", body["error"])
+	assert.Contains(t, body["message"], "2027-01-13T12:00:00Z", "the time, in UTC")
+	assert.NotContains(t, body["message"], "routing:", "never the error's own text")
+}
+
+// What the holder of a domain is shown about its record: since when it has
+// been missing, and until when the claim is contested. Both are null in the
+// ordinary case, and present as keys either way.
+func TestDomains_ShowWhatIsKnownAboutTheHoldersRecord(t *testing.T) {
+	ts := newTestServer(t, Config{})
+	key := ts.registerUser(t, "a@b.test")
+	id := ts.addDomain(t, key, "example.com")
+
+	status, body := ts.do(t, http.MethodGet, "/v1/domains/"+id, key, nil)
+	require.Equal(t, http.StatusOK, status)
+	for _, field := range []string{"txt_missing_since", "contested_until"} {
+		value, present := body[field]
+		assert.True(t, present, field)
+		assert.Nil(t, value, field)
+	}
+
+	missing := time.Date(2027, 1, 10, 9, 0, 0, 0, time.UTC)
+	until := missing.Add(72 * time.Hour)
+	ts.routing.mu.Lock()
+	d := ts.routing.domains[id]
+	d.Status, d.TXTMissingSince, d.ContestedUntil = routing.StatusVerified, &missing, &until
+	ts.routing.domains[id] = d
+	ts.routing.mu.Unlock()
+
+	status, body = ts.do(t, http.MethodGet, "/v1/domains/"+id, key, nil)
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, "2027-01-10T09:00:00Z", body["txt_missing_since"])
+	assert.Equal(t, "2027-01-13T09:00:00Z", body["contested_until"])
+
+	status, all := ts.doList(t, http.MethodGet, "/v1/domains", key, nil)
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, "2027-01-13T09:00:00Z", all[0]["contested_until"])
 }

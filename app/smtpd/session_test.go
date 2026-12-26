@@ -169,6 +169,27 @@ func TestSessionMapsResolutionFailuresToDistinctReplies(t *testing.T) {
 	}
 }
 
+// While who holds a domain is being settled its mail is delivered to nobody,
+// and it must not be lost either: the sender is told to try again, with a
+// code of its own so that a postmaster reading the queue can tell this from
+// a fault on our side.
+func TestSessionAsksTheSenderToRetryWhileADomainIsContested(t *testing.T) {
+	addr := startServer(t, testConfig(), &resolveErrDeliverer{err: forward.ErrDomainContested})
+
+	c, err := smtp.Dial(addr)
+	require.NoError(t, err)
+	defer func() { _ = c.Close() }()
+	require.NoError(t, c.Hello("client.test"))
+	require.NoError(t, c.Mail("sender@remote.test", nil))
+
+	err = c.Rcpt("someone@example.com", nil)
+
+	var reply *smtp.SMTPError
+	require.ErrorAs(t, err, &reply)
+	assert.Equal(t, 451, reply.Code)
+	assert.Equal(t, smtp.EnhancedCode{4, 7, 1}, reply.EnhancedCode)
+}
+
 func TestSessionMapsDeliveryFailuresToReplyCodes(t *testing.T) {
 	// A forwarding failure that can never succeed on retry must bounce now
 	// (554); everything else must ask the sender to try again (451). Getting
@@ -446,6 +467,7 @@ func TestRejectReasonCoversEverySentinel(t *testing.T) {
 		{forward.ErrRecipientNotFound, "recipient_not_found"},
 		{forward.ErrDomainNotFound, "domain_not_found"},
 		{forward.ErrDomainNotVerified, "domain_not_verified"},
+		{forward.ErrDomainContested, "domain_contested"},
 		{fmt.Errorf("%w: %q", forward.ErrInvalidAddress, "no-at-sign"), "invalid_address"},
 		{errors.New("connection refused"), "internal"},
 	} {

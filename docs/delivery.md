@@ -20,6 +20,7 @@ At `RCPT TO`, before any of the message is sent:
 | `250` | The address exists, or a catch-all covers it, and it has somewhere to deliver to. | It is part of the transaction. |
 | `550` | No such address, a domain this server does not serve or that is not verified, or an address that cannot be read. | Refused for good. The others are unaffected. |
 | `451` | The address exists but has nowhere to deliver to right now (none of its endpoints is verified, and it has no destination and no inbox), or the server could not look it up. | The sender retries this recipient alone. The others are unaffected. |
+| `451` (`4.7.1`) | The domain is contested: another account has proved its TXT record and the holder's is missing ([domains.md](domains.md) §3). | Every recipient on that domain is deferred until the contest is settled. The others are unaffected. |
 | `452` | The transaction already has `SMTP_MAX_RECIPIENTS` recipients (50 unless set). | The sender is expected to send it in another transaction. |
 
 A recipient named twice is delivered to once, and so are two addresses that

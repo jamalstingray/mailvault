@@ -161,6 +161,7 @@ func TestResolve_SentinelMapping(t *testing.T) {
 	}{
 		{"domain not found", "domain_not_found", forward.ErrDomainNotFound},
 		{"domain not verified", "domain_not_verified", forward.ErrDomainNotVerified},
+		{"domain contested", "domain_contested", forward.ErrDomainContested},
 		{"recipient not found", "recipient_not_found", forward.ErrRecipientNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

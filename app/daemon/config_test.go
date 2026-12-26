@@ -276,6 +276,66 @@ func TestConfig_InboxValidation(t *testing.T) {
 	}
 }
 
+func TestConfig_DomainContestDefaults(t *testing.T) {
+	var cfg Config
+	require.NoError(t, cfg.Load("TESTMVDOMAIN"))
+
+	assert.Equal(t, 24*time.Hour, cfg.DomainRecheckInterval)
+	assert.Equal(t, 72*time.Hour, cfg.DomainContestWindow)
+}
+
+// Zero is not "off" for either: a zero interval would look every verified
+// domain up on every run of the job, and a zero window would hand a domain
+// over in the same request that contested it, with no time for its holder
+// to answer.
+func TestConfig_DomainContestValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		role    string
+		mutate  func(*Config)
+		wantVar string // "" means valid
+	}{
+		{"interval zero", roleAll, func(c *Config) { c.DomainRecheckInterval = 0 }, "DOMAIN_RECHECK_INTERVAL"},
+		{"interval negative", roleAPI, func(c *Config) { c.DomainRecheckInterval = -time.Hour }, "DOMAIN_RECHECK_INTERVAL"},
+		{"window zero", roleAll, func(c *Config) { c.DomainContestWindow = 0 }, "DOMAIN_CONTEST_WINDOW"},
+		{"window negative", roleAPI, func(c *Config) { c.DomainContestWindow = -time.Hour }, "DOMAIN_CONTEST_WINDOW"},
+		{"a short window is the operator's call", roleAll, func(c *Config) { c.DomainContestWindow = time.Minute }, ""},
+		// The smtp role verifies no domain and runs no job.
+		{"smtp does not judge the interval", roleSMTP, func(c *Config) { c.DomainRecheckInterval = 0 }, ""},
+		{"smtp does not judge the window", roleSMTP, func(c *Config) { c.DomainContestWindow = 0 }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := validConfigFor(t, tc.role)
+			tc.mutate(&cfg)
+
+			err := cfg.Validate()
+
+			if tc.wantVar == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantVar)
+		})
+	}
+}
+
+// The job has to run often enough for neither setting to be overshot by more
+// than itself, and often enough by default that mail held for a contest is
+// released soon after it ends.
+func TestDomainRecheckEvery(t *testing.T) {
+	for _, tc := range []struct {
+		interval, window, want time.Duration
+	}{
+		{24 * time.Hour, 72 * time.Hour, 10 * time.Minute},
+		{time.Minute, 72 * time.Hour, time.Minute},
+		{24 * time.Hour, 5 * time.Second, 5 * time.Second},
+	} {
+		cfg := Config{DomainRecheckInterval: tc.interval, DomainContestWindow: tc.window}
+		assert.Equal(t, tc.want, cfg.domainRecheckEvery(), "interval %s, window %s", tc.interval, tc.window)
+	}
+}
+
 func TestInboxConfigProjectionCarriesEverySetting(t *testing.T) {
 	cfg := Config{
 		InboxMaxMessageBytes: 1, InboxMaxMessages: 2, InboxMaxBytes: 3,

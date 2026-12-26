@@ -20,6 +20,14 @@ const (
 	CodeInternal           = "internal"
 	CodeTooManyRequests    = "too_many_requests"
 
+	// CodeDomainContested is VerifyDomain finding the caller's record while
+	// another account holds the domain and that account's record is gone.
+	// The claim is neither verified nor refused: Error.Message says from
+	// when verifying again settles it, and the record has to stay published
+	// until then. It is not CodeConflict, which here means the holder's
+	// record is in place and there is nothing to wait for.
+	CodeDomainContested = "domain_contested"
+
 	// CodeLastKey is RevokeKey refusing to revoke the account's only
 	// remaining key, which would leave nobody able to sign in to it. It is
 	// not CodeConflict, so that it can be told from every other refusal

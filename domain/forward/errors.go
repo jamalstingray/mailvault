@@ -6,6 +6,11 @@ var (
 	ErrInvalidAddress    = errors.New("forward: invalid recipient address")
 	ErrDomainNotFound    = errors.New("forward: domain not configured")
 	ErrDomainNotVerified = errors.New("forward: domain not verified")
+	// ErrDomainContested: the domain is verified, but another account has
+	// proved its own record while the holder's is gone, and who holds the
+	// domain is not settled yet. Until it is, mail for it is delivered to
+	// nobody: the sender is asked to try again.
+	ErrDomainContested = errors.New("forward: domain is contested")
 	// ErrRecipientNotFound covers an unknown local part with no catch-all AND
 	// a disabled alias: the SMTP reply must not distinguish the two.
 	ErrRecipientNotFound = errors.New("forward: recipient not found")

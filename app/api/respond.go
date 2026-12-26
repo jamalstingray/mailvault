@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/mailvault/mailvault/domain/account"
 	"github.com/mailvault/mailvault/domain/endpoint"
@@ -27,6 +28,14 @@ const (
 	codeTooManyRequests    = "too_many_requests"
 	codeTooLarge           = "too_large"
 	codeInboxFull          = "inbox_full"
+
+	// codeDomainContested is answered in two places. To POST
+	// /v1/domains/{id}/verify it means the caller's record is published
+	// and the holder's is gone, but the domain does not change hands until
+	// the time in the message. To the internal resolve route it means the
+	// domain's mail is held meanwhile. An smtp role built before the code
+	// existed reads it as a failure to resolve and defers too.
+	codeDomainContested = "domain_contested"
 
 	// codeLastKey is its own code, not codeConflict: a client has to be able
 	// to tell "this would lock the account" from any other 409 before it
@@ -76,6 +85,7 @@ const (
 	msgDomainNotFound     = "the domain is not configured on this host"
 	msgDomainNotVerified  = "the domain is not verified"
 	msgRecipientNotFound  = "the recipient does not exist"
+	msgDomainContested    = "who holds the domain is being settled: its mail is held"
 	msgCapabilityRequired = "the recipient has an inbox, which this caller did not declare it can deposit into"
 )
 
@@ -157,6 +167,8 @@ func mapError(err error) (status int, code, msg string) {
 		return http.StatusConflict, codeConflict, "the address was changed since it was read: read it again and retry"
 	case errors.Is(err, routing.ErrVerificationFailed):
 		return http.StatusUnprocessableEntity, codeVerificationFailed, "the verification TXT record was not found"
+	case errors.Is(err, routing.ErrDomainContested):
+		return http.StatusConflict, codeDomainContested, contestedMessage(err)
 	case errors.Is(err, routing.ErrDNSUnavailable):
 		return http.StatusServiceUnavailable, codeDNSUnavailable, "dns lookup is temporarily unavailable, try again shortly"
 
@@ -218,4 +230,17 @@ func mapError(err error) (status int, code, msg string) {
 	default:
 		return http.StatusInternalServerError, codeInternal, msgInternal
 	}
+}
+
+// contestedMessage says what a caller whose claim opened or met a contest
+// needs to do next, and when. The time is the only part taken from the error,
+// and it is one the caller is entitled to: it is their own claim's contest.
+func contestedMessage(err error) string {
+	const what = "your TXT record was found, but another account holds this domain and its record is missing"
+	var contested *routing.ContestedError
+	if !errors.As(err, &contested) {
+		return what + ": verify again later"
+	}
+	return fmt.Sprintf("%s: keep your record published and verify again after %s; if theirs is still missing then, the domain becomes yours",
+		what, contested.Until.UTC().Format(time.RFC3339))
 }

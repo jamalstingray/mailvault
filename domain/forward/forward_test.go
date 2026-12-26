@@ -241,7 +241,7 @@ func TestResolve_InvalidAddress(t *testing.T) {
 }
 
 func TestResolve_PassesRepositoryErrorsThrough(t *testing.T) {
-	for _, want := range []error{ErrDomainNotFound, ErrDomainNotVerified, ErrRecipientNotFound} {
+	for _, want := range []error{ErrDomainNotFound, ErrDomainNotVerified, ErrDomainContested, ErrRecipientNotFound} {
 		uc := New(&fakeRepo{err: want}, &fakeRelay{}, nil, nil, Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		_, err := uc.Resolve(context.Background(), "a@b.test")
 		assert.ErrorIs(t, err, want)

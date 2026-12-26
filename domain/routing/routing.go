@@ -27,6 +27,17 @@ const (
 	StatusPending  = "pending"
 	StatusVerified = "verified"
 	StatusFailed   = "failed"
+	// StatusSuperseded is a claim that held the domain until another
+	// account proved its own record while this one's was gone. It routes no
+	// mail. Everything the account built on it is still the account's.
+	StatusSuperseded = "superseded"
+)
+
+// The defaults for how a verified claim is watched. See WithContestWindow
+// and WithRecheckInterval.
+const (
+	DefaultContestWindow   = 72 * time.Hour
+	DefaultRecheckInterval = 24 * time.Hour
 )
 
 // MaxDestinations bounds how many destinations a single address may fan out
@@ -54,8 +65,19 @@ type Domain struct {
 	Status            string
 	VerificationToken string
 	VerifiedAt        *time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	// TXTCheckedAt is when the server last got an answer about this claim's
+	// TXT record, and TXTMissingSince the first of the answers since then
+	// that did not hold it; nil while the record is there. Only a verified
+	// claim is watched. A missing record takes nothing away on its own.
+	TXTCheckedAt    *time.Time
+	TXTMissingSince *time.Time
+	// ContestedUntil is set on a verified claim while another account has
+	// proved its own record and this one's is gone. No mail is delivered
+	// for the domain until the contest is settled, which cannot happen
+	// before this time.
+	ContestedUntil *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // Address is one alias or catch-all under a Domain, forwarding to one or
@@ -129,6 +151,32 @@ type Repository interface {
 	SetDomainStatus(ctx context.Context, id, status string, verifiedAt *time.Time) error
 	UserHostsDomain(ctx context.Context, userID, name string) (bool, error)
 
+	// VerifiedDomain returns the claim that holds name, whoever's it is:
+	// ErrNotFound when nobody does.
+	VerifiedDomain(ctx context.Context, name string) (Domain, error)
+	// RecordTXTCheck records an answer about a claim's TXT record. Present,
+	// it clears the missing date and ends any contest. Absent, it sets the
+	// missing date unless one is already set.
+	RecordTXTCheck(ctx context.Context, id string, present bool, at time.Time) error
+	// OpenContest marks the verified claim id as contested until until,
+	// unless it already is, and returns the time in force. It also records
+	// the record as missing at at.
+	OpenContest(ctx context.Context, id string, until, at time.Time) (time.Time, error)
+	// CloseContest ends a contest without moving the domain.
+	CloseContest(ctx context.Context, id string) error
+	// SupersedeDomain moves the verified claim from holderID to claimantID
+	// as one write: the holder becomes StatusSuperseded and the claimant
+	// StatusVerified, or neither changes. It returns ErrDomainTaken unless
+	// the holder is still verified and its contest ended by at.
+	SupersedeDomain(ctx context.Context, holderID, claimantID string, at time.Time) error
+	// DomainsToRecheck returns verified claims whose record was last
+	// checked before checkedBefore or never, or whose contest ended by now;
+	// those waiting longest first, at most limit.
+	DomainsToRecheck(ctx context.Context, checkedBefore, now time.Time, limit int) ([]Domain, error)
+	// DomainClaimants returns the claims on name that do not hold it,
+	// oldest first, at most limit.
+	DomainClaimants(ctx context.Context, name string, limit int) ([]Domain, error)
+
 	// CreateAddress returns ErrNotFound when domainID is not owned by
 	// userID, and ErrAddressTaken when the (domain, local part) pair — or
 	// the domain's single catch-all slot — is already occupied. It also
@@ -159,11 +207,41 @@ type UseCase struct {
 	repo Repository
 	dns  DNSVerifier
 	log  *slog.Logger
+
+	now             func() time.Time
+	contestWindow   time.Duration
+	recheckInterval time.Duration
 }
 
+// Option adjusts how a UseCase watches verified claims.
+type Option func(*UseCase)
+
+// WithContestWindow sets how long a contest lasts before the domain can
+// change hands: the time a holder has to put its record back, and the time
+// a change in DNS has to reach every resolver.
+func WithContestWindow(d time.Duration) Option { return func(uc *UseCase) { uc.contestWindow = d } }
+
+// WithRecheckInterval sets how often RecheckDomains looks at the record of
+// a claim nothing else has looked at.
+func WithRecheckInterval(d time.Duration) Option {
+	return func(uc *UseCase) { uc.recheckInterval = d }
+}
+
+// WithClock replaces time.Now, for tests.
+func WithClock(now func() time.Time) Option { return func(uc *UseCase) { uc.now = now } }
+
 // New builds a UseCase around repo and dns, logging through log.
-func New(repo Repository, dns DNSVerifier, log *slog.Logger) *UseCase {
-	return &UseCase{repo: repo, dns: dns, log: log}
+func New(repo Repository, dns DNSVerifier, log *slog.Logger, opts ...Option) *UseCase {
+	uc := &UseCase{
+		repo: repo, dns: dns, log: log,
+		now:             time.Now,
+		contestWindow:   DefaultContestWindow,
+		recheckInterval: DefaultRecheckInterval,
+	}
+	for _, opt := range opts {
+		opt(uc)
+	}
+	return uc
 }
 
 // AddDomain registers name for userID, normalising it and issuing a fresh

@@ -19,6 +19,10 @@ const (
 	StatusPending  = "pending"
 	StatusVerified = "verified"
 	StatusFailed   = "failed"
+	// StatusSuperseded is a claim that held its domain and lost it to
+	// another account after a contest. Its addresses are kept and receive
+	// nothing; verifying it again is how to contest the domain in turn.
+	StatusSuperseded = "superseded"
 )
 
 // User is an account holder.
@@ -62,8 +66,20 @@ type Domain struct {
 	Domain     string     `json:"domain"`
 	Status     string     `json:"status"`
 	VerifiedAt *time.Time `json:"verified_at"`
-	CreatedAt  time.Time  `json:"created_at"`
-	DNS        DNS        `json:"dns"`
+
+	// TXTMissingSince is set on a verified domain whose TXT record the
+	// server has stopped finding. Nothing is taken away for that alone, but
+	// it is what lets another account contest the domain: publish DNS.TXTValue
+	// at DNS.TXTName again and it clears.
+	TXTMissingSince *time.Time `json:"txt_missing_since"`
+	// ContestedUntil is set while another account has proved its own record
+	// and this one's is missing. No mail is delivered for the domain
+	// meanwhile, and from this time on it passes to the other account
+	// unless the record is back.
+	ContestedUntil *time.Time `json:"contested_until"`
+
+	CreatedAt time.Time `json:"created_at"`
+	DNS       DNS       `json:"dns"`
 }
 
 // Address is one alias or catch-all, forwarding to one or more destinations.

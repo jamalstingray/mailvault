@@ -338,6 +338,8 @@ Check the verification TXT record and mark the domain verified.
 
 Exit code 8 means the record was not found — DNS may not have propagated yet, so retrying later is reasonable. Exit code 7 means the lookup itself failed.
 
+Keep the record published after the domain is verified. If another account claims the domain and proves its own record while yours is missing, a contest opens: mail for the domain is held, and the domain passes to that account unless your record is back before the contest ends. Exit code 11 is the other side of that: your record was found, another account holds the domain and its record is missing. Keep yours published and verify again after the time in the message.
+
 Usage:
   mailvault domain verify <domain> [flags]
 

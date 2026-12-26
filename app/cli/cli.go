@@ -42,6 +42,10 @@ const (
 	// not have propagated yet, this one is the caller's own HTTP endpoint
 	// not answering its challenge.
 	exitEndpointUnverified = 10 // the endpoint did not complete its verification handshake
+	// exitContested is not exitConflict: a conflict on `domain verify` is
+	// final while the other account's record stands, and this is a wait
+	// with a date on it.
+	exitContested = 11 // the domain's record was found, but who holds the domain is not settled yet
 )
 
 // codedError is an error whose exit code the CLI chose, rather than one
@@ -379,6 +383,8 @@ func exitCodeFor(err error) int {
 			return exitUnverified
 		case mailvault.CodeEndpointNotVerified:
 			return exitEndpointUnverified
+		case mailvault.CodeDomainContested:
+			return exitContested
 		case mailvault.CodeDNSUnavailable, mailvault.CodeInternal, mailvault.CodeTooManyRequests:
 			return exitUnavailable
 		default:

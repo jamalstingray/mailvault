@@ -31,17 +31,29 @@ type domainJSON struct {
 	Domain     string     `json:"domain"`
 	Status     string     `json:"status"`
 	VerifiedAt *time.Time `json:"verified_at"`
-	CreatedAt  time.Time  `json:"created_at"`
-	DNS        dnsJSON    `json:"dns"`
+	// TXTMissingSince is set on a verified domain whose TXT record the
+	// server has stopped finding. It is a warning, not a penalty: the
+	// domain stays verified unless another account then proves its own
+	// record, which is what ContestedUntil reports.
+	TXTMissingSince *time.Time `json:"txt_missing_since"`
+	// ContestedUntil is set while another account's record is published
+	// and this one's is not. No mail is delivered for the domain until the
+	// record is back, and from this time on the domain goes to the other
+	// account if it is still missing.
+	ContestedUntil *time.Time `json:"contested_until"`
+	CreatedAt      time.Time  `json:"created_at"`
+	DNS            dnsJSON    `json:"dns"`
 }
 
 func toDomainJSON(d routing.Domain, mxHost string) domainJSON {
 	return domainJSON{
-		ID:         d.ID,
-		Domain:     d.Name,
-		Status:     d.Status,
-		VerifiedAt: d.VerifiedAt,
-		CreatedAt:  d.CreatedAt,
+		ID:              d.ID,
+		Domain:          d.Name,
+		Status:          d.Status,
+		VerifiedAt:      d.VerifiedAt,
+		TXTMissingSince: d.TXTMissingSince,
+		ContestedUntil:  d.ContestedUntil,
+		CreatedAt:       d.CreatedAt,
 		DNS: dnsJSON{
 			TXTName:  routing.TXTName(d.Name),
 			TXTValue: routing.TXTValue(d.VerificationToken),

@@ -42,6 +42,10 @@ var (
 	ErrDNSUnavailable     = routing.ErrDNSUnavailable
 )
 
+// Contested is the third: the record was found, but another account holds
+// the domain and the contest cannot be settled before until.
+func Contested(until time.Time) error { return &routing.ContestedError{Until: until} }
+
 // Config is the API's deployment configuration, aliased for the same reason:
 // a CLI test should be able to stand up a server without importing app/api,
 // which app/cli is otherwise forbidden to depend on. An alias rather than a
@@ -194,6 +198,28 @@ func (s *Store) SetVerifyError(err error) {
 
 // RegistrationKey returns the plaintext key handed out when email registered,
 // so a test can authenticate without re-reading the registration response.
+// SetDomainRecord sets what the server knows about a domain's TXT record:
+// since when it has been missing, and until when the claim is contested.
+// Verification here never looks at DNS, so this is the only way a test gets
+// a holder into either state.
+func (s *Store) SetDomainRecord(id string, missingSince, contestedUntil *time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.domains[id]
+	d.TXTMissingSince, d.ContestedUntil = missingSince, contestedUntil
+	s.domains[id] = d
+}
+
+// SetDomainStatus sets a domain's verification status outright, for the
+// ones VerifyDomain here never produces.
+func (s *Store) SetDomainStatus(id, status string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.domains[id]
+	d.Status = status
+	s.domains[id] = d
+}
+
 func (s *Store) RegistrationKey(email string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

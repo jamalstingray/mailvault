@@ -69,6 +69,9 @@ func values(m map[string]string) []string {
 // internalRouteCodes are answered only by /internal/v1, which the smtp role
 // calls and no SDK client does: the resolve outcomes and the two deposit
 // refusals. They are not part of what pkg/mailvault promises.
+//
+// domain_contested is not among them although resolve answers it too: the
+// verify route answers it to SDK clients.
 var internalRouteCodes = []string{
 	"domain_not_found", "domain_not_verified", "recipient_not_found", "capability_required",
 	"too_large", "inbox_full",
@@ -112,6 +115,7 @@ func TestErrorCodes_EveryCodeOfTheSDKHasAChosenExitCode(t *testing.T) {
 		mailvault.CodeInternal:            exitUnavailable,
 		mailvault.CodeTooManyRequests:     exitUnavailable,
 		mailvault.CodeEndpointNotVerified: exitEndpointUnverified,
+		mailvault.CodeDomainContested:     exitContested,
 		// Refused because of the state the account is in, with nothing
 		// written. `keys revoke` turns it into a question before it gets
 		// this far.

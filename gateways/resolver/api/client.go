@@ -60,6 +60,7 @@ const resolveBodyLimit = 64 << 10
 const (
 	codeDomainNotFound    = "domain_not_found"
 	codeDomainNotVerified = "domain_not_verified"
+	codeDomainContested   = "domain_contested"
 	codeRecipientNotFound = "recipient_not_found"
 )
 
@@ -295,6 +296,8 @@ func (c *Client) ResolveRecipient(ctx context.Context, domain, localPart string)
 		return forward.Route{}, forward.ErrDomainNotFound
 	case codeDomainNotVerified:
 		return forward.Route{}, forward.ErrDomainNotVerified
+	case codeDomainContested:
+		return forward.Route{}, forward.ErrDomainContested
 	case codeRecipientNotFound:
 		return forward.Route{}, forward.ErrRecipientNotFound
 	default:

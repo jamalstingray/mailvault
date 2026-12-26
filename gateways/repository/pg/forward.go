@@ -79,6 +79,7 @@ func endpointsAggSQL(addressCol string) string {
 var forwardResolveRecipientSQL = `
 SELECT
     d.verification_status = 'verified'  AS verified,
+    d.contested_until IS NOT NULL       AS contested,
     exact.id::text, exact.destinations, exact.enabled,
     ` + endpointsAggSQL("exact.id") + `,
     exact_inbox.id::text, exact_inbox.age_recipient,
@@ -101,6 +102,7 @@ LIMIT 1`
 func (r *ForwardRepository) ResolveRecipient(ctx context.Context, domain, localPart string) (forward.Route, error) {
 	var (
 		verified          bool
+		contested         bool
 		exactID           *string
 		exactDests        []string
 		exactEnabled      *bool
@@ -115,7 +117,7 @@ func (r *ForwardRepository) ResolveRecipient(ctx context.Context, domain, localP
 	)
 
 	err := r.pool.QueryRow(ctx, forwardResolveRecipientSQL, domain, localPart).
-		Scan(&verified, &exactID, &exactDests, &exactEnabled, &exactEndpoints,
+		Scan(&verified, &contested, &exactID, &exactDests, &exactEnabled, &exactEndpoints,
 			&exactInboxID, &exactInboxKey,
 			&catchAllID, &catchAllDests, &catchAllEndpoints,
 			&catchAllInboxID, &catchAllInboxKey)
@@ -128,6 +130,12 @@ func (r *ForwardRepository) ResolveRecipient(ctx context.Context, domain, localP
 
 	if !verified {
 		return forward.Route{}, forward.ErrDomainNotVerified
+	}
+	// Before any look at the addresses: while who holds the domain is not
+	// settled, not even whether an address exists on it is anyone's to
+	// learn or to receive at.
+	if contested {
+		return forward.Route{}, forward.ErrDomainContested
 	}
 
 	// An exact match takes priority over the catch-all whether it is

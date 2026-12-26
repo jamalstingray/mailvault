@@ -41,11 +41,13 @@ func NewRoutingRepository(pool *pgxpool.Pool) *RoutingRepository {
 	return &RoutingRepository{pool: pool}
 }
 
-const domainColumns = `id::text, user_id::text, domain, verification_status, verification_token, verified_at, created_at, updated_at`
+const domainColumns = `id::text, user_id::text, domain, verification_status, verification_token, verified_at,
+	txt_checked_at, txt_missing_since, contested_until, created_at, updated_at`
 
 func scanDomain(row pgx.Row) (routing.Domain, error) {
 	var d routing.Domain
-	err := row.Scan(&d.ID, &d.UserID, &d.Name, &d.Status, &d.VerificationToken, &d.VerifiedAt, &d.CreatedAt, &d.UpdatedAt)
+	err := row.Scan(&d.ID, &d.UserID, &d.Name, &d.Status, &d.VerificationToken, &d.VerifiedAt,
+		&d.TXTCheckedAt, &d.TXTMissingSince, &d.ContestedUntil, &d.CreatedAt, &d.UpdatedAt)
 	return d, err
 }
 

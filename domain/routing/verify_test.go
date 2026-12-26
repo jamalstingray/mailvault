@@ -59,19 +59,6 @@ func TestVerifyDomain_DNSErrorLeavesStatusUnchanged(t *testing.T) {
 	assert.Equal(t, StatusPending, got.Status)
 }
 
-func TestVerifyDomain_ReverifyingCanRevoke(t *testing.T) {
-	m := newMem()
-	d, _ := uc(m, nil).AddDomain(context.Background(), "u1", "example.com")
-	ok := &fakeDNS{records: map[string][]string{"_mailvault.example.com": {TXTValue(d.VerificationToken)}}}
-	_, err := uc(m, ok).VerifyDomain(context.Background(), "u1", d.ID)
-	require.NoError(t, err)
-	gone := &fakeDNS{records: map[string][]string{}}
-	_, err = uc(m, gone).VerifyDomain(context.Background(), "u1", d.ID)
-	assert.ErrorIs(t, err, ErrVerificationFailed)
-	got, _ := uc(m, gone).GetDomain(context.Background(), "u1", d.ID)
-	assert.Equal(t, StatusFailed, got.Status)
-}
-
 func TestVerifyDomain_OtherUsersDomainIsNotFound(t *testing.T) {
 	m := newMem()
 	d, _ := uc(m, nil).AddDomain(context.Background(), "u1", "example.com")
@@ -94,7 +81,9 @@ func TestVerifyDomain_AnotherAccountAlreadyVerifiedIsRefused(t *testing.T) {
 
 	// Both accounts publish a matching record; only the token differs.
 	firstDNS := &fakeDNS{records: map[string][]string{"_mailvault.example.com": {TXTValue(first.VerificationToken)}}}
-	secondDNS := &fakeDNS{records: map[string][]string{"_mailvault.example.com": {TXTValue(second.VerificationToken)}}}
+	secondDNS := &fakeDNS{records: map[string][]string{"_mailvault.example.com": {
+		TXTValue(first.VerificationToken), TXTValue(second.VerificationToken),
+	}}}
 
 	_, err = uc(m, firstDNS).VerifyDomain(context.Background(), "u1", first.ID)
 	require.NoError(t, err)

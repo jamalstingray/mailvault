@@ -293,6 +293,10 @@ type deps struct {
 	// inboxes is the inbox use case, whose expiry job and held waits run
 	// manages. Nil in the smtp role, which has no database.
 	inboxes *inbox.UseCase
+	// routes is the domain use case, for the same reason: run starts the
+	// job that looks at verified domains' records again. Nil in the smtp
+	// role.
+	routes *routing.UseCase
 	// depositor is the forward.Depositor build wired into the forwarding use
 	// case, kept for the same reason poster is: without it, mail to an
 	// address with an inbox bounces. Nil in the api role.
@@ -534,7 +538,7 @@ func build(ctx context.Context, cfg Config) (deps, error) {
 		handler:   handler,
 	}
 	if db != nil {
-		d.pool, d.inboxes = db.pool, db.inboxes
+		d.pool, d.inboxes, d.routes = db.pool, db.inboxes, db.routes
 	}
 	return d, nil
 }
@@ -588,10 +592,12 @@ func buildStore(ctx context.Context, cfg Config, validateRecipient func(string) 
 	inboxCfg.ValidateRecipient = validateRecipient
 
 	return &store{
-		pool:         pool,
-		forward:      pg.NewForwardRepository(pool),
-		accounts:     account.New(pg.NewAccountRepository(pool), log),
-		routes:       routing.New(pg.NewRoutingRepository(pool), dnsResolver(cfg.VerifyDNSResolver), log),
+		pool:     pool,
+		forward:  pg.NewForwardRepository(pool),
+		accounts: account.New(pg.NewAccountRepository(pool), log),
+		routes: routing.New(pg.NewRoutingRepository(pool), dnsResolver(cfg.VerifyDNSResolver), log,
+			routing.WithRecheckInterval(cfg.DomainRecheckInterval),
+			routing.WithContestWindow(cfg.DomainContestWindow)),
 		endpointRepo: pg.NewEndpointRepository(pool),
 		inboxes:      inbox.New(pg.NewInboxRepository(pool), inboxCfg, log),
 	}, nil
@@ -716,6 +722,12 @@ func run(ctx context.Context, cfg Config, d deps) error {
 		// A held listing may outlast SHUTDOWN_TIMEOUT. Releasing them as the
 		// server starts to drain answers them instead of cutting them off.
 		srv.RegisterOnShutdown(d.inboxes.Shutdown)
+	}
+
+	if d.routes != nil {
+		recheckCtx, stopRecheck := context.WithCancel(ctx)
+		defer stopRecheck()
+		go d.routes.RunRecheck(recheckCtx, cfg.domainRecheckEvery())
 	}
 
 	errCh := make(chan error, 2)

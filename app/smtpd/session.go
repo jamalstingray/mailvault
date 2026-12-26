@@ -471,6 +471,8 @@ func rejectReason(err error) string {
 		return "domain_not_found"
 	case errors.Is(err, forward.ErrDomainNotVerified):
 		return "domain_not_verified"
+	case errors.Is(err, forward.ErrDomainContested):
+		return "domain_contested"
 	case errors.Is(err, forward.ErrInvalidAddress):
 		return "invalid_address"
 	default:
@@ -504,6 +506,16 @@ func resolveError(err error) error {
 			Code:         550,
 			EnhancedCode: smtp.EnhancedCode{5, 7, 1},
 			Message:      "Domain not verified",
+		}
+	case errors.Is(err, forward.ErrDomainContested):
+		// Temporary on purpose. Who holds the domain is being settled, and
+		// until it is its mail goes to nobody: neither the account whose
+		// record is gone nor the one that holds nothing yet. A sender keeps
+		// a message for days, which is longer than a contest lasts.
+		return &smtp.SMTPError{
+			Code:         451,
+			EnhancedCode: smtp.EnhancedCode{4, 7, 1},
+			Message:      "Domain ownership is being confirmed, try again later",
 		}
 	case errors.Is(err, forward.ErrInvalidAddress):
 		return &smtp.SMTPError{

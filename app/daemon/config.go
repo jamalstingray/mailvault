@@ -318,6 +318,19 @@ type Config struct {
 	// queries. Empty (the default) means the system resolver.
 	VerifyDNSResolver string `conf:"env:VERIFY_DNS_RESOLVER"`
 
+	// DomainRecheckInterval is how often the TXT record of a verified domain
+	// is looked up again. Nothing is taken from a domain whose record is
+	// found missing; it is recorded, shown to its account, and is what lets
+	// another account that proves its own record open a contest.
+	DomainRecheckInterval time.Duration `conf:"env:DOMAIN_RECHECK_INTERVAL,default:24h"`
+
+	// DomainContestWindow is how long the holder of a contested domain has
+	// to publish its record again before the domain passes to the account
+	// contesting it. Mail for the domain is deferred for as long as the
+	// contest is open, so this should stay below the time sending servers
+	// keep retrying, which is commonly four or five days.
+	DomainContestWindow time.Duration `conf:"env:DOMAIN_CONTEST_WINDOW,default:72h"`
+
 	// VerifyRspamdURL is the base URL of an rspamd instance (e.g.
 	// "http://127.0.0.1:11334"). Empty (the default) disables it entirely:
 	// no HTTP client is ever constructed and rspamd is never called, so a
@@ -596,7 +609,7 @@ func (c *Config) Validate() error {
 		checks = append(checks, c.validateSMTP, c.validateVerify, c.validateRelay)
 	}
 	if c.roleServesAPI() {
-		checks = append(checks, c.validateInbox)
+		checks = append(checks, c.validateInbox, c.validateDomains)
 	} else {
 		// Without the API there are no inboxes to size or expire, but a
 		// message is still encrypted and measured here before it is sent
@@ -1259,4 +1272,32 @@ func splitCommaList(s string) []string {
 		return nil
 	}
 	return zones
+}
+
+// maxDomainRecheckEvery is the longest the recheck job waits between runs.
+// A run is one query when nothing is due, and this is how long past
+// the end of its window a contest can go unsettled, with the domain's mail
+// deferred all the while.
+const maxDomainRecheckEvery = 10 * time.Minute
+
+// domainRecheckEvery is how often the recheck job runs: often enough that
+// neither DOMAIN_RECHECK_INTERVAL nor DOMAIN_CONTEST_WINDOW is overshot by
+// more than itself, and at least every maxDomainRecheckEvery.
+func (c *Config) domainRecheckEvery() time.Duration {
+	return min(maxDomainRecheckEvery, c.DomainRecheckInterval, c.DomainContestWindow)
+}
+
+// validateDomains checks the settings of the roles that verify domains.
+func (c *Config) validateDomains() error {
+	// Zero would not mean "never": every verified domain would be due on
+	// every run of the job, a DNS question each.
+	if c.DomainRecheckInterval <= 0 {
+		return fmt.Errorf("DOMAIN_RECHECK_INTERVAL must be positive, got %s", c.DomainRecheckInterval)
+	}
+	// Zero would hand a contested domain over in the request that contested
+	// it, before its holder could have heard of it.
+	if c.DomainContestWindow <= 0 {
+		return fmt.Errorf("DOMAIN_CONTEST_WINDOW must be positive, got %s", c.DomainContestWindow)
+	}
+	return nil
 }

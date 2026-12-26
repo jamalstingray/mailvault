@@ -109,6 +109,10 @@ func (h *handler) resolve(w http.ResponseWriter, r *http.Request) {
 		h.logOutcome(r, codeDomainNotVerified)
 		writeError(w, http.StatusForbidden, codeDomainNotVerified, msgDomainNotVerified)
 		return
+	case errors.Is(err, forward.ErrDomainContested):
+		h.logOutcome(r, codeDomainContested)
+		writeError(w, http.StatusConflict, codeDomainContested, msgDomainContested)
+		return
 	case errors.Is(err, forward.ErrRecipientNotFound):
 		h.logOutcome(r, codeRecipientNotFound)
 		writeError(w, http.StatusNotFound, codeRecipientNotFound, msgRecipientNotFound)

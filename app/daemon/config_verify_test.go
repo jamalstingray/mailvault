@@ -406,5 +406,9 @@ func withInboxDefaults(cfg Config) Config {
 	cfg.InboxPollInterval = time.Second
 	cfg.InboxMaxWaitsPerUser = 20
 	cfg.InboxMaxPerUser = 10
+	// Not inbox settings, but the other two an API role refuses to start
+	// without, and every config built by hand in these tests comes here.
+	cfg.DomainRecheckInterval = 24 * time.Hour
+	cfg.DomainContestWindow = 72 * time.Hour
 	return cfg
 }

@@ -248,6 +248,10 @@ mailvault domain verify example.com
 mailvault addr add hi@example.com --to you@gmail.com
 ```
 
+Leave the TXT record in your zone after the domain is verified. Removing it
+breaks nothing by itself, but it is what answers another account that claims
+your domain: see [docs/domains.md](docs/domains.md).
+
 Mail to `hi@example.com` now forwards to your real mailbox. A catch-all is
 written the way you would send to it, and delivers to endpoints and inboxes,
 never to a mailbox, because it accepts every local part anyone invents (see
@@ -329,6 +333,7 @@ payload (the `json` format of [docs/webhooks.md](docs/webhooks.md) §2) with
 | 8 | the domain's verification TXT record was not found |
 | 9 | nothing arrived in the inbox before `--wait` passed |
 | 10 | the endpoint did not complete its verification handshake |
+| 11 | the domain's TXT record was found, but another account holds the domain and its record is missing: keep yours published and verify again after the time in the message |
 
 Code 8 is separate from 6 so a script polling `domain verify` can tell "DNS
 has not propagated yet" from "that domain name is wrong":
@@ -344,6 +349,10 @@ Code 10 is separate from 8 for the same reason: `endpoint verify` failing
 means your own HTTP endpoint was unreachable or did not echo the challenge,
 which waiting for DNS will not fix. With `--output json` the two are
 `verification_failed` and `endpoint_not_verified`.
+
+Code 11 (`domain_contested`) is a wait of days, not minutes, and the loop
+above stops on it. [docs/domains.md](docs/domains.md) explains what is being
+waited for.
 
 Removing a domain or address asks for confirmation on a terminal and requires
 `--force` without one, so a script has to state its intent.
@@ -519,6 +528,11 @@ curl -X POST http://localhost:3000/v1/domains/{id}/verify \
 # => {"status": "verified", ...} once the record is visible
 ```
 
+Keep the record published afterwards. A verified domain's object carries
+`txt_missing_since` and `contested_until`, both `null` while the record is
+where it should be; [docs/domains.md](docs/domains.md) says what they mean
+and how a domain can pass to another account.
+
 Add an alias (or a catch-all, with `local_part: null` and `endpoint_ids` or
 `inbox_id` instead of `destinations`):
 
@@ -627,6 +641,7 @@ CLI and `pkg/mailvault` always page: `ListAddresses` reads every page,
 | 250  | — | `RCPT TO` accepted, or `DATA` delivered | The recipient exists (or resolves via catch-all) and the message was relayed, posted to its endpoints, stored in its inbox, or any combination of these. |
 | 421  | 4.7.0 | Too many invalid `RCPT TO` in one connection (`maxFailedRecipients`, 20) | "Too many invalid recipients" — back off; this connection has hit its bad-recipient limit. |
 | 451  | 4.3.0 | `RCPT TO`: the address has nowhere to deliver to, or resolution failed for an unrecognised reason; `DATA`: an inbox is full, reading the message failed for a reason with no more specific code (see 552 below for the one that has one), the verification pipeline temp-failed, timed out, or returned an unrecognised action, or delivery failed transiently | "Temporary failure, try again later" — nothing here is a permanent rejection. |
+| 451  | 4.7.1 | `RCPT TO`: the recipient's domain is contested — another account has proved its TXT record and the holder's is missing ([docs/domains.md](docs/domains.md)) | "Domain ownership is being confirmed, try again later" — keep the message and retry; the domain's mail is delivered to nobody until the contest is settled. |
 | 452  | 4.5.3 | `RCPT TO`: the transaction already has `SMTP_MAX_RECIPIENTS` recipients (50 by default) | "Maximum limit of N recipients reached" — send the remaining recipients in another transaction. The limit is advertised as `LIMITS RCPTMAX` (RFC 9422). See [docs/delivery.md](docs/delivery.md). |
 | 530  | 5.7.0 | `MAIL FROM` sent without negotiated TLS, when `SMTP_REQUIRE_TLS=true` (the default) | "Must issue a STARTTLS command first" — negotiate TLS, or connect on the implicit-TLS port, and retry; nothing about the sender or recipient was evaluated yet. |
 | 550  | 5.1.1 · 5.1.2 · 5.7.1 · 5.1.3 · 5.7.1 | `RCPT TO`: no such recipient (5.1.1), domain not configured here (5.1.2), domain not verified (5.7.1), or invalid address (5.1.3); `DATA`: the anti-spam pipeline rejected the message outright (5.7.1, the one DATA-stage 550 — the rest are all RCPT-stage) | "No such recipient" / "Domain not configured here" / "Domain not verified" / "Invalid recipient address" / "Message rejected", respectively — this mailbox is not going to accept mail here, or this message specifically was refused; do not retry. |
@@ -737,6 +752,7 @@ relay client directly should know the normalisation exists.
 | ----- | --- |
 | [docs/webhooks.md](docs/webhooks.md) | Receiving mail at your own HTTP endpoint: the payload, its signature, decrypting it, and what your reply means. |
 | [docs/inbox.md](docs/inbox.md) | Keeping mail in an encrypted inbox and reading it from the CLI or the API. |
+| [docs/domains.md](docs/domains.md) | Who holds a domain: why the TXT record stays published, what happens when it goes missing, and how a domain passes to another account. |
 | [docs/verification.md](docs/verification.md) | Running the server: how a message is accepted, quarantined or rejected, and the `VERIFY_*` settings. |
 | [docs/delivery.md](docs/delivery.md) | One message for several recipients: what each one gets when a delivery fails, where duplicates come from, and what `SMTP_MAX_RECIPIENTS=1` costs. |
 | [examples/local](examples/local/README.md) | Trying all of it on one machine, with no public DNS. |

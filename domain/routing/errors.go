@@ -1,6 +1,9 @@
 package routing
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 var (
 	ErrNotFound            = errors.New("routing: not found")
@@ -14,6 +17,11 @@ var (
 	ErrDestinationLoop     = errors.New("routing: destination would create a mail loop")
 	ErrVerificationFailed  = errors.New("routing: domain verification failed")
 	ErrDNSUnavailable      = errors.New("routing: dns lookup unavailable")
+	// ErrDomainContested: the claim's record is published and the holder's
+	// is gone, but the domain does not change hands before the contest
+	// window has passed. It is always returned as a *ContestedError, which
+	// says when.
+	ErrDomainContested = errors.New("routing: domain is contested")
 	// ErrVersionMismatch: an edit to an address named the version it was
 	// based on, and the address has been edited since. Nothing was written.
 	ErrVersionMismatch = errors.New("routing: address was changed since it was read")
@@ -31,3 +39,17 @@ var (
 	// this with a CHECK.
 	ErrCatchAllDestinations = errors.New("routing: a catch-all delivers to endpoints and inboxes only")
 )
+
+// ContestedError is ErrDomainContested with the time the contest can be
+// settled: verifying again from then on takes the domain, if the claim's
+// record is still published and the holder's is still gone.
+type ContestedError struct {
+	Until time.Time
+}
+
+func (e *ContestedError) Error() string {
+	return ErrDomainContested.Error() + " until " + e.Until.UTC().Format(time.RFC3339)
+}
+
+// Is makes errors.Is(err, ErrDomainContested) hold.
+func (e *ContestedError) Is(target error) bool { return target == ErrDomainContested }
