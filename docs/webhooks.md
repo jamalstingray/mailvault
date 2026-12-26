@@ -587,7 +587,9 @@ message later.
 So: if a message goes to two endpoints and the first succeeds while the
 second fails, the transaction as a whole answers `451`, the sender
 retransmits, and **the first endpoint receives it again**. The same happens
-when an address both forwards and posts, and the relay leg fails.
+when an address both forwards and posts, and the relay leg fails, and when
+the message was for several recipients and another recipient's delivery
+failed: [delivery.md](delivery.md) has every case.
 
 That tradeoff is deliberate. A duplicate is visible and recoverable; a
 silently dropped message is neither.
