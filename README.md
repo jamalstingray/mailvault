@@ -329,6 +329,68 @@ tunnel. `MAILVAULT_INSECURE` is read as a boolean rather than tested for
 presence, so `MAILVAULT_INSECURE=false` leaves the refusal in place, and an
 explicit `--insecure=false` overrides the environment.
 
+## Go client
+
+`pkg/mailvault` is the Go client for this API, and what the CLI is built on.
+It depends on nothing else in this repository.
+
+```bash
+go get github.com/mailvault/mailvault/pkg/mailvault
+```
+
+```go
+// Command forward claims a domain and forwards one address on it.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/mailvault/mailvault/pkg/mailvault"
+)
+
+func main() {
+	client, err := mailvault.New("https://mail.example.com",
+		mailvault.WithAPIKey(os.Getenv("MAILVAULT_API_KEY")))
+	if err != nil {
+		log.Fatal(err)
+	}
+	ctx := context.Background()
+
+	domain, err := client.AddDomain(ctx, "example.com")
+	var apiErr *mailvault.Error
+	if errors.As(err, &apiErr) {
+		// Code is the API's stable error code: branch on it, not on the message.
+		log.Fatalf("the server refused: %s (%d): %s", apiErr.Code, apiErr.StatusCode, apiErr.Message)
+	}
+	if err != nil {
+		log.Fatal(err) // the request never got an answer
+	}
+	fmt.Println("publish this TXT record:", domain.DNS.TXTName, domain.DNS.TXTValue)
+
+	alias := "hello"
+	address, err := client.AddAddress(ctx, domain.ID, &alias, []string{"you@example.org"}, nil, "")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("%s@%s forwards to %v\n", *address.LocalPart, address.Domain, address.Destinations)
+}
+```
+
+Give `New` an `https` URL. It refuses plain `http` to any host but this
+machine, because the API key goes out with every request;
+`mailvault.WithInsecureHTTP()` lifts that for a connection something else
+already protects. The package documentation has runnable examples and every
+method.
+
+| Client | Paths it calls | With this server |
+|---|---|---|
+| `github.com/mailvault/mailvault/pkg/mailvault` | `/v1/…` | Yes. Client and server are in one repository and tested together at every commit: use the client from the version of the server you run. |
+| `github.com/mailvault/mailvault-go-sdk` v0.1.0 | `/api/v1/…` | No. It was written for an earlier API, and this server serves none of those paths. |
+
 ## Roles
 
 `ROLE` selects which halves of the daemon one process runs
