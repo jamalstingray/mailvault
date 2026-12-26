@@ -1,6 +1,6 @@
-# Blank issues stay available: there are no issue forms yet. The link below is
-# listed beside them, so that someone about to report a vulnerability in
-# public is shown the private way first.
+# Blank issues stay available beside the two forms, for what fits neither.
+# The link below is listed with them, so that someone about to report a
+# vulnerability in public is shown the private way first.
 blank_issues_enabled: true
 contact_links:
   - name: Report a security vulnerability

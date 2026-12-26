@@ -410,7 +410,7 @@ type Config struct {
 	// STARTTLS alone leaves open: a network attacker stripping the STARTTLS
 	// offer, and a DNS attacker pointing the MX record somewhere else. The
 	// policy only takes effect once DNS also carries an _mta-sts TXT record
-	// (see the README), and it only means anything served from a host
+	// (see docs/running.md), and it only means anything served from a host
 	// named mta-sts.<domain> over a certificate-validated HTTPS connection.
 	// Empty — the default — publishes nothing: naming the wrong MX in an
 	// enforce-mode policy stops inbound mail dead, so it has to be a choice.

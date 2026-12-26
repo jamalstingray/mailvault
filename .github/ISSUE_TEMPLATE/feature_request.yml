@@ -1,0 +1,25 @@
+name: Feature request
+description: Something MailVault should do, or do differently.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The README's roadmap says what is planned and what is deferred. A request for something on it is still welcome: say what you need it for.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: The situation, and what gets in the way today. This matters more than the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: "How it could work, seen from outside: the command, the request, the setting, the reply a sender would get."
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do instead for now
+      description: A workaround, another tool, or nothing.

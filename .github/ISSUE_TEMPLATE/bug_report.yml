@@ -1,0 +1,61 @@
+name: Bug report
+description: Something MailVault does that it should not, or does not do that it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **A suspected vulnerability does not belong here.** Issues are public. Report it privately, as [SECURITY.md](https://github.com/mailvault/mailvault/blob/main/SECURITY.md) describes.
+
+        Before you paste anything: remove API keys, tokens, and the email addresses and domains of other people.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The commands, requests or SMTP exchange, as exactly as you can. The setup in examples/local is a good place to reproduce a problem with mail.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `mailvaultd --version`, of `mailvault version`, or the commit you built.
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Receiving mail (SMTP)
+        - Forwarding to a mailbox
+        - HTTP endpoints (webhooks)
+        - Inboxes
+        - Domains and addresses
+        - The API
+        - The mailvault CLI
+        - The Go client
+        - Running the server (configuration, Docker, roles)
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: How it is running
+      description: "`ROLE`, how it is deployed (binary, Docker, something else), the PostgreSQL version, and any setting you changed that seems related."
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The server's log lines around the problem, or the CLI's output and exit code.
+      render: shell

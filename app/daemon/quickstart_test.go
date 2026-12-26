@@ -57,29 +57,45 @@ func TestImage_ListensOnThePortItExposes(t *testing.T) {
 	assert.Equal(t, exposed, listens)
 }
 
-// The guide is followed by copying it. Every address it has a reader call
-// is one a server started the way the guide says is listening on: the
-// daemon's default for the binary, the image's for the container.
-func TestReadme_CallsTheServerOnAPortItListensOn(t *testing.T) {
-	readme := readRepoFile(t, "README.md")
+// portsCalled returns the ports a guide has its reader call on this machine.
+func portsCalled(doc string) map[string]int {
+	used := map[string]int{}
+	for _, m := range regexp.MustCompile(`https?://(?:localhost|127\.0\.0\.1):(\d+)`).FindAllStringSubmatch(doc, -1) {
+		used[m[1]]++
+	}
+	return used
+}
+
+// The guides are followed by copying them. Every address one has a reader
+// call is one a server started the way that guide says is listening on: the
+// daemon's default for the binary the README builds, the image's for the
+// container docs/running.md starts.
+func TestGuides_CallTheServerOnAPortItListensOn(t *testing.T) {
 	local := defaultHTTPPort(t)
 	_, image := imageHTTPPorts(t)
 	require.NotEqual(t, local, image, "the test below tells the two guides apart by port")
 
-	used := map[string]int{}
-	for _, m := range regexp.MustCompile(`https?://(?:localhost|127\.0\.0\.1):(\d+)`).FindAllStringSubmatch(readme, -1) {
-		used[m[1]]++
+	// The README and the API walkthrough run the binary.
+	readme := readRepoFile(t, "README.md")
+	for _, guide := range []string{"README.md", "docs/api.md"} {
+		used := portsCalled(readRepoFile(t, guide))
+		assert.NotZero(t, used[local], "%s calls the binary's default port", guide)
+		for port := range used {
+			assert.Equal(t, local, port, "%s calls a port nothing in it starts", guide)
+		}
 	}
-	for port := range used {
-		assert.Contains(t, []string{local, image}, port, "the README calls a port nothing in it starts")
-	}
-	assert.NotZero(t, used[local], "the local guide calls the binary's default port")
-	assert.NotZero(t, used[image], "the container guide calls the image's port")
-
-	// And it says which is which, in so many words.
+	// And the README says which port that is, in so many words.
 	assert.Regexp(t, "`HTTP_ADDRESS`, default\\s+`0\\.0\\.0\\.0:"+local+"`", readme)
-	assert.Contains(t, readme, "HTTP_ADDRESS=0.0.0.0:"+image)
-	assert.Contains(t, readme, "-p "+image+":"+image, "the container is published on the port it listens on")
+
+	// The production guide runs the image.
+	running := readRepoFile(t, "docs/running.md")
+	used := portsCalled(running)
+	assert.NotZero(t, used[image], "the container guide calls the image's port")
+	for port := range used {
+		assert.Equal(t, image, port, "docs/running.md calls a port nothing in it starts")
+	}
+	assert.Contains(t, running, "HTTP_ADDRESS=0.0.0.0:"+image)
+	assert.Contains(t, running, "-p "+image+":"+image, "the container is published on the port it listens on")
 }
 
 // Port 25 cannot be bound without privilege, which is the first thing a

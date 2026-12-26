@@ -13,7 +13,7 @@ import (
 // set. It is the daemon's endpoint rather than the management API's because
 // it describes this deployment's mail infrastructure, not any account: it
 // belongs beside /healthz. Publishing it is half of MTA-STS; the other half
-// is DNS, which the README describes.
+// is DNS, which docs/running.md describes.
 
 // mtaSTSPath is where RFC 8461 §3.3 has a sender fetch the policy, under
 // https://mta-sts.<domain>.

@@ -95,7 +95,7 @@ domain/         the rules, one package per use case, with the interfaces they ne
 gateways/       what implements those interfaces: PostgreSQL, the relay, HTTP
 pkg/mailvault   the Go client for the API, which the CLI is built on
 internal/       helpers shared by the above, and test support
-docs/           webhooks, inboxes and message verification, in depth
+docs/           the guides: running a server, the CLI, the API, each feature in depth
 examples/local  a database, a DNS server and a mailbox to run the server against
 ```
 
@@ -120,7 +120,9 @@ with `make migration/create NAME=what_it_does`, which needs the
    does.
 4. Run `make check`.
 5. Update what the change makes untrue: `README.md`, `docs/`,
-   `.env.example` for a setting.
+   `.env.example` for a setting. If someone who runs or uses MailVault would
+   notice the change, add a line under "Unreleased" in
+   [CHANGELOG.md](CHANGELOG.md).
 6. Write the commit subject the way the history does, a type and a scope and
    then what the change does: `fix(smtp): keep one source from holding every
    connection by default`.
@@ -148,5 +150,43 @@ Both binaries say which build they are, `mailvault version` and
 Pushing the tag runs the release workflow, which builds the same thing and
 leaves it as a **draft** release. Nothing is public until a maintainer reads
 the draft and publishes it. Only maintainers push tags.
+
+Before tagging, move what is under "Unreleased" in
+[CHANGELOG.md](CHANGELOG.md) to a section for the version, with its date.
+
+### The first public release
+
+Three things in the repository describe a project that is not public yet and
+has no release. They are left that way on purpose, because each would be
+wrong or broken until then, and they change together:
+
+1. **Private vulnerability reporting.** Turn it on in the repository's
+   settings (Code security). The link [SECURITY.md](SECURITY.md) gives
+   answers 404 until it is on.
+2. **Badges.** Under the title of the README. The CI and Go reference ones
+   show nothing for a private repository, and the release one needs a
+   release:
+
+   ```markdown
+   [![CI](https://github.com/mailvault/mailvault/actions/workflows/ci.yml/badge.svg)](https://github.com/mailvault/mailvault/actions/workflows/ci.yml)
+   [![Go Reference](https://pkg.go.dev/badge/github.com/mailvault/mailvault/pkg/mailvault.svg)](https://pkg.go.dev/github.com/mailvault/mailvault/pkg/mailvault)
+   [![Release](https://img.shields.io/github/v/release/mailvault/mailvault)](https://github.com/mailvault/mailvault/releases/latest)
+   [![License](https://img.shields.io/github/license/mailvault/mailvault)](LICENSE)
+   ```
+3. **Installing without building.** Replace the "Status: pre-release" note
+   in the README, and the sentence in [docs/cli.md](docs/cli.md) that says
+   there are no prebuilt binaries, with how to get one:
+
+   ```bash
+   # the CLI, from a release (Linux and macOS, amd64 and arm64)
+   curl -LO https://github.com/mailvault/mailvault/releases/download/vX.Y.Z/mailvault_X.Y.Z_linux_amd64.tar.gz
+   tar -xzf mailvault_X.Y.Z_linux_amd64.tar.gz && ./mailvault version
+
+   # or with Go
+   go install github.com/mailvault/mailvault/cmd/mailvault@latest
+   ```
+
+   The server is `mailvaultd_X.Y.Z_<os>_<arch>.tar.gz` on the same page, with
+   `.env.example` and the guides inside.
 
 The project is under the [MIT license](LICENSE).

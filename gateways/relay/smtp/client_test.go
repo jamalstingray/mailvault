@@ -264,7 +264,7 @@ func TestSend_DotStuffedBodyRoundTripsByteIdentical(t *testing.T) {
 // Neither is reachable from the inbound path — go-smtp's server reads DATA up
 // to CRLF "." CRLF and preserves CRLF exactly, so a message that arrived over
 // SMTP always ends in CRLF and carries no bare LF the sender did not send as
-// CRLF already — which is why these are documented caveats (README)
+// CRLF already — which is why these are documented caveats (docs/smtp.md)
 // rather than bugs. They matter to anyone calling Send directly.
 func TestSend_BareLFAndMissingFinalCRLFAreNormalised(t *testing.T) {
 	for _, tc := range []struct {

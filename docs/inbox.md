@@ -149,9 +149,9 @@ An empty `--to`, as from an unset shell variable, is a usage error on both
 | `7` | retryable: network or server error, or the server refused with `429` (too many concurrent waits) for the whole of `--wait` |
 | `9` | nothing arrived before `--wait` passed |
 
-The other codes are the CLI's usual ones (see the README): `2` includes a
-missing or unusable key file, and `1` includes a key that does not belong to
-the inbox.
+The other codes are the CLI's usual ones (see [cli.md](cli.md#scripting)):
+`2` includes a missing or unusable key file, and `1` includes a key that does
+not belong to the inbox.
 
 ---
 

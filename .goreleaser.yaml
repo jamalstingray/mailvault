@@ -55,6 +55,9 @@ archives:
     files:
       - LICENSE
       - README.md
+      # The README is a front page: the CLI's own guide is docs/cli.md, and
+      # it leans on the others.
+      - docs/*.md
 
 checksum:
   name_template: checksums.txt
@@ -107,4 +110,4 @@ release:
     go install github.com/mailvault/mailvault/cmd/mailvault@{{ .Tag }}
     ```
 
-    The server's settings are in `.env.example`, inside its archive, and the README's quick start takes it from there. The schema needs no separate step: the daemon applies its embedded migrations when it starts.
+    The server's settings are in `.env.example`, inside its archive, and `docs/running.md`, beside it, takes it from there. The schema needs no separate step: the daemon applies its embedded migrations when it starts.

@@ -11,3 +11,4 @@
 - [ ] `make check` passes
 - [ ] There is a test that fails without the change
 - [ ] `README.md`, `docs/` and `.env.example` still say what the code does
+- [ ] `CHANGELOG.md` says it, under "Unreleased", if someone who runs or uses MailVault would notice

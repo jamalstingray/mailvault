@@ -1,0 +1,222 @@
+# The API: over HTTP and from Go
+
+Everything the [CLI](cli.md) does, it does through a small REST API under
+`/v1`, authenticated with a bearer API key. This page walks through it with
+`curl`, describes the two things about addresses a client has to get right
+(replacing one, and reading a long list), and shows the Go client.
+
+Each resource has its own guide for the rest: endpoints in
+[webhooks.md](webhooks.md), inboxes in [inbox.md](inbox.md) §7, and what a
+domain's fields mean in [domains.md](domains.md).
+
+Errors are JSON, `{"error": "<code>", "message": "<text>"}`. The code is
+stable and is what a client branches on; the message is for a person.
+
+## Walkthrough
+
+The same steps as [the CLI's](cli.md), as the HTTP requests underneath. The
+examples call a server [run locally](../README.md#run-it-locally), on port
+3000; the image serves the same API on 8888.
+
+Register an account and get an API key:
+
+```bash
+curl -X POST http://localhost:3000/v1/register \
+  -H 'Content-Type: application/json' \
+  -d '{"email": "you@example.com"}'
+# => {"user": {...}, "api_key": "..."}
+```
+
+Save the `api_key` and use it as a bearer token for everything else:
+
+```bash
+API_KEY=...
+```
+
+Add a domain you control:
+
+```bash
+curl -X POST http://localhost:3000/v1/domains \
+  -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"domain": "example.com"}'
+# => {"id": "...", "domain": "example.com", "status": "pending",
+#     "dns": {"txt_name": "_mailvault.example.com",
+#              "txt_value": "mailvault-verify=<token>"}, ...}
+```
+
+Publish the `dns.txt_name` / `dns.txt_value` pair from the response as a TXT
+record at your DNS provider, then ask MailVault to check it:
+
+```bash
+curl -X POST http://localhost:3000/v1/domains/{id}/verify \
+  -H "Authorization: Bearer $API_KEY"
+# => {"status": "verified", ...} once the record is visible
+```
+
+Keep the record published afterwards. A verified domain's object carries
+`txt_missing_since` and `contested_until`, both `null` while the record is
+where it should be; [domains.md](domains.md) says what they mean
+and how a domain can pass to another account.
+
+Add an alias (or a catch-all, with `local_part: null` and `endpoint_ids` or
+`inbox_id` instead of `destinations`):
+
+```bash
+curl -X POST http://localhost:3000/v1/addresses \
+  -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+        "domain_id": "...",
+        "local_part": "hello",
+        "destinations": ["you@gmail.com"]
+      }'
+```
+
+Finally, point the domain's MX record at `SMTP_HOSTNAME`. Once mail arrives
+for `hello@example.com`, MailVault forwards it to every address in
+`destinations`.
+
+## Changing an address
+
+An address delivers to any mix of three things: mailboxes (`destinations`,
+up to 10), HTTP endpoints (`endpoint_ids`, up to 3, see
+[webhooks.md](webhooks.md)) and one inbox (`inbox_id`, see
+[inbox.md](inbox.md)). It needs at least one of them. A catch-all
+takes endpoints and an inbox only.
+
+`PUT /v1/addresses/{id}` replaces the whole alias: `destinations` and
+`enabled` are both required, and a body that omits either is rejected with
+400. There is no partial update, so send everything the address should keep:
+
+```bash
+curl -X PUT http://localhost:3000/v1/addresses/{id} \
+  -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+        "destinations": ["you@gmail.com", "backup@example.net"],
+        "endpoint_ids": [],
+        "inbox_id": null,
+        "enabled": true,
+        "version": 1
+      }'
+```
+
+`"enabled": false` switches the address off without deleting it: mail for it
+is refused as if it did not exist, and its settings are kept for when it is
+switched back on. To deliver somewhere other than a mailbox, send
+`"destinations": []` with the `endpoint_ids` or `inbox_id` that replace it.
+
+Because it replaces everything, a client that reads an address, changes one
+field and sends the rest back as it read it would undo any edit made in
+between. Every address and endpoint therefore carries a `version` that counts
+its edits. Send the version you read in the body of `PUT /v1/addresses/{id}`
+or `PATCH /v1/endpoints/{id}` and the edit is refused with `409 conflict`,
+writing nothing, if it is no longer current: read again and retry. `version`
+is optional; without it the request replaces whatever is stored. The CLI
+always sends it, and exits 5 on that conflict.
+
+## Listing and finding addresses
+
+`GET /v1/addresses` answers with a JSON array, oldest address first. An
+account can hold more addresses than one response carries, so the list is
+read a page at a time:
+
+```bash
+curl -i "http://localhost:3000/v1/addresses?limit=500" \
+  -H "Authorization: Bearer $API_KEY"
+# => HTTP/1.1 200 OK
+#    Next-Cursor: MTc4ODc3...
+#    [ {"id": "...", "local_part": "hello", ...}, ... ]
+
+curl -i "http://localhost:3000/v1/addresses?limit=500&cursor=MTc4ODc3..." \
+  -H "Authorization: Bearer $API_KEY"
+```
+
+A page holds at most `limit` addresses, 1000 at the most, and ends sooner
+when the addresses on it are large: a response stays under 512 KiB. Whether
+there is another page is said by the `Next-Cursor` response header and by
+nothing else. Send its value back as `cursor`, unchanged and with the same
+filters, until a response comes without it. Read that way, every address
+that exists throughout is returned exactly once, whatever is added or
+deleted in the meantime.
+
+Three filters narrow the list, alone or together: `domain=<id>`,
+`local_part=<name>` and `catch_all=true|false`. A domain and a local part
+name one alias, and a domain and `catch_all=true` its catch-all, so finding
+an address is one request for one address:
+
+```bash
+curl "http://localhost:3000/v1/addresses?domain=$DOMAIN_ID&local_part=hello&limit=1" \
+  -H "Authorization: Bearer $API_KEY"
+# => [ {"id": "...", "local_part": "hello", ...} ]   or   []
+```
+
+A request with neither `limit` nor `cursor` is the one clients made before
+pages existed, and it still means the whole list in one response. Once the
+list no longer fits in one, it is refused with `400 validation` instead of
+being cut to a first page that such a client would take for all of it. The
+CLI and `pkg/mailvault` always page: `ListAddresses` reads every page,
+`ListAddressesPage` one, and `FindAddress` looks one address up by name.
+
+## Go client
+
+`pkg/mailvault` is the Go client for this API, and what the CLI is built on.
+It depends on nothing else in this repository.
+
+```bash
+go get github.com/mailvault/mailvault/pkg/mailvault
+```
+
+```go
+// Command forward claims a domain and forwards one address on it.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/mailvault/mailvault/pkg/mailvault"
+)
+
+func main() {
+	client, err := mailvault.New("https://mail.example.com",
+		mailvault.WithAPIKey(os.Getenv("MAILVAULT_API_KEY")))
+	if err != nil {
+		log.Fatal(err)
+	}
+	ctx := context.Background()
+
+	domain, err := client.AddDomain(ctx, "example.com")
+	var apiErr *mailvault.Error
+	if errors.As(err, &apiErr) {
+		// Code is the API's stable error code: branch on it, not on the message.
+		log.Fatalf("the server refused: %s (%d): %s", apiErr.Code, apiErr.StatusCode, apiErr.Message)
+	}
+	if err != nil {
+		log.Fatal(err) // the request never got an answer
+	}
+	fmt.Println("publish this TXT record:", domain.DNS.TXTName, domain.DNS.TXTValue)
+
+	alias := "hello"
+	address, err := client.AddAddress(ctx, domain.ID, &alias, []string{"you@example.org"}, nil, "")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("%s@%s forwards to %v\n", *address.LocalPart, address.Domain, address.Destinations)
+}
+```
+
+Give `New` an `https` URL. It refuses plain `http` to any host but this
+machine, because the API key goes out with every request;
+`mailvault.WithInsecureHTTP()` lifts that for a connection something else
+already protects. The package documentation has runnable examples
+([`example_test.go`](../pkg/mailvault/example_test.go)) and every method.
+
+| Client | Paths it calls | With this server |
+|---|---|---|
+| `github.com/mailvault/mailvault/pkg/mailvault` | `/v1/…` | Yes. Client and server are in one repository and tested together at every commit: use the client from the version of the server you run. |
+| `github.com/mailvault/mailvault-go-sdk` v0.1.0 | `/api/v1/…` | No. It was written for an earlier API, this server serves none of those paths, and its repository is archived. |
