@@ -617,3 +617,19 @@ func TestEndpoint_TheGoClientAndTheServerAgreeOnEncryption(t *testing.T) {
 		})
 	}
 }
+
+// TestEndpointAdd_WithoutAURLIsAUsageError: a command that was typed wrong
+// exits 2 and names its error "usage", whichever part of it was wrong.
+// Cobra's own check for a flag marked required reports it as any other
+// error, which a script reads as exit 1, "the server failed".
+func TestEndpointAdd_WithoutAURLIsAUsageError(t *testing.T) {
+	code, stdout, stderr := run(t, "endpoint", "add", "prod")
+	assert.Equal(t, 2, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "--url")
+
+	code, stdout, stderr = run(t, "--output", "json", "endpoint", "add", "prod")
+	assert.Equal(t, 2, code)
+	assert.Empty(t, stdout)
+	assert.JSONEq(t, `{"error":"usage","message":"--url is required"}`, stderr)
+}

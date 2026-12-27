@@ -176,12 +176,16 @@ func newEndpointAddCmd(g *globals) *cobra.Command {
 	add.Flags().StringVar(&f.key, "key", "", "the endpoint's age public key (age1...)")
 	add.Flags().StringVar(&f.format, "format", "json", "payload format: json or raw")
 	add.Flags().BoolVar(&f.noEncrypt, "no-encrypt", false, "send the payload unencrypted (signed only)")
-	_ = add.MarkFlagRequired("url")
 	return add
 }
 
 // runEndpointAdd creates the endpoint called name.
 func runEndpointAdd(ctx context.Context, g *globals, name string, f endpointAddFlags) error {
+	// Checked here and not with cobra's MarkFlagRequired, whose error is not
+	// a usage error to this CLI: it would exit 1 and be called "internal".
+	if f.url == "" {
+		return usagef("--url is required")
+	}
 	encrypt, ageRecipient, err := resolveEncryptFlags(f.key, f.noEncrypt)
 	if err != nil {
 		return err
