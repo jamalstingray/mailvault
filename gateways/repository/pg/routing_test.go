@@ -54,7 +54,7 @@ func TestRoutingRepository_OwnershipIsolation(t *testing.T) {
 
 	_, err = repo.GetAddress(ctx, other, a.ID)
 	assert.ErrorIs(t, err, routing.ErrNotFound)
-	_, err = repo.UpdateAddress(ctx, other, a.ID, []string{"z@d.test"}, nil, nil, true, 0)
+	_, err = repo.UpdateAddress(ctx, other, a.ID, routing.AddressChange{Destinations: []string{"z@d.test"}, Enabled: true})
 	assert.ErrorIs(t, err, routing.ErrNotFound)
 	assert.ErrorIs(t, repo.DeleteAddress(ctx, other, a.ID), routing.ErrNotFound)
 
@@ -82,7 +82,7 @@ func TestRoutingRepository_OwnershipIsolation(t *testing.T) {
 	assert.Equal(t, routing.StatusVerified, got.Status)
 	assert.NotNil(t, got.VerifiedAt)
 
-	upd, err := repo.UpdateAddress(ctx, owner, a.ID, []string{"z@d.test"}, nil, nil, false, 0)
+	upd, err := repo.UpdateAddress(ctx, owner, a.ID, routing.AddressChange{Destinations: []string{"z@d.test"}, Enabled: false})
 	require.NoError(t, err)
 	assert.False(t, upd.Enabled)
 	assert.Equal(t, []string{"z@d.test"}, upd.Destinations)
@@ -188,7 +188,7 @@ func TestRoutingRepository_GarbageIDsAreNotFound(t *testing.T) {
 
 	_, err = repo.GetAddress(ctx, user, garbage)
 	assert.ErrorIs(t, err, routing.ErrNotFound, "GetAddress")
-	_, err = repo.UpdateAddress(ctx, user, garbage, []string{"x@d.test"}, nil, nil, true, 0)
+	_, err = repo.UpdateAddress(ctx, user, garbage, routing.AddressChange{Destinations: []string{"x@d.test"}, Enabled: true})
 	assert.ErrorIs(t, err, routing.ErrNotFound, "UpdateAddress")
 	assert.ErrorIs(t, repo.DeleteAddress(ctx, user, garbage), routing.ErrNotFound, "DeleteAddress")
 
@@ -280,7 +280,7 @@ func TestRoutingRepository_AddressCarriesItsEndpointIDs(t *testing.T) {
 
 	// UpdateAddress replaces the attachment set wholesale, same as
 	// destinations: detaching leaves EndpointIDs empty, not stale.
-	updated, err := repo.UpdateAddress(ctx, user, addr.ID, []string{"you@elsewhere.test"}, nil, nil, true, 0)
+	updated, err := repo.UpdateAddress(ctx, user, addr.ID, routing.AddressChange{Destinations: []string{"you@elsewhere.test"}, Enabled: true})
 	require.NoError(t, err)
 	assert.Empty(t, updated.EndpointIDs)
 }
@@ -346,7 +346,7 @@ func TestRoutingAddress_AttachesAndReadsBackAnInbox(t *testing.T) {
 	require.NotNil(t, list[0].InboxID)
 	assert.Equal(t, first, *list[0].InboxID)
 
-	updated, err := repo.UpdateAddress(ctx, owner, created.ID, nil, nil, &second, true, 0)
+	updated, err := repo.UpdateAddress(ctx, owner, created.ID, routing.AddressChange{InboxID: &second, Enabled: true})
 	require.NoError(t, err)
 	require.NotNil(t, updated.InboxID)
 	assert.Equal(t, second, *updated.InboxID)
@@ -380,7 +380,7 @@ func TestRoutingAddress_AnotherUsersInboxIsNotFound(t *testing.T) {
 	a, err := repo.CreateAddress(ctx, owner, dom.ID, str("hi"), []string{"x@d.test"}, nil, nil)
 	require.NoError(t, err)
 	for name, id := range refused {
-		_, err = repo.UpdateAddress(ctx, owner, a.ID, []string{"z@d.test"}, nil, id, false, 0)
+		_, err = repo.UpdateAddress(ctx, owner, a.ID, routing.AddressChange{Destinations: []string{"z@d.test"}, InboxID: id, Enabled: false})
 		assert.ErrorIs(t, err, routing.ErrNotFound, name)
 	}
 	got, err := repo.GetAddress(ctx, owner, a.ID)
@@ -402,7 +402,7 @@ func TestRoutingAddress_UpdateWithNilDetaches(t *testing.T) {
 	a, err := repo.CreateAddress(ctx, owner, dom.ID, str("hi"), []string{"x@d.test"}, nil, &inboxID)
 	require.NoError(t, err)
 
-	updated, err := repo.UpdateAddress(ctx, owner, a.ID, []string{"x@d.test"}, nil, nil, true, 0)
+	updated, err := repo.UpdateAddress(ctx, owner, a.ID, routing.AddressChange{Destinations: []string{"x@d.test"}, Enabled: true})
 	require.NoError(t, err)
 	assert.Nil(t, updated.InboxID)
 	got, err := repo.GetAddress(ctx, owner, a.ID)
@@ -438,7 +438,7 @@ func TestRoutingRepository_UpdateAddressRefusesAVersionThatIsNoLongerCurrent(t *
 	require.NoError(t, err)
 
 	// Two edits were prepared from version 1. The first removes b.
-	updated, err := repo.UpdateAddress(ctx, user, addr.ID, []string{"a@d.test"}, nil, nil, true, 1)
+	updated, err := repo.UpdateAddress(ctx, user, addr.ID, routing.AddressChange{Destinations: []string{"a@d.test"}, Enabled: true, IfVersion: 1})
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), updated.Version)
 
@@ -446,7 +446,7 @@ func TestRoutingRepository_UpdateAddressRefusesAVersionThatIsNoLongerCurrent(t *
 	// the destinations it read. It is refused, and none of it is written:
 	// not the flag, not b, and not the endpoint, which is a row in another
 	// table written by a later statement of the same transaction.
-	_, err = repo.UpdateAddress(ctx, user, addr.ID, []string{"a@d.test", "b@d.test"}, []string{ep.ID}, nil, false, 1)
+	_, err = repo.UpdateAddress(ctx, user, addr.ID, routing.AddressChange{Destinations: []string{"a@d.test", "b@d.test"}, EndpointIDs: []string{ep.ID}, Enabled: false, IfVersion: 1})
 	assert.ErrorIs(t, err, routing.ErrVersionMismatch)
 
 	got, err := repo.GetAddress(ctx, user, addr.ID)
@@ -457,7 +457,7 @@ func TestRoutingRepository_UpdateAddressRefusesAVersionThatIsNoLongerCurrent(t *
 	assert.Equal(t, int64(2), got.Version)
 
 	// Read again, and the same intent goes through on top of the first edit.
-	updated, err = repo.UpdateAddress(ctx, user, addr.ID, []string{"a@d.test"}, []string{ep.ID}, nil, false, 2)
+	updated, err = repo.UpdateAddress(ctx, user, addr.ID, routing.AddressChange{Destinations: []string{"a@d.test"}, EndpointIDs: []string{ep.ID}, Enabled: false, IfVersion: 2})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a@d.test"}, updated.Destinations)
 	assert.False(t, updated.Enabled)
@@ -474,14 +474,14 @@ func TestRoutingRepository_UpdateAddressWithAVersionStillReportsNotFound(t *test
 	repo, _, user, addr, ctx := newVersionedAddress(t)
 
 	const otherUser = "00000000-0000-0000-0000-000000000000"
-	_, err := repo.UpdateAddress(ctx, otherUser, addr.ID, []string{"z@d.test"}, nil, nil, true, 1)
+	_, err := repo.UpdateAddress(ctx, otherUser, addr.ID, routing.AddressChange{Destinations: []string{"z@d.test"}, Enabled: true, IfVersion: 1})
 	assert.ErrorIs(t, err, routing.ErrNotFound)
 
-	_, err = repo.UpdateAddress(ctx, user, "not-a-uuid", []string{"z@d.test"}, nil, nil, true, 1)
+	_, err = repo.UpdateAddress(ctx, user, "not-a-uuid", routing.AddressChange{Destinations: []string{"z@d.test"}, Enabled: true, IfVersion: 1})
 	assert.ErrorIs(t, err, routing.ErrNotFound)
 
 	require.NoError(t, repo.DeleteAddress(ctx, user, addr.ID))
-	_, err = repo.UpdateAddress(ctx, user, addr.ID, []string{"z@d.test"}, nil, nil, true, 1)
+	_, err = repo.UpdateAddress(ctx, user, addr.ID, routing.AddressChange{Destinations: []string{"z@d.test"}, Enabled: true, IfVersion: 1})
 	assert.ErrorIs(t, err, routing.ErrNotFound)
 }
 
@@ -494,9 +494,9 @@ func TestRoutingRepository_UpdateAddressWithoutAVersionIsUnconditional(t *testin
 	}
 	repo, _, user, addr, ctx := newVersionedAddress(t)
 
-	_, err := repo.UpdateAddress(ctx, user, addr.ID, []string{"a@d.test"}, nil, nil, true, 0)
+	_, err := repo.UpdateAddress(ctx, user, addr.ID, routing.AddressChange{Destinations: []string{"a@d.test"}, Enabled: true})
 	require.NoError(t, err)
-	updated, err := repo.UpdateAddress(ctx, user, addr.ID, []string{"c@d.test"}, nil, nil, false, 0)
+	updated, err := repo.UpdateAddress(ctx, user, addr.ID, routing.AddressChange{Destinations: []string{"c@d.test"}, Enabled: false})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"c@d.test"}, updated.Destinations)
 	assert.Equal(t, int64(3), updated.Version)
@@ -515,7 +515,7 @@ func TestRoutingRepository_ConcurrentAddressUpdatesFromTheSameReadLetOneThrough(
 	version := addr.Version
 	for i := 0; i < rounds; i++ {
 		// Every round starts from both destinations, enabled.
-		reset, err := repo.UpdateAddress(ctx, user, addr.ID, []string{"a@d.test", "b@d.test"}, nil, nil, true, version)
+		reset, err := repo.UpdateAddress(ctx, user, addr.ID, routing.AddressChange{Destinations: []string{"a@d.test", "b@d.test"}, Enabled: true, IfVersion: version})
 		require.NoError(t, err)
 		version = reset.Version
 
@@ -528,12 +528,12 @@ func TestRoutingRepository_ConcurrentAddressUpdatesFromTheSameReadLetOneThrough(
 		go func() {
 			defer wg.Done()
 			<-start
-			_, removeErr = repo.UpdateAddress(ctx, user, addr.ID, []string{"a@d.test"}, nil, nil, true, version)
+			_, removeErr = repo.UpdateAddress(ctx, user, addr.ID, routing.AddressChange{Destinations: []string{"a@d.test"}, Enabled: true, IfVersion: version})
 		}()
 		go func() {
 			defer wg.Done()
 			<-start
-			_, disableErr = repo.UpdateAddress(ctx, user, addr.ID, []string{"a@d.test", "b@d.test"}, nil, nil, false, version)
+			_, disableErr = repo.UpdateAddress(ctx, user, addr.ID, routing.AddressChange{Destinations: []string{"a@d.test", "b@d.test"}, Enabled: false, IfVersion: version})
 		}()
 		close(start)
 		wg.Wait()

@@ -78,7 +78,7 @@ func TestRepositories_AFaultIsNotReportedAsNotFound(t *testing.T) {
 			return err
 		},
 		"UpdateAddress": func() error {
-			_, err := routes.UpdateAddress(ctx, id, id, []string{"a@x.test"}, nil, nil, true, 0)
+			_, err := routes.UpdateAddress(ctx, id, id, routing.AddressChange{Destinations: []string{"a@x.test"}, Enabled: true})
 			return err
 		},
 		"DeleteAddress":          func() error { return routes.DeleteAddress(ctx, id, id) },

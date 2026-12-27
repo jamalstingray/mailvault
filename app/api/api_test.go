@@ -406,7 +406,7 @@ func (f *fakeRouting) GetAddress(_ context.Context, userID, id string) (routing.
 	return a, nil
 }
 
-func (f *fakeRouting) UpdateAddress(_ context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool, ifVersion int64) (routing.Address, error) {
+func (f *fakeRouting) UpdateAddress(_ context.Context, userID, id string, c routing.AddressChange) (routing.Address, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.updateErr != nil {
@@ -419,15 +419,15 @@ func (f *fakeRouting) UpdateAddress(_ context.Context, userID, id string, destin
 	if d, ok := f.domains[a.DomainID]; !ok || d.UserID != userID {
 		return routing.Address{}, routing.ErrNotFound
 	}
-	if ifVersion != 0 && ifVersion != a.Version {
+	if c.IfVersion != 0 && c.IfVersion != a.Version {
 		return routing.Address{}, routing.ErrVersionMismatch
 	}
 	a.Version++
-	a.Destinations = destinations
-	a.EndpointIDs = endpointIDs
-	a.InboxID = inboxID
-	f.inboxID = inboxID
-	a.Enabled = enabled
+	a.Destinations = c.Destinations
+	a.EndpointIDs = c.EndpointIDs
+	a.InboxID = c.InboxID
+	f.inboxID = c.InboxID
+	a.Enabled = c.Enabled
 	a.UpdatedAt = testTime
 	f.addresses[id] = a
 	return a, nil

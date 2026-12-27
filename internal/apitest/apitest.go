@@ -664,7 +664,7 @@ func (s *Store) GetAddress(_ context.Context, userID, id string) (routing.Addres
 	return s.addressFor(userID, id)
 }
 
-func (s *Store) UpdateAddress(_ context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool, ifVersion int64) (routing.Address, error) {
+func (s *Store) UpdateAddress(_ context.Context, userID, id string, c routing.AddressChange) (routing.Address, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -672,27 +672,27 @@ func (s *Store) UpdateAddress(_ context.Context, userID, id string, destinations
 	if err != nil {
 		return routing.Address{}, err
 	}
-	if ifVersion != 0 && ifVersion != a.Version {
+	if c.IfVersion != 0 && c.IfVersion != a.Version {
 		return routing.Address{}, routing.ErrVersionMismatch
 	}
-	if a.LocalPart == nil && len(destinations) > 0 {
+	if a.LocalPart == nil && len(c.Destinations) > 0 {
 		return routing.Address{}, routing.ErrCatchAllDestinations
 	}
-	eps, err := validateEndpointIDs(endpointIDs)
+	eps, err := validateEndpointIDs(c.EndpointIDs)
 	if err != nil {
 		return routing.Address{}, err
 	}
-	box, err := s.sinkInbox(userID, inboxID, len(destinations)+len(eps))
+	box, err := s.sinkInbox(userID, c.InboxID, len(c.Destinations)+len(eps))
 	if err != nil {
 		return routing.Address{}, err
 	}
-	if len(destinations) > routing.MaxDestinations {
+	if len(c.Destinations) > routing.MaxDestinations {
 		return routing.Address{}, routing.ErrTooManyDestinations
 	}
-	a.Destinations = destinations
+	a.Destinations = c.Destinations
 	a.EndpointIDs = eps
 	a.InboxID = box
-	a.Enabled = enabled
+	a.Enabled = c.Enabled
 	a.Version++
 	a.UpdatedAt = s.tick()
 	s.addresses[id] = a

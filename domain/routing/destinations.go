@@ -181,15 +181,16 @@ func (uc *UseCase) AddAddress(ctx context.Context, userID, domainID string, loca
 }
 
 // UpdateAddress replaces an existing address's destinations, endpoint
-// attachments, inbox and enabled flag, subject to the same validation as
-// AddAddress: validateSinks, applied to the address as it is stored.
+// attachments, inbox and enabled flag with those of c, subject to the same
+// validation as AddAddress: validateSinks, applied to the address as it is
+// stored.
 //
-// ifVersion, unless zero, is the Address.Version the caller's edit was based
-// on: if the address has been edited since, nothing is written and the
+// c.IfVersion, unless zero, is the Address.Version the caller's edit was
+// based on: if the address has been edited since, nothing is written and the
 // result is ErrVersionMismatch. A caller that read an address, changed one
-// thing and sends everything back should pass it, or it undoes whatever was
+// thing and sends everything back should set it, or it undoes whatever was
 // edited in between, such as putting back a destination someone removed.
-func (uc *UseCase) UpdateAddress(ctx context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool, ifVersion int64) (Address, error) {
+func (uc *UseCase) UpdateAddress(ctx context.Context, userID, id string, c AddressChange) (Address, error) {
 	existing, err := uc.repo.GetAddress(ctx, userID, id)
 	if err != nil {
 		return Address{}, err
@@ -202,12 +203,14 @@ func (uc *UseCase) UpdateAddress(ctx context.Context, userID, id string, destina
 
 	to, err := uc.validateSinks(ctx,
 		subject{userID: userID, domainName: existing.Domain, self: self},
-		sinks{destinations: destinations, endpointIDs: endpointIDs, inboxID: inboxID})
+		sinks{destinations: c.Destinations, endpointIDs: c.EndpointIDs, inboxID: c.InboxID})
 	if err != nil {
 		return Address{}, err
 	}
 
-	addr, err := uc.repo.UpdateAddress(ctx, userID, id, to.destinations, to.endpointIDs, to.inboxID, enabled, ifVersion)
+	// What is stored is what validation made of the sinks, not what was sent.
+	c.Destinations, c.EndpointIDs, c.InboxID = to.destinations, to.endpointIDs, to.inboxID
+	addr, err := uc.repo.UpdateAddress(ctx, userID, id, c)
 	if err != nil {
 		return Address{}, err
 	}

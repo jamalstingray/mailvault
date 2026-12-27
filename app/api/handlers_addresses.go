@@ -228,7 +228,13 @@ func (h *handler) updateAddress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a, err := h.routing.UpdateAddress(r.Context(), user.ID, chi.URLParam(r, "id"), req.Destinations, req.EndpointIDs, req.InboxID, *req.Enabled, req.Version)
+	a, err := h.routing.UpdateAddress(r.Context(), user.ID, chi.URLParam(r, "id"), routing.AddressChange{
+		Destinations: req.Destinations,
+		EndpointIDs:  req.EndpointIDs,
+		InboxID:      req.InboxID,
+		Enabled:      *req.Enabled,
+		IfVersion:    req.Version,
+	})
 	if err != nil {
 		h.fail(w, r, err)
 		return

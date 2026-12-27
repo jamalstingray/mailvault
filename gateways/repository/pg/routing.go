@@ -475,14 +475,14 @@ SELECT EXISTS (
 // the row update and the sink replacements happen in one transaction. With
 // ifVersion set, the address must also still be at that version, or the
 // result is ErrVersionMismatch and nothing is written.
-func (r *RoutingRepository) UpdateAddress(ctx context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool, ifVersion int64) (routing.Address, error) {
+func (r *RoutingRepository) UpdateAddress(ctx context.Context, userID, id string, c routing.AddressChange) (routing.Address, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return routing.Address{}, fmt.Errorf("beginning address transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	tag, err := tx.Exec(ctx, updateAddressSQL, userID, id, emptyIfNil(destinations), enabled, ifVersion)
+	tag, err := tx.Exec(ctx, updateAddressSQL, userID, id, emptyIfNil(c.Destinations), c.Enabled, c.IfVersion)
 	switch {
 	case isUnreadableID(err):
 		return routing.Address{}, routing.ErrNotFound
@@ -490,7 +490,7 @@ func (r *RoutingRepository) UpdateAddress(ctx context.Context, userID, id string
 		return routing.Address{}, fmt.Errorf("updating address: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		if ifVersion == 0 {
+		if c.IfVersion == 0 {
 			return routing.Address{}, routing.ErrNotFound
 		}
 		// Nothing was written. This read only tells a version that moved
@@ -505,10 +505,10 @@ func (r *RoutingRepository) UpdateAddress(ctx context.Context, userID, id string
 		return routing.Address{}, routing.ErrNotFound
 	}
 
-	if err := attachEndpoints(ctx, tx, id, userID, endpointIDs); err != nil {
+	if err := attachEndpoints(ctx, tx, id, userID, c.EndpointIDs); err != nil {
 		return routing.Address{}, err
 	}
-	if err := setInbox(ctx, tx, id, userID, inboxID); err != nil {
+	if err := setInbox(ctx, tx, id, userID, c.InboxID); err != nil {
 		return routing.Address{}, err
 	}
 

@@ -127,6 +127,23 @@ type AddressQuery struct {
 	Limit int
 }
 
+// AddressChange is one edit to an address, as UpdateAddress applies it. It
+// replaces everything about the address that can be edited: a field left at
+// its zero value is written as that, not kept as it was.
+type AddressChange struct {
+	Destinations []string
+	// EndpointIDs are the endpoints the address is to deliver to.
+	EndpointIDs []string
+	// InboxID is the inbox the address is to store mail in; nil is none.
+	InboxID *string
+	Enabled bool
+
+	// IfVersion, unless zero, is the Address.Version this edit was based
+	// on, and the edit is refused with ErrVersionMismatch if the address
+	// has been edited since. Zero applies the edit unconditionally.
+	IfVersion int64
+}
+
 // Position is a domain's or an address's place in a listing of its kind.
 type Position struct {
 	CreatedAt time.Time
@@ -247,10 +264,10 @@ type Repository interface {
 	// nothing; an id that cannot be read as one is ErrNotFound.
 	ListAddresses(ctx context.Context, userID string, q AddressQuery) ([]Address, error)
 	GetAddress(ctx context.Context, userID, id string) (Address, error) // ErrNotFound
-	// UpdateAddress replaces the address wholesale. ifVersion, unless zero,
-	// must be the stored Version, checked in the same write: ErrNotFound,
-	// ErrVersionMismatch.
-	UpdateAddress(ctx context.Context, userID, id string, destinations, endpointIDs []string, inboxID *string, enabled bool, ifVersion int64) (Address, error)
+	// UpdateAddress replaces the address wholesale. c.IfVersion, unless
+	// zero, must be the stored Version, checked in the same write:
+	// ErrNotFound, ErrVersionMismatch.
+	UpdateAddress(ctx context.Context, userID, id string, c AddressChange) (Address, error)
 	DeleteAddress(ctx context.Context, userID, id string) error // ErrNotFound
 }
 

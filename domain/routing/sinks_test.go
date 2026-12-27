@@ -135,7 +135,7 @@ func TestAddressSinks_OneSetOfRulesForCreatingAndEditing(t *testing.T) {
 		// Something valid to edit, with sinks no row uses.
 		base, err := u.AddAddress(context.Background(), "u1", d.ID, localPart(r), nil, []string{"ep-before"}, nil)
 		require.NoError(t, err)
-		return u.UpdateAddress(context.Background(), "u1", base.ID, r.dests, r.endpoints, r.inbox, true, 0)
+		return u.UpdateAddress(context.Background(), "u1", base.ID, AddressChange{Destinations: r.dests, EndpointIDs: r.endpoints, InboxID: r.inbox, Enabled: true})
 	}
 
 	for _, r := range rows {
@@ -168,6 +168,6 @@ func TestUpdateAddress_JudgesTheAddressAsItIsStored(t *testing.T) {
 
 	alias, err := u.AddAddress(context.Background(), "u1", d.ID, str(" Hello "), []string{"me@dest.test"}, nil, nil)
 	require.NoError(t, err)
-	_, err = u.UpdateAddress(context.Background(), "u1", alias.ID, []string{"HELLO@example.com"}, nil, nil, true, 0)
+	_, err = u.UpdateAddress(context.Background(), "u1", alias.ID, AddressChange{Destinations: []string{"HELLO@example.com"}, Enabled: true})
 	assert.ErrorIs(t, err, ErrDestinationLoop, "the alias is hello@example.com, as normalised when it was created")
 }
