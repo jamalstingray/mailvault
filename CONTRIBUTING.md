@@ -124,6 +124,51 @@ when it starts. A migration that has shipped is never edited: add a new one,
 with `make migration/create NAME=what_it_does`, which needs the
 [`migrate` CLI](https://github.com/golang-migrate/migrate).
 
+## What has to stay true
+
+These are the properties the rest is built on. A change may move the code
+that keeps one of them; it may not stop keeping it.
+
+- **`250` after `DATA` means every sink of every recipient took the
+  message.** The server has no queue: it delivers inside the SMTP
+  transaction, and that one reply is all that decides whether the sender
+  tries again. Inboxes and endpoints go first and the relay last, because
+  only the first two can recognise a repeat. Anything that may work later is
+  a `451`, never a `250` with the failure logged.
+  [docs/delivery.md](docs/delivery.md), `forward.Deliver`.
+- **What each sink keeps.** Forwarding and endpoints keep no mail: the
+  message is gone when the transaction ends, and what an endpoint leaves is
+  its health, not its payload. An inbox keeps ciphertext it cannot read,
+  encrypted in the process that received the message, until it expires. No
+  path stores a message in the clear.
+  [docs/inbox.md](docs/inbox.md), [docs/webhooks.md](docs/webhooks.md).
+- **A retry must be safe.** A sender that gets `451` sends the whole message
+  again, so storing it in an inbox twice keeps one copy, and a post to an
+  endpoint carries the same idempotency key every time. The same goes for
+  what the server repeats itself: a verification recorded twice, a domain
+  recheck, a migration run again.
+- **A write decides on the row it writes, not on what was read before.**
+  Addresses and endpoints carry a `version`, and an edit based on an old one
+  is refused with `409` and writes nothing. Whatever depends on a slow step,
+  a DNS answer or an endpoint's handshake, is written only if the row is
+  still the one the step looked at, in the same statement. A check followed
+  by a separate write, with nothing holding the row in between, is a race,
+  and the PostgreSQL tests in `gateways/repository/pg` run the two sides at
+  once to show it.
+- **Both ends of a contract change in one commit, with a test where they
+  meet.** `pkg/mailvault` and the CLI are tested against the real router
+  (`internal/apitest`), and the `smtp` role against the real internal API.
+  What a receiver of a webhook depends on, the payload and its signature, is
+  pinned in `internal/hookpayload` and `internal/websign` and described in
+  [docs/webhooks.md](docs/webhooks.md). Error codes, CLI exit codes and JSON
+  field names are part of the contract: a test that pins one is changed on
+  purpose, with the documentation, and with a line in the changelog.
+- **Logs name things by id.** No message content, no API key or
+  verification token, no email address of a sender or a recipient (a refused
+  recipient is logged by its domain alone) and no endpoint URL. An error
+  whose text could carry one of those is logged as a label from a fixed list
+  instead (`internal/safecause`), or not at all.
+
 ## Sending a change
 
 1. For a change to behaviour or to the API, an issue first is worth the
