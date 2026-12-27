@@ -140,11 +140,15 @@ X-MailVault-Action: quarantine                           only on a quarantined m
 [marked](verification.md#2-the-four-outcomes), and what to do about that is
 yours to decide. It is there only for a quarantine. A message that was
 accepted has no such field from us, and one that was rejected is never
-posted. Ours is the field directly under our `Authentication-Results`, before
-the message begins. A field of that name anywhere further down came with the
-message, from its sender, and says nothing. It is part of the body, so it is
-covered by the signature and encrypted with the rest; it is never an HTTP
-header.
+posted. A field of that name is always ours: one that a message arrives
+with is renamed `X-Original-MailVault-Action` before the message goes
+anywhere, as a forged `Authentication-Results` naming this server is renamed
+`X-Original-Authentication-Results`. It is part of the body, so it is covered
+by the signature and encrypted with the rest; it is never an HTTP header.
+
+A message whose first line begins with a space or a tab is posted with a
+blank line before it, as a body with no header. Such a line would otherwise
+be read as the end of our last field.
 
 No `Received:` line is added — we are not relaying to another MTA, and a
 `Received:` field recording a hop to an HTTP endpoint would be a lie in a

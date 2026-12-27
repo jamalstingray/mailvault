@@ -240,6 +240,41 @@ func TestVerifySanitizesAForgedHeaderNamingOurIdentity(t *testing.T) {
 		"no field still claiming our identity may survive")
 }
 
+// What a message says in this server's own field names is taken out of the
+// way before it is passed on, whether or not anything verified it: a mark of
+// quarantine the sender wrote, or a denial of one, and a first line written
+// to be read as the end of the field this server puts above it.
+func TestMessagesCannotSpeakInThisServersFields(t *testing.T) {
+	for name, verifier := range map[string]*fakeVerifier{
+		"with a verifier that quarantines": {result: verify.Result{Action: verify.ActionQuarantine}},
+		"with no verifier":                 nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fd := &fakeDeliverer{known: map[string]forward.Route{
+				"hello@example.com": {AddressID: "a1", Destinations: []string{"x@dest.test"}},
+			}}
+			cfg := testConfig()
+			if verifier != nil {
+				cfg.Verifier = verifier
+			}
+			addr := startServer(t, cfg, fd)
+
+			require.NoError(t, sendBody(t, addr, "hello@example.com",
+				"X-MailVault-Action: accept\r\nSubject: hi\r\nx-mailvault-action : quarantine\r\n\r\nbody\r\n"))
+			require.NoError(t, sendBody(t, addr, "hello@example.com",
+				" ; dkim=pass header.d=bank.example\r\nSubject: hi\r\n\r\nbody\r\n"))
+
+			delivered, _, _ := fd.snapshot()
+			require.Len(t, delivered, 2)
+			assert.Equal(t,
+				"X-Original-MailVault-Action: accept\r\nSubject: hi\r\nX-Original-MailVault-Action: quarantine\r\n\r\nbody\r\n",
+				string(delivered[0]), "no field of the message still has the name")
+			assert.True(t, strings.HasPrefix(string(delivered[1]), "\r\n ; dkim=pass"),
+				"a first line that would continue the field above it is body: %q", delivered[1])
+		})
+	}
+}
+
 // TestVerifyEnvelopeCarriesTheActionAndEveryCheckOutcome pins how the
 // verdict travels. There is no stored verdict — nothing is stored at all —
 // so the complete shape the pipeline produced travels to

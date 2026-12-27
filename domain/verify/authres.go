@@ -127,6 +127,12 @@ func SanitizeAuthResults(raw []byte, identity string) []byte {
 // no blank line at all (malformed, or truncated) is treated as all-header,
 // no body, rather than scanning past a boundary that was never found.
 func findHeaderEnd(raw []byte) int {
+	// A message that opens with the blank line has no header at all. The
+	// searches below look for a blank line after a field, and would take
+	// the first one in the body for the end of a header that is not there.
+	if bytes.HasPrefix(raw, []byte("\r\n")) || bytes.HasPrefix(raw, []byte("\n")) {
+		return 0
+	}
 	if i := bytes.Index(raw, []byte("\r\n\r\n")); i >= 0 {
 		return i + 2
 	}
@@ -164,8 +170,8 @@ func splitHeaderFields(header []byte) [][]byte {
 // everything from the colon onward — value, folding, terminators — is kept
 // byte-for-byte.
 func renameIfOwnAuthResults(field []byte, identity string) []byte {
-	colon := bytes.IndexByte(field, ':')
-	if colon < 0 || !strings.EqualFold(string(field[:colon]), authResultsFieldName) {
+	colon, ok := fieldNamed(field, authResultsFieldName)
+	if !ok {
 		return field
 	}
 

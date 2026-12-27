@@ -299,6 +299,13 @@ func (s *session) Data(r io.Reader) error {
 		action = result.Action
 	}
 
+	// Verified or not, the message is about to have this server's own
+	// fields put above it: a Received line always, and with a verifier its
+	// Authentication-Results and the quarantine mark. What the message
+	// itself says in those fields' names, or could add to them from its
+	// first line, is taken out of the way first.
+	raw = verify.SanitizeReserved(raw)
+
 	routes := make([]forward.Route, len(s.rcpts))
 	for i, r := range s.rcpts {
 		routes[i] = r.route
