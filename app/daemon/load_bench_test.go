@@ -1,0 +1,570 @@
+package daemon
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/textproto"
+	"os"
+	"runtime/debug"
+	"runtime/metrics"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"filippo.io/age"
+	"github.com/ardanlabs/conf/v3"
+	"github.com/emersion/go-smtp"
+	"github.com/mailvault/mailvault/domain/forward"
+	"github.com/mailvault/mailvault/domain/inbox"
+	posterhttp "github.com/mailvault/mailvault/gateways/poster/http"
+	"github.com/mailvault/mailvault/internal/egress"
+	"github.com/mailvault/mailvault/internal/websign"
+)
+
+// BenchmarkSessions measures what the SMTP half of the daemon costs under
+// concurrent sessions: how long a message takes, how many get through, and
+// how much memory the process holds while they do. Run it with:
+//
+//	make bench-load
+//
+// which is
+//
+//	go test ./app/daemon/ -run '^$' -bench '^BenchmarkSessions$' -benchtime 2s -timeout 60m
+//
+// One message is one SMTP connection from greeting to QUIT, and b.N of them
+// are sent by as many senders at once as the row says. What they are sent
+// through is what buildMail builds for a daemon whose environment sets
+// nothing: the listener with its limits, verification, the relay client, the
+// webhook poster and the inbox depositor. Only the far ends are stand-ins,
+// on loopback: a DNS server that knows no name, a smart host, an HTTP
+// receiver and an inbox store, each of which reads what it is sent and keeps
+// none of it. See loadSettings for the few settings that differ from the
+// defaults, and docs/running.md for how to read the columns.
+//
+// The rows are every combination of:
+//
+//   - dest: fast, where each far end answers at once, and slow, where each
+//     waits slowDestination before it does. A slow far end is what holds a
+//     message in memory: nothing is freed until every destination answered.
+//   - route: where the recipient delivers, to a relay, a webhook, an inbox,
+//     or all three.
+//   - size: the message, up to the largest that every destination takes.
+//   - sessions: senders at once, up to SMTP_MAX_CONCURRENT_CONNECTIONS.
+//
+// The sender and the far ends run in the process being measured, so the
+// memory columns include them. They are written to cost the same for a small
+// message and a large one: the sender writes a message it built once, and
+// the far ends read into a fixed buffer.
+func BenchmarkSessions(b *testing.B) {
+	sizes := []struct {
+		name  string
+		bytes int
+	}{
+		{"64KiB", 64 << 10},
+		{"1MiB", 1 << 20},
+		{"3MiB", 3 << 20}, // about the largest an inbox stores: INBOX_MAX_MESSAGE_BYTES
+		// Not 25 MiB, the most SMTP takes: a webhook payload is the message
+		// and a little more, and WEBHOOK_MAX_BYTES is 25 MiB too. An inbox
+		// refuses a message this long, and that refusal is what its rows
+		// measure.
+		{"24MiB", 24 << 20},
+	}
+	destinations := []struct {
+		name  string
+		delay time.Duration
+	}{
+		{"fast", 0},
+		{"slow", slowDestination},
+	}
+
+	for _, dest := range destinations {
+		b.Run("dest="+dest.name, func(b *testing.B) {
+			addr := startLoadTarget(b, dest.delay)
+			for _, route := range loadRouteNames {
+				for _, size := range sizes {
+					message := loadMessage(size.bytes)
+					for _, sessions := range []int{1, 5, 10} {
+						name := fmt.Sprintf("route=%s/size=%s/sessions=%d", route, size.name, sessions)
+						b.Run(name, func(b *testing.B) {
+							runSessions(b, addr, route+"@"+loadDomain, message, sessions)
+						})
+					}
+				}
+			}
+		})
+	}
+}
+
+const (
+	// slowDestination is how long a slow far end takes to answer: long
+	// against the milliseconds a message takes on loopback, short against
+	// every timeout, so a slow row measures waiting and not giving up.
+	slowDestination = 200 * time.Millisecond
+
+	loadDomain = "bench.test"
+
+	// sampleEvery is how often the memory of the process is looked at while
+	// a row runs. A peak shorter than this can be missed.
+	sampleEvery = 5 * time.Millisecond
+)
+
+// loadRouteNames are the recipients of loadRoutes, in the order reported.
+var loadRouteNames = []string{"relay", "webhook", "inbox", "all"}
+
+// loadSettings is the configuration of a daemon whose environment sets
+// nothing, pointed at the stand-ins, with the four things changed that a
+// measurement from one machine needs changed:
+//
+//   - Every sender here has the same address, so the limits on one source
+//     are lifted to the limit on all of them, and the rate limit is off.
+//     What is measured is the server at its connection limit, not its
+//     defence against one peer.
+//   - The far ends are on loopback and speak plain HTTP and SMTP, which the
+//     webhook screen and the relay refuse outside development.
+func loadSettings(b *testing.B, relayAddr, dnsAddr string) Config {
+	b.Helper()
+
+	var cfg Config
+	if _, err := conf.Parse("BENCHMV_LOAD_DEFAULTS", &cfg); err != nil {
+		b.Fatal(err)
+	}
+	cfg.Environment = "development"
+	cfg.SMTPAddress = "127.0.0.1:0"
+	cfg.SMTPHostname = "mx.bench.test"
+	cfg.SMTPTLSMode = "off"
+
+	cfg.SMTPMaxConnectionsPerIP = cfg.SMTPMaxConcurrentConnections
+	cfg.SMTPRatePerMinute, cfg.SMTPRateBurst = 0, 0
+
+	cfg.RelayAddress = relayAddr
+	cfg.RelayTLSMode = "off"
+	cfg.VerifyDNSResolver = dnsAddr
+	cfg.WebhookSigningKey = base64.StdEncoding.EncodeToString([]byte("32-byte seed for webhook signing"))
+	cfg.WebhookSigningKeyID = "bench"
+	cfg.WebhookAllowInsecure = true
+	cfg.WebhookAllowPrivate = true
+	return cfg
+}
+
+// startLoadTarget starts the SMTP half of a daemon and the far ends it
+// delivers to, each of which takes delay to answer, and returns the address
+// to send mail to.
+func startLoadTarget(b *testing.B, delay time.Duration) string {
+	b.Helper()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		time.Sleep(delay)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	b.Cleanup(hook.Close)
+
+	cfg := loadSettings(b, startSmartHost(b, delay), startEmptyDNS(b))
+
+	guard, err := egress.New(cfg.egressConfig())
+	if err != nil {
+		b.Fatal(err)
+	}
+	signer, err := websign.NewSigner(cfg.WebhookSigningKey, cfg.WebhookSigningKeyID)
+	if err != nil {
+		b.Fatal(err)
+	}
+	poster, err := posterhttp.New(posterhttp.Config{Guard: guard, Signer: signer, MaxBytes: cfg.WebhookMaxBytes, Log: log})
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	m, err := buildMail(cfg, loadRoutes(b, hook.URL), poster, discardingInbox{delay: delay}, log)
+	if err != nil {
+		b.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- m.srv.Serve(m.ln) }()
+	b.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = m.srv.Shutdown(ctx)
+		if err := <-served; err != nil {
+			b.Errorf("the SMTP server stopped with: %v", err)
+		}
+	})
+	return m.ln.Addr().String()
+}
+
+// loadRoutes is where each recipient of loadDomain delivers: the local part
+// names the destinations. The endpoint and the inbox encrypt, as the CLI
+// sets both up unless told otherwise.
+func loadRoutes(b *testing.B, hookURL string) staticRoutes {
+	b.Helper()
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		b.Fatal(err)
+	}
+	recipient := identity.Recipient().String()
+
+	mailbox := []string{"mailbox@elsewhere.test"}
+	endpoints := []forward.Endpoint{{ID: "endpoint-1", URL: hookURL, AgeRecipient: recipient, Format: "raw", Encrypt: true}}
+	box := &forward.Inbox{ID: "inbox-1", AgeRecipient: recipient}
+
+	return staticRoutes{
+		"relay":   {Destinations: mailbox},
+		"webhook": {Endpoints: endpoints},
+		"inbox":   {Inbox: box},
+		"all":     {Destinations: mailbox, Endpoints: endpoints, Inbox: box},
+	}
+}
+
+// staticRoutes is a forward.Repository that knows the recipients it was
+// given and looks nothing up.
+type staticRoutes map[string]forward.Route
+
+func (r staticRoutes) ResolveRecipient(_ context.Context, domain, localPart string) (forward.Route, error) {
+	route, ok := r[localPart]
+	if !ok || domain != loadDomain {
+		return forward.Route{}, forward.ErrRecipientNotFound
+	}
+	route.AddressID = "address-" + localPart
+	route.Recipient = localPart + "@" + domain
+	return route, nil
+}
+
+// discardingInbox is a depositor.Sink that stores nothing: what is measured
+// is building and encrypting what an inbox would store, not a database.
+type discardingInbox struct{ delay time.Duration }
+
+func (s discardingInbox) Deposit(context.Context, inbox.Deposit) (bool, error) {
+	time.Sleep(s.delay)
+	return true, nil
+}
+
+// startSmartHost starts an SMTP server that accepts every message, reads it
+// into a fixed buffer and keeps none of it, and returns its address.
+func startSmartHost(b *testing.B, delay time.Duration) string {
+	b.Helper()
+	srv := smtp.NewServer(smartHost{delay: delay})
+	srv.Domain = "smarthost.bench.test"
+	srv.AllowInsecureAuth = true
+	srv.ReadTimeout, srv.WriteTimeout = time.Minute, time.Minute
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		b.Fatal(err)
+	}
+	go func() { _ = srv.Serve(ln) }()
+	b.Cleanup(func() { _ = srv.Close() })
+	return ln.Addr().String()
+}
+
+type smartHost struct{ delay time.Duration }
+
+func (h smartHost) NewSession(*smtp.Conn) (smtp.Session, error) { return h, nil }
+func (smartHost) Mail(string, *smtp.MailOptions) error          { return nil }
+func (smartHost) Rcpt(string, *smtp.RcptOptions) error          { return nil }
+func (smartHost) Reset()                                        {}
+func (smartHost) Logout() error                                 { return nil }
+
+func (h smartHost) Data(r io.Reader) error {
+	_, err := io.Copy(io.Discard, r)
+	time.Sleep(h.delay)
+	return err
+}
+
+// startEmptyDNS starts a DNS server that answers every question with "no
+// such name", and returns its address. Verification then finds a sender that
+// publishes nothing, which costs it every lookup it makes and none of the
+// network.
+func startEmptyDNS(b *testing.B) string {
+	b.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = pc.Close() })
+
+	go func() {
+		query := make([]byte, 1500)
+		for {
+			n, from, err := pc.ReadFrom(query)
+			if err != nil {
+				return
+			}
+			if reply, ok := noSuchName(query[:n]); ok {
+				_, _ = pc.WriteTo(reply, from)
+			}
+		}
+	}()
+	return pc.LocalAddr().String()
+}
+
+// noSuchName is the NXDOMAIN reply to a DNS query: its header and its one
+// question, with nothing after them. ok is false for a packet that is not a
+// query with a question.
+func noSuchName(query []byte) (reply []byte, ok bool) {
+	const header = 12
+	if len(query) < header {
+		return nil, false
+	}
+	// The question: a name, as labels up to an empty one, then type and class.
+	end := header
+	for end < len(query) && query[end] != 0 {
+		end += int(query[end]) + 1
+	}
+	end += 1 + 4
+	if end > len(query) {
+		return nil, false
+	}
+
+	reply = append([]byte(nil), query[:end]...)
+	reply[2] = 0x80 | query[2]&0x79 // a response, with the query's opcode and RD
+	reply[3] = 0x80 | 3             // recursion available, NXDOMAIN
+	reply[4], reply[5] = 0, 1       // one question
+	for i := 6; i < header; i++ {   // and no records
+		reply[i] = 0
+	}
+	return reply, true
+}
+
+// loadMessage is a well-formed message of size bytes or a few fewer, whose
+// lines need no dot-stuffing, so that what is sent is what was built.
+func loadMessage(size int) []byte {
+	const header = "From: Sender <sender@remote.test>\r\nTo: someone@bench.test\r\nSubject: load\r\n" +
+		"Date: Fri, 04 Sep 2026 12:00:00 +0000\r\nMessage-ID: <load@remote.test>\r\n\r\n"
+	const line = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\r\n"
+	raw := make([]byte, 0, size)
+	raw = append(raw, header...)
+	for len(raw)+len(line) <= size {
+		raw = append(raw, line...)
+	}
+	return raw
+}
+
+// runSessions sends b.N messages to rcpt at addr from sessions senders at
+// once and reports what it measured.
+func runSessions(b *testing.B, addr, rcpt string, message []byte, sessions int) {
+	b.Helper()
+
+	// What the rows before this one left behind goes back to the system, or
+	// it would be counted in this one's resident memory.
+	debug.FreeOSMemory()
+
+	took := make([]time.Duration, b.N)
+	var next, deferred, refused atomic.Int64
+	var failed atomic.Pointer[error]
+
+	watch := watchMemory()
+	gcBefore := gcCPUSeconds()
+	b.SetBytes(int64(len(message)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	start := time.Now()
+
+	var senders sync.WaitGroup
+	for range sessions {
+		senders.Go(func() {
+			for {
+				i := next.Add(1) - 1
+				if i >= int64(b.N) {
+					return
+				}
+				sent := time.Now()
+				code, err := sendOnce(addr, rcpt, message)
+				took[i] = time.Since(sent)
+				switch {
+				case err != nil:
+					failed.CompareAndSwap(nil, &err)
+				case code/100 == 4:
+					deferred.Add(1)
+				case code/100 == 5:
+					refused.Add(1)
+				}
+			}
+		})
+	}
+	senders.Wait()
+
+	elapsed := time.Since(start)
+	b.StopTimer()
+	peak := watch.stop()
+	if err := failed.Load(); err != nil {
+		b.Fatalf("a session ended without an answer about its message: %v", *err)
+	}
+
+	n := float64(b.N)
+	slices.Sort(took)
+	ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
+	b.ReportMetric(n/elapsed.Seconds(), "msgs/s")
+	b.ReportMetric(ms(percentile(took, 50)), "p50-ms")
+	b.ReportMetric(ms(percentile(took, 95)), "p95-ms")
+	b.ReportMetric(ms(percentile(took, 99)), "p99-ms")
+	b.ReportMetric(100*float64(deferred.Load())/n, "deferred-%")
+	b.ReportMetric(100*float64(refused.Load())/n, "refused-%")
+	b.ReportMetric(1000*(gcCPUSeconds()-gcBefore)/n, "gc-cpu-ms/msg")
+	b.ReportMetric(mebibytes(peak.heap), "peak-heap-MiB")
+	if peak.resident > 0 {
+		b.ReportMetric(mebibytes(peak.resident), "peak-rss-MiB")
+	}
+}
+
+// percentile is the p-th percentile of sorted, by the nearest-rank method:
+// the smallest value that at least p in a hundred are at or under.
+func percentile(sorted []time.Duration, p int) time.Duration {
+	if len(sorted) == 0 {
+		return 0
+	}
+	rank := (len(sorted)*p + 99) / 100
+	return sorted[max(rank, 1)-1]
+}
+
+func mebibytes(n uint64) float64 { return float64(n) / (1 << 20) }
+
+// sendOnce delivers message to rcpt over one connection of its own, and
+// returns the reply code that settled it: the one to the message itself, or
+// the first refusal before it. err is a connection that ended without one.
+//
+// It does not return until the server has closed the connection. A server at
+// its connection limit turns the next one away, and a sender that counted
+// its own close as the end would race the server to it.
+func sendOnce(addr, rcpt string, message []byte) (code int, err error) {
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetDeadline(time.Now().Add(2 * time.Minute)); err != nil {
+		return 0, err
+	}
+	text := textproto.NewConn(conn)
+
+	// The greeting, then each command, until one is not answered with the
+	// code that lets the next one be sent.
+	if code, _, err = text.ReadResponse(0); err != nil || code != 220 {
+		return code, err
+	}
+	steps := []struct {
+		command string
+		want    int
+	}{
+		{"EHLO client.remote.test", 250},
+		{"MAIL FROM:<sender@remote.test>", 250},
+		{"RCPT TO:<" + rcpt + ">", 250},
+		{"DATA", 354},
+	}
+	for _, step := range steps {
+		if err := text.PrintfLine("%s", step.command); err != nil {
+			return 0, err
+		}
+		if code, _, err = text.ReadResponse(0); err != nil || code != step.want {
+			return code, err
+		}
+	}
+
+	if _, err := conn.Write(message); err != nil {
+		return 0, err
+	}
+	if _, err := conn.Write([]byte(".\r\n")); err != nil {
+		return 0, err
+	}
+	if code, _, err = text.ReadResponse(0); err != nil {
+		return code, err
+	}
+
+	if err := text.PrintfLine("QUIT"); err == nil {
+		_, _ = io.Copy(io.Discard, text.R)
+	}
+	return code, nil
+}
+
+// memoryPeak is the most memory a process was seen to hold while it was
+// watched. resident is zero where it cannot be read.
+type memoryPeak struct {
+	// heap is the bytes of the Go heap occupied by objects, live or not yet
+	// collected.
+	heap uint64
+	// resident is the physical memory of the whole process, as the kernel
+	// counts it.
+	resident uint64
+}
+
+type memoryWatch struct {
+	done chan struct{}
+	peak chan memoryPeak
+}
+
+// watchMemory looks at the memory of this process every sampleEvery until
+// stop is called.
+func watchMemory() *memoryWatch {
+	w := &memoryWatch{done: make(chan struct{}), peak: make(chan memoryPeak, 1)}
+	go func() {
+		var peak memoryPeak
+		heap := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+		look := func() {
+			metrics.Read(heap)
+			if heap[0].Value.Kind() == metrics.KindUint64 {
+				peak.heap = max(peak.heap, heap[0].Value.Uint64())
+			}
+			peak.resident = max(peak.resident, residentBytes())
+		}
+		tick := time.NewTicker(sampleEvery)
+		defer tick.Stop()
+		for {
+			look()
+			select {
+			case <-tick.C:
+			case <-w.done:
+				look()
+				w.peak <- peak
+				return
+			}
+		}
+	}()
+	return w
+}
+
+func (w *memoryWatch) stop() memoryPeak {
+	close(w.done)
+	return <-w.peak
+}
+
+// residentBytes is the resident set size of this process, from the VmRSS
+// line of /proc/self/status, or zero on a system that has no such file.
+func residentBytes() uint64 {
+	raw, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return 0
+	}
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		value, ok := strings.CutPrefix(line, "VmRSS:")
+		if !ok {
+			continue
+		}
+		// "   123456 kB"
+		kib, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimSpace(value), " kB"), 10, 64)
+		if err != nil {
+			return 0
+		}
+		return kib << 10
+	}
+	return 0
+}
+
+// gcCPUSeconds is the processor time this process has spent collecting
+// garbage, as the runtime estimates it at the end of each collection.
+func gcCPUSeconds() float64 {
+	gc := []metrics.Sample{{Name: "/cpu/classes/gc/total:cpu-seconds"}}
+	metrics.Read(gc)
+	if gc[0].Value.Kind() != metrics.KindFloat64 {
+		return 0
+	}
+	return gc[0].Value.Float64()
+}

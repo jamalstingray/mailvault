@@ -1,4 +1,4 @@
-.PHONY: build test test-full lint modules vuln vuln-source vuln-dist check release-snapshot \
+.PHONY: build test test-full bench-load lint modules vuln vuln-source vuln-dist check release-snapshot \
 	print-golangci-lint-version print-goreleaser-version migration/create
 
 # The versions of the tools the targets below run. The CI workflow calls
@@ -24,6 +24,19 @@ test:
 test-full:
 	go test -race -coverprofile=coverage.out ./...
 	@go tool cover -func=coverage.out | tail -n 1
+
+# How long each row of bench-load sends mail for. A count, such as 50x,
+# sends that many messages in every row instead.
+BENCHTIME := 2s
+
+# Latency, throughput and memory of the SMTP half under concurrent sessions,
+# by where the mail goes, how large it is and how many senders there are:
+# BenchmarkSessions in app/daemon, read as docs/running.md says. It needs no
+# Docker and nothing outside this machine, takes several minutes and, in its
+# largest rows, about 2 GB of memory. It is a measurement, not a check: it
+# is not part of `make check` and nothing fails on its numbers.
+bench-load:
+	go test ./app/daemon/ -run '^$$' -bench '^BenchmarkSessions$$' -benchtime $(BENCHTIME) -timeout 60m
 
 # golangci-lint is installed from its releases, not built here, so this
 # checks that the one on PATH is the version CI runs: a different version

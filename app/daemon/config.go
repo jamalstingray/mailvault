@@ -212,15 +212,18 @@ type Config struct {
 	//
 	// The rspamd check reads the message where it is and adds no copy.
 	//
-	// So a relayed message of the maximum size holds about three times its
-	// size, 75 MB, and more with endpoints. Budget roughly 3-4x
-	// SMTP_MAX_MESSAGE_BYTES per connection: ten connections come to about
-	// 1 GB, meant to fit a small (2 GB+) host with headroom for the OS — not
-	// for Postgres, if it is on the same host; budget that separately and
-	// lower this if need be. If SMTP_MAX_MESSAGE_BYTES changes, this is the
-	// number to reconsider with it: the bound is the product of the two.
+	// Measured (BenchmarkSessions in this package, read in docs/running.md),
+	// a message of about the maximum size that is only relayed holds under
+	// four times its size while its connection is in DATA, about 90 MiB, and
+	// one that is posted to an encrypting endpoint about seven times, about
+	// 175 MiB. Ten connections come to about 0.9 GiB of relayed mail, which
+	// fits a small (2 GB) host with headroom for the OS, and to about
+	// 1.8 GiB with endpoints, which does not. Neither leaves room for
+	// Postgres, if it is on the same host; budget that separately and lower
+	// this if need be. If SMTP_MAX_MESSAGE_BYTES changes, this is the number
+	// to reconsider with it: the bound is the product of the two.
 	//
-	// What Deliver and an inbox deposit allocate is measured by
+	// What Deliver and an inbox deposit allocate on their own is measured by
 	// BenchmarkDeliver in domain/forward and BenchmarkDeposit in
 	// gateways/depositor.
 	SMTPMaxConcurrentConnections int `conf:"env:SMTP_MAX_CONCURRENT_CONNECTIONS,default:10"`
