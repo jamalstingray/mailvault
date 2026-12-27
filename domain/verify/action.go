@@ -223,8 +223,21 @@ func Decide(cfg Config, r Result) (Action, float64) {
 		// rule 5 is.
 		return ActionReject, score
 
-	case score >= cfg.QuarantineAt:
-		// Rule 14.
+	case score >= cfg.QuarantineAt || r.DMARC.Status == StatusPermError:
+		// Rule 14: the score says so, or the message has no one From this
+		// server could check: none, one that does not parse, or more than
+		// one by any reader's count (see rfc5322FromDomain).
+		//
+		// The second half is not left to the score, though the score counts
+		// it too. A sender who authenticates their own domain perfectly
+		// scores nothing else, and 0.3 for the From is under QuarantineAt:
+		// they could write a second From naming a domain that publishes
+		// p=reject, have DMARC evaluate neither, and be accepted with that
+		// name shown to the reader. Rules 5 to 7 would have stopped the
+		// same message with one From. A message nobody can say the sender
+		// of is tagged, whatever else is true of it; it is still delivered,
+		// so a mailing list or a script that writes a strange From loses
+		// nothing but the tag's absence.
 		return ActionQuarantine, score
 
 	default:
@@ -320,7 +333,9 @@ func computeScore(r Result) float64 {
 		// with no SPF record already scores 0.1 (SPF none) + 0.2 (DKIM
 		// none) = 0.3 and is accepted; adding this +0.3 takes the same
 		// message to 0.6, over QuarantineAt (0.5), so it is tagged
-		// instead of silently accepted or bounced outright.
+		// instead of silently accepted or bounced outright. Rule 14 does
+		// not depend on that arithmetic to tag such a message; what the
+		// score adds is how close it is to RejectAt.
 		tenths += 3
 	}
 

@@ -1,6 +1,9 @@
 package verify
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // ladderCase is one row of the ladder table (Decide's ladder in action.go).
 // rule identifies which of the fifteen numbered rules this case is meant to
@@ -266,6 +269,22 @@ var ladderCases = []ladderCase{
 		wantScore:  0.5,
 	},
 	{
+		// A sender who authenticates their own domain and writes a second
+		// From, naming a domain that publishes p=reject: DMARC evaluates
+		// neither, and every other check passes. The score alone (0.3)
+		// would accept it, with the second name shown to the reader.
+		name: "rule14_a_from_that_cannot_be_evaluated_quarantines_whatever_the_score",
+		rule: 14,
+		cfg:  DefaultConfig(),
+		result: Result{
+			DMARC: DMARCResult{Status: StatusPermError}, // +0.3, under cfg.QuarantineAt
+			SPF:   SPFResult{Status: StatusPass, Domain: "evil.example"},
+			DKIM:  DKIMResult{Status: StatusPass},
+		},
+		wantAction: ActionQuarantine,
+		wantScore:  0.3,
+	},
+	{
 		name: "rule15_unsigned_mail_from_domain_with_no_spf_record_accepts",
 		rule: 15,
 		cfg:  DefaultConfig(),
@@ -399,10 +418,13 @@ var scoreCases = []scoreCase{
 		wantAction: ActionAccept,
 	},
 	{
+		// The one row whose action is not what its score alone would give:
+		// 0.3 is under QuarantineAt, and rule 14 tags a message with no
+		// From that could be checked at any score.
 		name:       "dmarc_permerror",
 		result:     Result{DMARC: DMARCResult{Status: StatusPermError}},
 		wantScore:  0.3,
-		wantAction: ActionAccept,
+		wantAction: ActionQuarantine,
 	},
 }
 
@@ -822,5 +844,52 @@ func TestDecide_OrderingDMARCQuarantinePolicyBeatsRspamdReject(t *testing.T) {
 
 	if gotAction != ActionQuarantine {
 		t.Fatalf("Action = %q, want %q — an unenforced p=reject policy (rule 6) must outrank rspamd's opinion (rules 10-11), not be escalated to Reject by it", gotAction, ActionQuarantine)
+	}
+}
+
+// From the message to the verdict: a sender spoofing a domain that
+// publishes p=reject, who passes SPF for their own domain and adds a second
+// From for it. However that second From is written, the message is not
+// accepted as if it were clean.
+func TestDecide_ASecondFromDoesNotBuyAnAcceptForASpoofedSender(t *testing.T) {
+	f := &fakeResolver{txt: map[string][]string{
+		"_dmarc.bank.example": {"v=DMARC1; p=reject"},
+		"_dmarc.evil.example": {"v=DMARC1; p=none"},
+	}}
+	spf := SPFResult{Status: StatusPass, Domain: "evil.example"}
+	dkim := DKIMResult{Status: StatusPass, Signatures: []DKIMSignature{{Domain: "evil.example", Status: StatusPass}}}
+
+	for name, header := range map[string]string{
+		"a plain second From":           "From: ceo@bank.example\r\nFrom: a@evil.example\r\n",
+		"one with space before a colon": "From: ceo@bank.example\r\nFrom : a@evil.example\r\n",
+		"one folded from its colon":     "From: ceo@bank.example\r\nFrom\r\n : a@evil.example\r\n",
+		"one behind a carriage return":  "From: ceo@bank.example\r\nSubject: x\rFrom: a@evil.example\r\n",
+		"the spoofed one hidden":        "From : ceo@bank.example\r\nFrom: a@evil.example\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := Input{Raw: []byte(header + "Subject: hi\r\n\r\nbody\r\n")}
+			cfg := DefaultConfig()
+			r := Result{SPF: spf, DKIM: dkim}
+			r.DMARC = CheckDMARC(context.Background(), f, cfg, in, spf, dkim)
+
+			action, _ := Decide(cfg, r)
+
+			if action == ActionAccept {
+				t.Fatalf("accepted, with DMARC %q for %q", r.DMARC.Status, r.DMARC.FromDomain)
+			}
+		})
+	}
+
+	// With the one From it is what it always was: a failure of the
+	// spoofed domain's own policy.
+	in := Input{Raw: []byte("From: ceo@bank.example\r\nSubject: hi\r\n\r\nbody\r\n")}
+	cfg := DefaultConfig()
+	r := Result{SPF: spf, DKIM: dkim}
+	r.DMARC = CheckDMARC(context.Background(), f, cfg, in, spf, dkim)
+	if r.DMARC.Status != StatusFail {
+		t.Fatalf("DMARC = %q, want fail", r.DMARC.Status)
+	}
+	if action, _ := Decide(cfg, r); action != ActionQuarantine {
+		t.Fatalf("Action = %q, want quarantine (p=reject, reject on policy off)", action)
 	}
 }

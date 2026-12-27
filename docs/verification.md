@@ -81,7 +81,7 @@ policy" is `VERIFY_REJECT_ON_POLICY`, which is off by default.
 | 11 | rspamd says reject | quarantine |
 | 12 | rspamd finds the message suspicious | quarantine |
 | 13 | The score is at least `VERIFY_REJECT_AT`, and reject on policy is on | reject |
-| 14 | The score is at least `VERIFY_QUARANTINE_AT` | quarantine |
+| 14 | The score is at least `VERIFY_QUARANTINE_AT`, or the message has no single `From:` that could be checked | quarantine |
 | 15 | Anything else | accept |
 
 The reasoning behind the order:
@@ -99,6 +99,15 @@ The reasoning behind the order:
   blocklists. Everything else that would reject quarantines instead, until
   `VERIFY_REJECT_ON_POLICY=true`. Turn it on once you have watched your own
   traffic.
+- **A message nobody can name the sender of is never accepted as clean.**
+  DMARC is about the domain in `From:`. A message with no `From:`, one that
+  does not parse, one naming several mailboxes, or more than one `From:` has
+  no such domain, and a second `From:` is exactly what someone would add to
+  keep a spoofed domain's `p=reject` from being applied. A `From:` counts
+  however it is written: with space or a line break before the colon, or
+  after a bare CR or LF, since some mail programs read those as fields and
+  show them. Such a message is quarantined by rule 14 even when everything
+  else about it passes.
 - **A third party's opinion ranks below the domain owner's.** rspamd is
   consulted after DMARC has had its say, and its reject is held to the same
   switch as a published `p=reject`.
@@ -136,7 +145,8 @@ Two worked cases with the default thresholds (quarantine at 0.5, reject at
 - An unsigned message from a domain with no SPF record scores 0.1 + 0.2 =
   0.3 and is accepted. That is ordinary mail from a small sender.
 - The same message with a `From:` header that cannot be parsed scores 0.6
-  and is quarantined.
+  and is quarantined. It would be at any score: rule 14 does not leave that
+  case to the arithmetic.
 
 Turning a check off does not remove its row: a disabled SPF or DKIM check
 reports "none", which scores as above. `VERIFY_ENABLE_DMARC` therefore needs
