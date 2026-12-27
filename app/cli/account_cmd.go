@@ -3,6 +3,8 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os/signal"
+	"syscall"
 
 	"github.com/mailvault/mailvault/pkg/mailvault"
 	"github.com/spf13/cobra"
@@ -20,6 +22,19 @@ func (g *globals) storeKey(key string) error {
 	g.fileConfig = cfg
 	g.apiKey = key
 	return nil
+}
+
+// outliveClosedPipe makes a write to a pipe nobody reads fail with an error
+// in place of ending the process.
+//
+// Go ends a program with SIGPIPE when it writes to its own stdout or stderr
+// and the reader has gone. That is right for a listing piped into head, and
+// wrong for a command whose output is the only showing of a key: it would
+// die on the first line it printed, with the account or key already made on
+// the server and nothing said about it. The commands that are handed a new
+// key call this before they ask for it.
+func outliveClosedPipe() {
+	signal.Ignore(syscall.SIGPIPE)
 }
 
 // printNewKey shows a freshly minted key. The key goes to stdout, because it
@@ -100,17 +115,31 @@ func newRegisterCmd(g *globals) *cobra.Command {
 				return err
 			}
 
+			outliveClosedPipe()
 			user, key, err := c.Register(cmd.Context(), email, token)
+			var apiErr *mailvault.Error
+			if errors.As(err, &apiErr) && apiErr.Code == mailvault.CodeConflict {
+				// Most often a second try after a first one that looked
+				// like it failed. The account is there; what is in doubt
+				// is who holds its key.
+				p := g.printer()
+				p.Notef("An account for %s already exists on this server, so nothing was created.", email)
+				p.Notef("If its key is stored here, this works: mailvault whoami. With the key at hand: mailvault login")
+				p.Notef("If the key is lost, whoever runs the server can issue another: mailvaultd issue-key %s", email)
+			}
 			if err != nil {
 				return err
 			}
 
 			// The server mints this plaintext once and can never show it
-			// again, so it reaches stdout before anything else that can
-			// fail, and it is stored whether or not that worked. A config
-			// file that cannot be written must not take the only copy of
-			// the credential with it, and neither must an output that
-			// cannot: either way the account exists and its email is taken.
+			// again, and the account exists from here on: its email is
+			// taken. So the key is stored first, before a single byte is
+			// written to an output that may have no reader, and it is
+			// shown whether or not storing it worked. A config file that
+			// cannot be written must not take the only copy of the
+			// credential with it, and neither must an output that cannot.
+			storeErr := g.storeKey(key)
+
 			p := g.printer()
 			var showErr error
 			if p.json {
@@ -122,7 +151,7 @@ func newRegisterCmd(g *globals) *cobra.Command {
 				p.Fields("email:", user.Email, "id:", user.ID)
 				showErr = g.printNewKey(key)
 			}
-			return g.reportRegistration(user.Email, showErr, g.storeKey(key))
+			return g.reportRegistration(user.Email, showErr, storeErr)
 		},
 	}
 
@@ -291,6 +320,7 @@ func newKeysCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			outliveClosedPipe()
 			key, err := c.CreateKey(cmd.Context(), args[0])
 			if err != nil {
 				return err

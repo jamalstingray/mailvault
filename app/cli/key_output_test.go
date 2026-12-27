@@ -129,3 +129,60 @@ func TestKeysNew_ReportsAKeyItCouldNotPrint(t *testing.T) {
 		})
 	}
 }
+
+// firstWrite runs a check the first time the output is written to.
+type firstWrite struct {
+	out   bytes.Buffer
+	check func()
+	done  bool
+}
+
+func (w *firstWrite) Write(p []byte) (int, error) {
+	if !w.done {
+		w.done = true
+		w.check()
+	}
+	return w.out.Write(p)
+}
+
+// The order is the guarantee: whatever ends the command once it starts to
+// write, a reader that has gone or a terminal that was closed, the key is
+// already in the config file.
+func TestRegisterCommand_StoresTheKeyBeforeItWritesAnything(t *testing.T) {
+	for _, mode := range []string{"text", "json"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newHarness(t)
+			var stored string
+			stdout := &firstWrite{check: func() {
+				if cfg, err := LoadConfig(h.configPath()); err == nil {
+					stored = cfg.APIKey
+				}
+			}}
+
+			code, stderr := h.runTo(t, stdout,
+				"--api-url", h.srv.URL, "--output", mode, "register", "--email", "a@example.com")
+
+			require.Equal(t, exitOK, code, stderr)
+			key := h.store.RegistrationKey("a@example.com")
+			require.NotEmpty(t, key)
+			assert.Contains(t, stdout.out.String(), key)
+			assert.Equal(t, key, stored, "the key was in the config file when the first byte of output was written")
+		})
+	}
+}
+
+// A second register is what somebody runs after a first one that seemed to
+// fail. It is a conflict, exit 5, and it says the account is there and how
+// to get back into it.
+func TestRegisterCommand_SaysTheAccountExistsAndHowToReachIt(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+
+	code, stdout, stderr := h.run(t, "--api-url", h.srv.URL, "register", "--email", "a@example.com")
+
+	assert.Equal(t, exitConflict, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "An account for a@example.com already exists on this server")
+	assert.Contains(t, stderr, "mailvault whoami")
+	assert.Contains(t, stderr, "mailvaultd issue-key a@example.com")
+}

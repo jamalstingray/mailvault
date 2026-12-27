@@ -1,12 +1,18 @@
 package main
 
 import (
+	"context"
+	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/mailvault/mailvault/domain/account"
+	"github.com/mailvault/mailvault/gateways/repository/pg"
+	"github.com/mailvault/mailvault/internal/testpg"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -142,4 +148,49 @@ func TestIssueKeyWithoutAnEmailPrintsItsUsage(t *testing.T) {
 	assert.Equal(t, 1, exit.ExitCode())
 	assert.Contains(t, stderr.String(), "usage: mailvaultd issue-key <email> [key-name]")
 	assert.Empty(t, string(out))
+}
+
+// The recovery of an account, piped to a reader that has gone: `mailvaultd
+// issue-key you@example.com | head -0`. Writing the key raises SIGPIPE,
+// which would end the process with the key made and nothing said. It has to
+// live long enough to name the key nobody received and exit with a code.
+func TestIssueKeyIntoAClosedPipeNamesTheKeyNobodyReceived(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	pool, dsn := testpg.Start(t)
+	accounts := account.New(pg.NewAccountRepository(pool), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	user, _, err := accounts.Register(context.Background(), "owner@example.com")
+	require.NoError(t, err)
+	bin := buildDaemon(t, "")
+
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	defer func() { _ = w.Close() }()
+
+	cmd := exec.Command(bin, "issue-key", "owner@example.com") //nolint:gosec // G204: the binary this test just built
+	cmd.Env = append(nowhereEnv(), "DATABASE_URL="+dsn)
+	cmd.Stdout = w
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+
+	var exit *exec.ExitError
+	require.ErrorAs(t, err, &exit, "%s", stderr.String())
+	require.True(t, exit.Exited(), "the command must exit with a code of its own, and it was ended instead: %s", exit.ProcessState)
+	assert.Equal(t, 1, exit.ExitCode())
+
+	keys, err := accounts.ListKeys(context.Background(), user.ID, account.KeyQuery{Limit: 10})
+	require.NoError(t, err)
+	var issued string
+	for _, k := range keys {
+		if k.Name == "recovery" {
+			issued = k.ID
+		}
+	}
+	require.NotEmpty(t, issued, "the key was issued before the output failed")
+	assert.Contains(t, stderr.String(), "could not be written to the output")
+	assert.Contains(t, stderr.String(), "mailvault keys revoke "+issued)
+	assert.NotContains(t, stderr.String(), account.KeyPrefix, "the key is never written to stderr to make up for stdout")
 }
