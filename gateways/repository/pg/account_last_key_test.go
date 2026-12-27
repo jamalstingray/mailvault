@@ -37,7 +37,7 @@ func TestAccountRepository_TheLastKeyIsRevokedOnlyWhenForced(t *testing.T) {
 	require.NoError(t, err, "a refused revocation leaves the key working")
 
 	require.NoError(t, repo.RevokeKey(ctx, u.ID, second.ID, true))
-	keys, err := repo.ListKeys(ctx, u.ID)
+	keys, err := repo.ListKeys(ctx, u.ID, account.KeyQuery{Limit: 100})
 	require.NoError(t, err)
 	assert.Empty(t, keys)
 }
@@ -119,7 +119,7 @@ func TestAccountRepository_TwoRevocationsCannotTakeTheLastTwoKeys(t *testing.T) 
 		}
 		require.Equal(t, 1, revoked, "round %d: exactly one revocation goes through", round)
 		require.Equal(t, 1, refused, "round %d: the other is told the key is the last", round)
-		keys, err := repo.ListKeys(ctx, u.ID)
+		keys, err := repo.ListKeys(ctx, u.ID, account.KeyQuery{Limit: 100})
 		require.NoError(t, err)
 		require.Len(t, keys, 1, "round %d: the account keeps a key", round)
 	}

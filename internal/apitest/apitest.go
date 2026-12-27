@@ -33,6 +33,7 @@ import (
 	"github.com/mailvault/mailvault/domain/inbox"
 	"github.com/mailvault/mailvault/domain/routing"
 	"github.com/mailvault/mailvault/internal/agecrypt"
+	"github.com/mailvault/mailvault/internal/listing"
 )
 
 // The two verification outcomes a test can force, re-exported so a caller
@@ -316,7 +317,7 @@ func (s *Store) CreateKey(_ context.Context, userID, name string) (account.APIKe
 	return s.keys[s.plaintext[plain]], plain, nil
 }
 
-func (s *Store) ListKeys(_ context.Context, userID string) ([]account.APIKey, error) {
+func (s *Store) ListKeys(_ context.Context, userID string, q account.KeyQuery) ([]account.APIKey, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -326,8 +327,7 @@ func (s *Store) ListKeys(_ context.Context, userID string) ([]account.APIKey, er
 			out = append(out, k)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
-	return out, nil
+	return listing.Page(out, account.APIKey.Position, q.After, q.Limit), nil
 }
 
 func (s *Store) RevokeKey(_ context.Context, userID, keyID string, force bool) error {
@@ -386,23 +386,17 @@ func (s *Store) ListDomains(_ context.Context, userID string, q routing.DomainQu
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	before := func(a, b routing.Position) bool {
-		if !a.CreatedAt.Equal(b.CreatedAt) {
-			return a.CreatedAt.Before(b.CreatedAt)
-		}
-		return a.ID < b.ID
-	}
 	var out []routing.Domain
 	for _, d := range s.domains {
 		if d.UserID != userID || (q.Name != nil && d.Name != *q.Name) {
 			continue
 		}
-		if q.After != nil && !before(*q.After, d.Position()) {
+		if q.After != nil && !q.After.Before(d.Position()) {
 			continue
 		}
 		out = append(out, d)
 	}
-	sort.Slice(out, func(i, j int) bool { return before(out[i].Position(), out[j].Position()) })
+	sort.Slice(out, func(i, j int) bool { return out[i].Position().Before(out[j].Position()) })
 	if len(out) > q.Limit {
 		out = out[:q.Limit]
 	}
@@ -562,12 +556,7 @@ func (s *Store) SeedDomains(email string, n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	var userID string
-	for _, u := range s.users {
-		if u.Email == email {
-			userID = u.ID
-		}
-	}
+	userID := s.userIDOf(email)
 	for i := range n {
 		d := routing.Domain{
 			ID:                newID(),
@@ -579,6 +568,56 @@ func (s *Store) SeedDomains(email string, n int) {
 		}
 		d.UpdatedAt = d.CreatedAt
 		s.domains[d.ID] = d
+	}
+}
+
+// userIDOf returns the id of the account registered as email, or "" when
+// there is none. The caller holds the lock.
+func (s *Store) userIDOf(email string) string {
+	for _, u := range s.users {
+		if u.Email == email {
+			return u.ID
+		}
+	}
+	return ""
+}
+
+// SeedEndpoints gives the account registered as email n more endpoints,
+// s00000 onwards, none of them verified and none encrypting. Like
+// SeedDomains, it is for a test that needs more than are worth creating one
+// request at a time; nothing is validated.
+func (s *Store) SeedEndpoints(email string, n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	userID := s.userIDOf(email)
+	for i := range n {
+		e := endpoint.Endpoint{
+			ID:          newID(),
+			UserID:      userID,
+			Name:        fmt.Sprintf("s%05d", i),
+			URL:         fmt.Sprintf("https://hooks.example/s%05d", i),
+			Format:      endpoint.FormatRaw,
+			State:       endpoint.StatePending,
+			VerifyToken: fmt.Sprintf("%064x", i),
+			Version:     1,
+			CreatedAt:   s.tick(),
+		}
+		e.UpdatedAt = e.CreatedAt
+		s.endpoints[e.ID] = e
+	}
+}
+
+// SeedKeys gives the account registered as email n more API keys, s00000
+// onwards, for a test that needs more than are worth creating one request
+// at a time.
+func (s *Store) SeedKeys(email string, n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	userID := s.userIDOf(email)
+	for i := range n {
+		s.mintKey(userID, fmt.Sprintf("s%05d", i))
 	}
 }
 
@@ -615,12 +654,6 @@ func (s *Store) ListAddresses(_ context.Context, userID string, q routing.Addres
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	before := func(a, b routing.Position) bool {
-		if !a.CreatedAt.Equal(b.CreatedAt) {
-			return a.CreatedAt.Before(b.CreatedAt)
-		}
-		return a.ID < b.ID
-	}
 	var localPart string
 	if q.LocalPart != nil {
 		localPart = strings.ToLower(strings.TrimSpace(*q.LocalPart))
@@ -634,12 +667,12 @@ func (s *Store) ListAddresses(_ context.Context, userID string, q routing.Addres
 		case q.DomainID != nil && a.DomainID != *q.DomainID:
 		case q.LocalPart != nil && (a.LocalPart == nil || *a.LocalPart != localPart):
 		case q.CatchAll != nil && *q.CatchAll != (a.LocalPart == nil):
-		case q.After != nil && !before(*q.After, a.Position()):
+		case q.After != nil && !q.After.Before(a.Position()):
 		default:
 			out = append(out, a)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return before(out[i].Position(), out[j].Position()) })
+	sort.Slice(out, func(i, j int) bool { return out[i].Position().Before(out[j].Position()) })
 	if len(out) > q.Limit {
 		out = out[:q.Limit]
 	}
@@ -736,8 +769,8 @@ func (s *Store) Create(_ context.Context, e endpoint.Endpoint) (endpoint.Endpoin
 	return e, nil
 }
 
-// List returns every endpoint userID owns.
-func (s *Store) List(_ context.Context, userID string) ([]endpoint.Endpoint, error) {
+// List returns the endpoints of userID that q selects, oldest first.
+func (s *Store) List(_ context.Context, userID string, q endpoint.Query) ([]endpoint.Endpoint, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -747,8 +780,7 @@ func (s *Store) List(_ context.Context, userID string) ([]endpoint.Endpoint, err
 			out = append(out, e)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
+	return listing.Page(out, endpoint.Endpoint.Position, q.After, q.Limit), nil
 }
 
 // endpointFor returns userID's endpoint id, or ErrNotFound. The caller holds

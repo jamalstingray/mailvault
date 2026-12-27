@@ -15,10 +15,17 @@ import (
 // every listing of domains the command asks for.
 func (h *harness) recordDomainListings(t *testing.T) (apiURL string, queries func() []url.Values) {
 	t.Helper()
+	return h.recordListings(t, "/v1/domains")
+}
+
+// recordListings fronts the harness's server and keeps the query of every
+// GET of path, which is a listing, that the command asks for.
+func (h *harness) recordListings(t *testing.T, path string) (apiURL string, queries func() []url.Values) {
+	t.Helper()
 	var mu sync.Mutex
 	var seen []url.Values
 	apiURL = h.proxy(t, func(_ http.ResponseWriter, r *http.Request) bool {
-		if r.Method == http.MethodGet && r.URL.Path == "/v1/domains" {
+		if r.Method == http.MethodGet && r.URL.Path == path {
 			mu.Lock()
 			seen = append(seen, r.URL.Query())
 			mu.Unlock()

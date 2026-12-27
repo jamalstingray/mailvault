@@ -78,24 +78,47 @@ func (h *handler) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, meResponse{User: toUserJSON(user)})
 }
 
-// listKeys returns the caller's non-revoked keys, never their plaintext.
+// listKeys returns the caller's non-revoked keys as a JSON array, oldest
+// first, and never their plaintext.
+//
+// ?limit=<n> asks for a page of at most n, and ?cursor= continues from the
+// Next-Cursor header of the page before, exactly as for addresses: see
+// listAddresses and writePage. Without either the whole list is returned in
+// one response, or refused when it does not fit in one. Nothing bounds how
+// many keys an account creates, so that list has no bound either.
 func (h *handler) listKeys(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.user(w, r)
 	if !ok {
 		return
 	}
 
-	keys, err := h.accounts.ListKeys(r.Context(), user.ID)
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, codeValidation, "the query string is malformed")
+		return
+	}
+	limit, after, problem := pageQuery(query)
+	if problem != "" {
+		writeError(w, http.StatusBadRequest, codeValidation, problem)
+		return
+	}
+	paged := query.Has("limit") || query.Has("cursor")
+
+	// One more than the page holds: whether it comes back is whether there
+	// is a next page, with no second query to count.
+	keys, err := h.accounts.ListKeys(r.Context(), user.ID, account.KeyQuery{After: after, Limit: limit + 1})
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
 
-	out := make([]apiKeyJSON, 0, len(keys))
-	for _, k := range keys {
-		out = append(out, toAPIKeyJSON(k))
+	page, next, err := pageOf(keys, limit,
+		func(k account.APIKey) any { return toAPIKeyJSON(k) }, account.APIKey.Position)
+	if err != nil {
+		h.fail(w, r, err)
+		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writePage(w, page, next, paged, "keys")
 }
 
 // createKey mints an additional key. The plaintext in this response is the

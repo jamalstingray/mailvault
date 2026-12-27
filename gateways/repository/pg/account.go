@@ -138,16 +138,30 @@ func (r *AccountRepository) TouchKey(ctx context.Context, keyID string) error {
 	return nil
 }
 
+// Paged the way listEndpointsSQL is.
 const listKeysSQL = `
 SELECT id::text, user_id::text, name, created_at, last_used_at, revoked_at
 FROM api_keys
 WHERE user_id = $1 AND revoked_at IS NULL
-ORDER BY created_at`
+  AND ($2::timestamptz IS NULL OR (created_at, id) > ($2::timestamptz, $3::uuid))
+ORDER BY created_at, id
+LIMIT $4`
 
-// ListKeys returns userID's non-revoked API keys.
-func (r *AccountRepository) ListKeys(ctx context.Context, userID string) ([]account.APIKey, error) {
-	rows, err := r.pool.Query(ctx, listKeysSQL, userID)
-	if err != nil {
+// ListKeys returns the non-revoked API keys of userID that q selects: see
+// account.Repository.
+func (r *AccountRepository) ListKeys(ctx context.Context, userID string, q account.KeyQuery) ([]account.APIKey, error) {
+	// As for endpoints: a listing with no limit is a bug, not a request.
+	if q.Limit <= 0 {
+		return nil, fmt.Errorf("listing keys: limit must be positive, got %d", q.Limit)
+	}
+	afterAt, afterID := afterArgs(q.After)
+
+	rows, err := r.pool.Query(ctx, listKeysSQL, userID, afterAt, afterID, q.Limit)
+	switch {
+	case isUnreadableID(err):
+		// A position Postgres cannot read names nothing.
+		return nil, nil
+	case err != nil:
 		return nil, fmt.Errorf("listing keys: %w", err)
 	}
 	defer rows.Close()
@@ -160,7 +174,10 @@ func (r *AccountRepository) ListKeys(ctx context.Context, userID string) ([]acco
 		}
 		keys = append(keys, k)
 	}
-	if err := rows.Err(); err != nil {
+	switch err := rows.Err(); {
+	case isUnreadableID(err):
+		return nil, nil
+	case err != nil:
 		return nil, fmt.Errorf("listing keys: %w", err)
 	}
 	return keys, nil

@@ -1,11 +1,15 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/mailvault/mailvault/domain/endpoint"
+	"github.com/mailvault/mailvault/internal/listing"
 )
 
 // endpointJSON is the wire shape of an HTTP delivery endpoint.
@@ -146,21 +150,78 @@ func (h *handler) createEndpoint(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toEndpointJSON(e))
 }
 
+// listEndpoints returns the caller's endpoints as a JSON array, oldest
+// first.
+//
+// ?name=<name> narrows the list to the endpoint of that name, which is how a
+// client finds one without reading them all.
+//
+// ?limit=<n> asks for a page of at most n, and ?cursor= continues from the
+// Next-Cursor header of the page before, exactly as for addresses: see
+// listAddresses and writePage. Without either the whole list is returned in
+// one response, or refused when it does not fit in one. Nothing bounds how
+// many endpoints an account creates, so that list has no bound either.
 func (h *handler) listEndpoints(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.user(w, r)
 	if !ok {
 		return
 	}
-	items, err := h.endpoints.List(r.Context(), user.ID)
+
+	// Not r.URL.Query(), which drops the pairs it cannot decode: a lost
+	// filter would answer with endpoints the caller did not ask about.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, codeValidation, "the query string is malformed")
+		return
+	}
+	limit, after, problem := pageQuery(query)
+	if problem == "" && query.Has("name") && query.Get("name") == "" {
+		// Not every endpoint, which is what dropping the filter would answer.
+		problem = "name must not be empty"
+	}
+	if problem != "" {
+		writeError(w, http.StatusBadRequest, codeValidation, problem)
+		return
+	}
+	paged := query.Has("limit") || query.Has("cursor")
+
+	var items []endpoint.Endpoint
+	if query.Has("name") {
+		items, err = h.endpointNamed(r.Context(), user.ID, query.Get("name"), after)
+	} else {
+		// One more than the page holds: whether it comes back is whether
+		// there is a next page, with no second query to count.
+		items, err = h.endpoints.List(r.Context(), user.ID, endpoint.Query{After: after, Limit: limit + 1})
+	}
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	out := make([]endpointJSON, 0, len(items))
-	for _, e := range items {
-		out = append(out, toEndpointJSON(e))
+
+	page, next, err := pageOf(items, limit,
+		func(e endpoint.Endpoint) any { return toEndpointJSON(e) }, endpoint.Endpoint.Position)
+	if err != nil {
+		h.fail(w, r, err)
+		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writePage(w, page, next, paged, "endpoints")
+}
+
+// endpointNamed is the listing ?name= asks for: the caller's endpoint of
+// that name when there is one and it lies past after, and nothing otherwise.
+// A name is unique within an account, so it is never more than one.
+func (h *handler) endpointNamed(ctx context.Context, userID, name string, after *listing.Position) ([]endpoint.Endpoint, error) {
+	e, err := h.endpoints.GetByName(ctx, userID, name)
+	switch {
+	case errors.Is(err, endpoint.ErrNotFound):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	if after != nil && !after.Before(e.Position()) {
+		return nil, nil
+	}
+	return []endpoint.Endpoint{e}, nil
 }
 
 func (h *handler) getEndpoint(w http.ResponseWriter, r *http.Request) {

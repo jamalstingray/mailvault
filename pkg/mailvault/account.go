@@ -56,13 +56,48 @@ func (c *Client) Me(ctx context.Context) (User, error) {
 	return out.User, nil
 }
 
-// ListKeys returns the caller's non-revoked keys. No plaintext is included.
-func (c *Client) ListKeys(ctx context.Context) ([]APIKey, error) {
-	var out []APIKey
-	if err := c.do(ctx, request{method: http.MethodGet, path: "/v1/keys"}, &out); err != nil {
-		return nil, err
+// ListKeysOptions says which page of a listing of keys to read. A zero field
+// is not sent.
+type ListKeysOptions struct {
+	// Limit is the most keys to return; 0 asks for as many as the server
+	// gives in one response.
+	Limit int
+	// Cursor is the NextCursor of the page before; empty starts at the
+	// beginning.
+	Cursor string
+}
+
+// KeyPage is one page of a listing, oldest key first. NextCursor is the
+// Cursor of the page after it, and is empty on the last page.
+type KeyPage struct {
+	Keys       []APIKey
+	NextCursor string
+}
+
+// ListKeysPage returns one page of the caller's non-revoked keys. No
+// plaintext is included.
+func (c *Client) ListKeysPage(ctx context.Context, o ListKeysOptions) (KeyPage, error) {
+	var page KeyPage
+	var header http.Header
+	req := request{method: http.MethodGet, path: "/v1/keys", query: pageQuery(o.Limit, o.Cursor), respHeader: &header}
+	if err := c.do(ctx, req, &page.Keys); err != nil {
+		return KeyPage{}, err
 	}
-	return out, nil
+	page.NextCursor = header.Get(nextCursorHeader)
+	return page, nil
+}
+
+// ListKeys returns every non-revoked key of the caller, oldest first,
+// reading as many pages as that takes. No plaintext is included.
+//
+// The result is the whole list or an error, never part of it. A key created
+// or revoked while the pages are read may or may not appear, and every other
+// key appears once.
+func (c *Client) ListKeys(ctx context.Context) ([]APIKey, error) {
+	return everyPage("keys", func(cursor string) ([]APIKey, string, error) {
+		page, err := c.ListKeysPage(ctx, ListKeysOptions{Cursor: cursor})
+		return page.Keys, page.NextCursor, err
+	})
 }
 
 // CreateKey mints an additional key. The returned APIKey.Key holds the

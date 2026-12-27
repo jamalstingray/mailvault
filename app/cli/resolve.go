@@ -72,23 +72,22 @@ func resolveDomain(ctx context.Context, c *mailvault.Client, arg string) (mailva
 }
 
 // resolveEndpoint turns a command argument into an endpoint. A UUID is used
-// as an id directly; anything else is matched against the caller's endpoint
-// names, at the cost of one extra request - the same trade resolveDomain
-// makes.
+// as an id directly; anything else is the name of one of the caller's
+// endpoints, at the cost of one extra request - the same trade resolveDomain
+// makes. Like a domain, it is asked for by name and not searched for in the
+// list: an account may hold more endpoints than one response carries.
 func resolveEndpoint(ctx context.Context, c *mailvault.Client, arg string) (mailvault.Endpoint, error) {
 	if isUUID(arg) {
 		return c.GetEndpoint(ctx, arg)
 	}
-	items, err := c.ListEndpoints(ctx)
+	e, found, err := c.FindEndpoint(ctx, arg)
 	if err != nil {
 		return mailvault.Endpoint{}, err
 	}
-	for _, e := range items {
-		if e.Name == arg {
-			return e, nil
-		}
+	if !found {
+		return mailvault.Endpoint{}, notFoundf("no endpoint named %q", arg)
 	}
-	return mailvault.Endpoint{}, notFoundf("no endpoint named %q", arg)
+	return e, nil
 }
 
 // resolveInbox turns a command argument into an inbox. A UUID is used as an id

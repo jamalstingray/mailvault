@@ -259,9 +259,11 @@ func (uc *UseCase) markVerifiedOrPending(ctx context.Context, pending Endpoint) 
 	return verified, err
 }
 
-// List returns every endpoint the caller owns.
-func (uc *UseCase) List(ctx context.Context, userID string) ([]Endpoint, error) {
-	return uc.repo.List(ctx, userID)
+// List returns the caller's endpoints that q selects, oldest first: see
+// Query. A user may own any number of them, so there is no listing without
+// a limit.
+func (uc *UseCase) List(ctx context.Context, userID string, q Query) ([]Endpoint, error) {
+	return uc.repo.List(ctx, userID, q)
 }
 
 // Get returns one endpoint by id.
@@ -269,7 +271,8 @@ func (uc *UseCase) Get(ctx context.Context, userID, id string) (Endpoint, error)
 	return uc.repo.Get(ctx, userID, id)
 }
 
-// GetByName returns one endpoint by its name, which is what the CLI passes.
+// GetByName returns one endpoint by its name, which is how a client finds
+// one without reading the list.
 func (uc *UseCase) GetByName(ctx context.Context, userID, name string) (Endpoint, error) {
 	return uc.repo.GetByName(ctx, userID, name)
 }

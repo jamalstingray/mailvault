@@ -179,8 +179,32 @@ In `pkg/mailvault`, `ListDomains` reads every page, `ListDomainsPage` one,
 and `FindDomain` looks one domain up by name. The CLI takes a domain by name
 or by id everywhere, and looks a name up this way.
 
-The lists of endpoints, inboxes and API keys are each one response, with no
-pages.
+## Listing endpoints and API keys
+
+`GET /v1/endpoints` and `GET /v1/keys` are read the same way again: oldest
+first, `limit` and `cursor`, the `Next-Cursor` header, a page of at most
+1000 and under 512 KiB, and the request with neither answered whole or
+refused. Nothing limits how many endpoints or keys an account creates, so
+neither list is promised to fit in one response.
+
+The list of endpoints takes one filter, `name=<name>`, compared exactly as
+the name was written when the endpoint was added. Names are unique within
+an account, so the answer is that endpoint or an empty array:
+
+```bash
+curl "http://localhost:3000/v1/endpoints?name=prod&limit=1" \
+  -H "Authorization: Bearer $API_KEY"
+# => [ {"id": "...", "name": "prod", "state": "verified", ...} ]   or   []
+```
+
+In `pkg/mailvault`, `ListEndpoints` and `ListKeys` read every page,
+`ListEndpointsPage` and `ListKeysPage` one, and `FindEndpoint` looks one
+endpoint up by name. The CLI takes an endpoint by name or by id everywhere
+and looks a name up this way; `mailvault endpoint list` shows the endpoints
+by name, whatever order the pages came in.
+
+The list of inboxes is one response with no pages: an account holds at most
+`INBOX_MAX_PER_USER` of them, 10 unless the server says otherwise.
 
 ## Go client
 

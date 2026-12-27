@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mailvault/mailvault/domain/routing"
+	"github.com/mailvault/mailvault/internal/listing"
 )
 
-// What the listings of domains and of addresses share: how a page is asked
-// for, how much one holds, and how the next one is named.
+// What the listings of domains, addresses, endpoints and API keys share: how
+// a page is asked for, how much one holds, and how the next one is named.
 
 const (
 	// maxPageLimit is the most items one response lists, whatever ?limit=
@@ -37,7 +37,7 @@ const (
 // pageQuery reads ?limit= and ?cursor=: how many items the page may hold and
 // the place it starts after, nil for the beginning. problem, when not empty,
 // is what to tell the caller is wrong with them.
-func pageQuery(query url.Values) (limit int, after *routing.Position, problem string) {
+func pageQuery(query url.Values) (limit int, after *listing.Position, problem string) {
 	n, ok := queryInt(query, "limit", maxPageLimit, 1)
 	if !ok {
 		return 0, nil, "limit must be a whole number of 1 or more"
@@ -64,7 +64,7 @@ func pageQuery(query url.Values) (limit int, after *routing.Position, problem st
 // page never fails to move the listing on. One item is bounded by the
 // request body that created it (maxBodyBytes), which is well inside the
 // budget.
-func pageOf[T any](items []T, limit int, wire func(T) any, place func(T) routing.Position) (page []json.RawMessage, next *routing.Position, err error) {
+func pageOf[T any](items []T, limit int, wire func(T) any, place func(T) listing.Position) (page []json.RawMessage, next *listing.Position, err error) {
 	page = make([]json.RawMessage, 0, min(len(items), limit))
 	size := len("[]\n")
 	for _, item := range items {
@@ -96,7 +96,7 @@ func pageOf[T any](items []T, limit int, wire func(T) any, place func(T) routing
 // pages existed, and it keeps that meaning: the whole list in one response.
 // When the list does not fit in one it is refused, not cut short, because a
 // client that never asked for a page does not look for a second one.
-func writePage(w http.ResponseWriter, page []json.RawMessage, next *routing.Position, paged bool, what string) {
+func writePage(w http.ResponseWriter, page []json.RawMessage, next *listing.Position, paged bool, what string) {
 	if next != nil {
 		if !paged {
 			writeError(w, http.StatusBadRequest, codeValidation,
@@ -114,7 +114,7 @@ func writePage(w http.ResponseWriter, page []json.RawMessage, next *routing.Posi
 // the id. base64 says only that the value is the API's to read, not the
 // client's: it hides nothing, and nothing in it needs hiding, since a cursor
 // only ever selects among the caller's own items.
-func encodeCursor(p routing.Position) string {
+func encodeCursor(p listing.Position) string {
 	return base64.RawURLEncoding.EncodeToString(
 		[]byte(strconv.FormatInt(p.CreatedAt.UnixMicro(), 10) + "." + p.ID))
 }
@@ -123,25 +123,25 @@ func encodeCursor(p routing.Position) string {
 // checked here, because past this point it is a timestamp and a uuid handed
 // to the database, and one it could not read would come back as a failure
 // of the server instead of the caller's mistake.
-func decodeCursor(s string) (routing.Position, bool) {
+func decodeCursor(s string) (listing.Position, bool) {
 	raw, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil {
-		return routing.Position{}, false
+		return listing.Position{}, false
 	}
 	micros, id, ok := strings.Cut(string(raw), ".")
 	if !ok || !isCanonicalUUID(id) {
-		return routing.Position{}, false
+		return listing.Position{}, false
 	}
 	n, err := strconv.ParseInt(micros, 10, 64)
 	if err != nil {
-		return routing.Position{}, false
+		return listing.Position{}, false
 	}
 	at := time.UnixMicro(n).UTC()
 	// Any int64 is a time to Go, but not to a timestamptz column.
 	if at.Year() < 1 || at.Year() > 9999 {
-		return routing.Position{}, false
+		return listing.Position{}, false
 	}
-	return routing.Position{CreatedAt: at, ID: id}, true
+	return listing.Position{CreatedAt: at, ID: id}, true
 }
 
 // isCanonicalUUID reports whether s is a uuid the way the database prints

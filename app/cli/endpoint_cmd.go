@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/mailvault/mailvault/pkg/mailvault"
 	"github.com/spf13/cobra"
@@ -221,6 +223,10 @@ func newEndpointListCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// The API lists oldest first, the order a listing can be read a
+			// page at a time in. Someone looking for an endpoint looks for
+			// its name.
+			slices.SortFunc(items, func(a, b mailvault.Endpoint) int { return strings.Compare(a.Name, b.Name) })
 
 			p := g.printer()
 			if p.json {

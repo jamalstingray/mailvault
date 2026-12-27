@@ -109,7 +109,7 @@ func (f *fakeRepo) Create(_ context.Context, e endpoint.Endpoint) (endpoint.Endp
 	return e, nil
 }
 
-func (f *fakeRepo) List(_ context.Context, userID string) ([]endpoint.Endpoint, error) {
+func (f *fakeRepo) List(_ context.Context, userID string, _ endpoint.Query) ([]endpoint.Endpoint, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := []endpoint.Endpoint{}
@@ -335,7 +335,7 @@ func TestAdd_RejectsAURLTheEgressGuardRefuses(t *testing.T) {
 
 	// Nothing was created and nothing was contacted: a blocked URL must not
 	// leave a row behind, or an SSRF target becomes a stored, retryable one.
-	items, _ := repo.List(context.Background(), "user-1")
+	items, _ := repo.List(context.Background(), "user-1", endpoint.Query{Limit: 100})
 	assert.Empty(t, items)
 	assert.Zero(t, ch.calls)
 }
@@ -361,7 +361,7 @@ func TestAdd_RefusesAKeyItWasToldNotToUse(t *testing.T) {
 	_, err := uc.Add(context.Background(), "user-1", in)
 	require.ErrorIs(t, err, endpoint.ErrKeyUnused)
 
-	items, _ := repo.List(context.Background(), "user-1")
+	items, _ := repo.List(context.Background(), "user-1", endpoint.Query{Limit: 100})
 	assert.Empty(t, items)
 	assert.Zero(t, ch.calls)
 }

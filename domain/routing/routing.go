@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/mailvault/mailvault/internal/listing"
 	"github.com/mailvault/mailvault/internal/mailaddr"
 )
 
@@ -122,7 +123,7 @@ type AddressQuery struct {
 	CatchAll *bool
 	// After is the place of the last address already read; nil starts at
 	// the beginning. The address it was taken from need not still exist.
-	After *Position
+	After *listing.Position
 	// Limit is the most addresses to return. It must be positive.
 	Limit int
 }
@@ -144,16 +145,10 @@ type AddressChange struct {
 	IfVersion int64
 }
 
-// Position is a domain's or an address's place in a listing of its kind.
-type Position struct {
-	CreatedAt time.Time
-	ID        string
-}
-
 // Position is where a sits in a listing: what a later query passes as After
 // to continue from a.
-func (a Address) Position() Position {
-	return Position{CreatedAt: a.CreatedAt, ID: a.ID}
+func (a Address) Position() listing.Position {
+	return listing.Position{CreatedAt: a.CreatedAt, ID: a.ID}
 }
 
 // DomainQuery selects some of a user's claims and says how many to return.
@@ -167,15 +162,15 @@ type DomainQuery struct {
 	Name *string
 	// After is the place of the last claim already read; nil starts at the
 	// beginning. The claim it was taken from need not still exist.
-	After *Position
+	After *listing.Position
 	// Limit is the most claims to return. It must be positive.
 	Limit int
 }
 
 // Position is where d sits in a listing: what a later query passes as After
 // to continue from d.
-func (d Domain) Position() Position {
-	return Position{CreatedAt: d.CreatedAt, ID: d.ID}
+func (d Domain) Position() listing.Position {
+	return listing.Position{CreatedAt: d.CreatedAt, ID: d.ID}
 }
 
 // Repository is the persistence this use case needs for domains and

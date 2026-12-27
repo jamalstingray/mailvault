@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mailvault/mailvault/internal/listing"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -290,7 +291,7 @@ func TestListAddresses_MatchesALocalPartTheWayOneIsStored(t *testing.T) {
 func TestListAddresses_PassesTheRestOfTheQueryThrough(t *testing.T) {
 	m := newMem()
 	domainID := "d1"
-	after := Position{CreatedAt: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC), ID: "a7"}
+	after := listing.Position{CreatedAt: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC), ID: "a7"}
 	q := AddressQuery{DomainID: &domainID, CatchAll: new(true), After: &after, Limit: 42}
 
 	_, err := uc(m, nil).ListAddresses(context.Background(), "u1", q)
@@ -320,7 +321,7 @@ func TestListDomains_MatchesANameTheWayOneIsStored(t *testing.T) {
 
 func TestListDomains_PassesTheRestOfTheQueryThrough(t *testing.T) {
 	m := newMem()
-	after := Position{CreatedAt: time.Unix(1, 0), ID: "d1"}
+	after := listing.Position{CreatedAt: time.Unix(1, 0), ID: "d1"}
 	_, err := uc(m, nil).ListDomains(context.Background(), "u1", DomainQuery{After: &after, Limit: 7})
 	require.NoError(t, err)
 	require.Len(t, m.listedDomains, 1)

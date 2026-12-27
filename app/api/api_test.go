@@ -20,6 +20,7 @@ import (
 	"github.com/mailvault/mailvault/domain/forward"
 	"github.com/mailvault/mailvault/domain/routing"
 	"github.com/mailvault/mailvault/internal/agecrypt"
+	"github.com/mailvault/mailvault/internal/listing"
 	"github.com/stretchr/testify/require"
 )
 
@@ -87,6 +88,24 @@ func (f *fakeAccounts) mint(userID, name string) (account.APIKey, string) {
 	return k, plaintext
 }
 
+// seedKeys gives userID n more keys, s0000 onwards, each created a second
+// after the one before and all after the key the account registered with,
+// with ids a cursor can carry.
+func (f *fakeAccounts) seedKeys(userID string, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range n {
+		f.seq++
+		k := account.APIKey{
+			ID:        fmt.Sprintf("00000000-0000-4000-8000-%012d", f.seq),
+			UserID:    userID,
+			Name:      fmt.Sprintf("s%04d", i),
+			CreatedAt: testTime.Add(time.Duration(i+1) * time.Second),
+		}
+		f.keys[k.ID] = k
+	}
+}
+
 // setRegisterErr makes the next Register fail with err. It takes the lock so
 // the race detector stays quiet about tests that flip it between requests.
 func (f *fakeAccounts) setRegisterErr(err error) {
@@ -148,7 +167,7 @@ func (f *fakeAccounts) CreateKey(_ context.Context, userID, name string) (accoun
 	return k, plaintext, nil
 }
 
-func (f *fakeAccounts) ListKeys(_ context.Context, userID string) ([]account.APIKey, error) {
+func (f *fakeAccounts) ListKeys(_ context.Context, userID string, q account.KeyQuery) ([]account.APIKey, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.listKeysErr != nil {
@@ -160,8 +179,7 @@ func (f *fakeAccounts) ListKeys(_ context.Context, userID string) ([]account.API
 			out = append(out, k)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	return listing.Page(out, account.APIKey.Position, q.After, q.Limit), nil
 }
 
 func (f *fakeAccounts) RevokeKey(_ context.Context, userID, keyID string, force bool) error {
@@ -270,23 +288,17 @@ func (f *fakeRouting) ListDomains(_ context.Context, userID string, q routing.Do
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.listDomainQueries = append(f.listDomainQueries, q)
-	before := func(a, b routing.Position) bool {
-		if !a.CreatedAt.Equal(b.CreatedAt) {
-			return a.CreatedAt.Before(b.CreatedAt)
-		}
-		return a.ID < b.ID
-	}
 	out := []routing.Domain{}
 	for _, d := range f.domains {
 		if d.UserID != userID || (q.Name != nil && d.Name != *q.Name) {
 			continue
 		}
-		if q.After != nil && !before(*q.After, d.Position()) {
+		if q.After != nil && !q.After.Before(d.Position()) {
 			continue
 		}
 		out = append(out, d)
 	}
-	sort.Slice(out, func(i, j int) bool { return before(out[i].Position(), out[j].Position()) })
+	sort.Slice(out, func(i, j int) bool { return out[i].Position().Before(out[j].Position()) })
 	if len(out) > q.Limit {
 		out = out[:q.Limit]
 	}
@@ -367,12 +379,6 @@ func (f *fakeRouting) ListAddresses(_ context.Context, userID string, q routing.
 	defer f.mu.Unlock()
 	f.listAddrCalled = true
 	f.listAddrQuery = q
-	before := func(a, b routing.Position) bool {
-		if !a.CreatedAt.Equal(b.CreatedAt) {
-			return a.CreatedAt.Before(b.CreatedAt)
-		}
-		return a.ID < b.ID
-	}
 	out := []routing.Address{}
 	for _, a := range f.addresses {
 		if d, ok := f.domains[a.DomainID]; !ok || d.UserID != userID {
@@ -381,12 +387,12 @@ func (f *fakeRouting) ListAddresses(_ context.Context, userID string, q routing.
 		if q.DomainID != nil && a.DomainID != *q.DomainID {
 			continue
 		}
-		if q.After != nil && !before(*q.After, a.Position()) {
+		if q.After != nil && !q.After.Before(a.Position()) {
 			continue
 		}
 		out = append(out, a)
 	}
-	sort.Slice(out, func(i, j int) bool { return before(out[i].Position(), out[j].Position()) })
+	sort.Slice(out, func(i, j int) bool { return out[i].Position().Before(out[j].Position()) })
 	if len(out) > q.Limit {
 		out = out[:q.Limit]
 	}
@@ -640,7 +646,32 @@ func (f *fakeEndpointRepo) Create(_ context.Context, e endpoint.Endpoint) (endpo
 	return e, nil
 }
 
-func (f *fakeEndpointRepo) List(_ context.Context, userID string) ([]endpoint.Endpoint, error) {
+// seed gives userID n endpoints, s0000 onwards, each created a second after
+// the one before, with ids a cursor can carry and urls of urlBytes bytes.
+func (f *fakeEndpointRepo) seed(userID string, n, urlBytes int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	const base = "https://hooks.example.test/"
+	for i := range n {
+		f.seq++
+		at := testTime.Add(time.Duration(i) * time.Second)
+		e := endpoint.Endpoint{
+			ID:          fmt.Sprintf("00000000-0000-4000-8000-%012d", f.seq),
+			UserID:      userID,
+			Name:        fmt.Sprintf("s%04d", i),
+			URL:         base + strings.Repeat("p", max(urlBytes-len(base), 1)),
+			Format:      endpoint.FormatRaw,
+			State:       endpoint.StatePending,
+			VerifyToken: fmt.Sprintf("%064x", f.seq),
+			Version:     1,
+			CreatedAt:   at,
+			UpdatedAt:   at,
+		}
+		f.items[e.ID] = e
+	}
+}
+
+func (f *fakeEndpointRepo) List(_ context.Context, userID string, q endpoint.Query) ([]endpoint.Endpoint, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := []endpoint.Endpoint{}
@@ -649,8 +680,7 @@ func (f *fakeEndpointRepo) List(_ context.Context, userID string) ([]endpoint.En
 			out = append(out, e)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	return listing.Page(out, endpoint.Endpoint.Position, q.After, q.Limit), nil
 }
 
 func (f *fakeEndpointRepo) Get(_ context.Context, userID, id string) (endpoint.Endpoint, error) {
@@ -754,17 +784,24 @@ func (fakeEndpointURLChecker) CheckURL(context.Context, string) error { return n
 // repo, so TestEndpoints_RejectBadInput exercises the actual validation
 // rules rather than a second copy of them.
 func newEndpoints() EndpointService {
-	return endpoint.New(newFakeEndpointRepo(), fakeEndpointChallenger{}, fakeEndpointURLChecker{}, parseAgeRecipient, testLogger())
+	return endpointsOver(newFakeEndpointRepo())
+}
+
+// endpointsOver is newEndpoints around a repo the test keeps, to put
+// endpoints in it without a request for each.
+func endpointsOver(repo *fakeEndpointRepo) EndpointService {
+	return endpoint.New(repo, fakeEndpointChallenger{}, fakeEndpointURLChecker{}, parseAgeRecipient, testLogger())
 }
 
 // --- harness ----------------------------------------------------------------
 
 type testServer struct {
 	*httptest.Server
-	accounts *fakeAccounts
-	routing  *fakeRouting
-	resolver *fakeResolver
-	health   *fakeHealthRecorder
+	accounts  *fakeAccounts
+	routing   *fakeRouting
+	endpoints *fakeEndpointRepo
+	resolver  *fakeResolver
+	health    *fakeHealthRecorder
 }
 
 // newTestServer builds a server with a non-nil fake resolver and a non-nil
@@ -780,9 +817,10 @@ func newTestServer(t *testing.T, cfg Config) *testServer {
 	routes := newFakeRouting()
 	resolver := newFakeResolver()
 	health := newFakeHealthRecorder()
-	srv := httptest.NewServer(NewRouter(cfg, Services{Accounts: accounts, Routing: routes, Resolver: resolver, EndpointHealth: health, Endpoints: newEndpoints()}, testLogger()))
+	endpoints := newFakeEndpointRepo()
+	srv := httptest.NewServer(NewRouter(cfg, Services{Accounts: accounts, Routing: routes, Resolver: resolver, EndpointHealth: health, Endpoints: endpointsOver(endpoints)}, testLogger()))
 	t.Cleanup(srv.Close)
-	return &testServer{Server: srv, accounts: accounts, routing: routes, resolver: resolver, health: health}
+	return &testServer{Server: srv, accounts: accounts, routing: routes, endpoints: endpoints, resolver: resolver, health: health}
 }
 
 // newTestServerNoResolver builds a server with a literal nil resolver, for

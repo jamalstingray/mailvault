@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mailvault/mailvault/domain/routing"
+	"github.com/mailvault/mailvault/internal/listing"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -281,7 +282,7 @@ func TestListAddresses_RefusesAQueryItCannotRead(t *testing.T) {
 // the database keeps, and an id. Losing either digit of it would resume
 // somewhere else.
 func TestAddressCursor_RoundTripsAPlaceExactly(t *testing.T) {
-	places := []routing.Position{
+	places := []listing.Position{
 		{CreatedAt: time.Date(2026, 9, 7, 10, 0, 0, 123456000, time.UTC), ID: "0f8fad5b-d9cb-469f-a165-70867728950e"},
 		{CreatedAt: time.Date(1999, 12, 31, 23, 59, 59, 999999000, time.UTC), ID: "00000000-0000-0000-0000-000000000000"},
 		{CreatedAt: time.Date(2026, 9, 7, 7, 0, 0, 1000, time.FixedZone("", -3*3600)), ID: "ffffffff-ffff-ffff-ffff-ffffffffffff"},

@@ -73,13 +73,82 @@ type AddEndpointInput struct {
 	Version int64 `json:"version,omitempty"`
 }
 
-// ListEndpoints returns every endpoint the caller owns.
-func (c *Client) ListEndpoints(ctx context.Context) ([]Endpoint, error) {
-	var out []Endpoint
-	if err := c.do(ctx, request{method: http.MethodGet, path: "/v1/endpoints"}, &out); err != nil {
-		return nil, err
+// ListEndpointsOptions narrows a listing of endpoints and says which page of
+// it to read. A zero field is not sent.
+type ListEndpointsOptions struct {
+	// Name narrows to the endpoint of exactly this name: one at most.
+	Name string
+	// Limit is the most endpoints to return; 0 asks for as many as the
+	// server gives in one response. A page may hold fewer than Limit and
+	// still not be the last: only EndpointPage.NextCursor says.
+	Limit int
+	// Cursor is the NextCursor of the page before; empty starts at the
+	// beginning. Send the same filters with it.
+	Cursor string
+}
+
+// EndpointPage is one page of a listing, oldest endpoint first. NextCursor
+// is the Cursor of the page after it, and is empty on the last page.
+type EndpointPage struct {
+	Endpoints  []Endpoint
+	NextCursor string
+}
+
+// ListEndpointsPage returns one page of the caller's endpoints.
+func (c *Client) ListEndpointsPage(ctx context.Context, o ListEndpointsOptions) (EndpointPage, error) {
+	q := pageQuery(o.Limit, o.Cursor)
+	if o.Name != "" {
+		q.Set("name", o.Name)
 	}
-	return out, nil
+
+	var page EndpointPage
+	var header http.Header
+	req := request{method: http.MethodGet, path: "/v1/endpoints", query: q, respHeader: &header}
+	if err := c.do(ctx, req, &page.Endpoints); err != nil {
+		return EndpointPage{}, err
+	}
+	page.NextCursor = header.Get(nextCursorHeader)
+	return page, nil
+}
+
+// ListEndpoints returns every endpoint the caller owns, oldest first,
+// reading as many pages as that takes.
+//
+// The result is the whole list or an error, never part of it. An endpoint
+// added or deleted while the pages are read may or may not appear, and every
+// other endpoint appears once.
+func (c *Client) ListEndpoints(ctx context.Context) ([]Endpoint, error) {
+	return everyPage("endpoints", func(cursor string) ([]Endpoint, string, error) {
+		page, err := c.ListEndpointsPage(ctx, ListEndpointsOptions{Cursor: cursor})
+		return page.Endpoints, page.NextCursor, err
+	})
+}
+
+// FindEndpoint returns the caller's endpoint of a name, exactly as it was
+// given when the endpoint was added. found is false when the caller has
+// none of that name.
+//
+// It asks the server for that endpoint alone, so it costs the same on an
+// account of two endpoints and of two thousand.
+func (c *Client) FindEndpoint(ctx context.Context, name string) (e Endpoint, found bool, err error) {
+	// An empty name is not sent, and the answer would be every endpoint.
+	if name == "" {
+		return Endpoint{}, false, nil
+	}
+	page, err := c.ListEndpointsPage(ctx, ListEndpointsOptions{Name: name})
+	if err != nil {
+		return Endpoint{}, false, err
+	}
+	// Checked, not assumed. A server from before this filter existed ignores
+	// it and answers with every endpoint, and the first of those is not the
+	// one asked for: a caller about to edit or delete what this returns must
+	// get that endpoint or none.
+	for _, e := range page.Endpoints {
+		if e.Name == name {
+			return e, true, nil
+		}
+	}
+	return Endpoint{}, false, nil
 }
 
 // AddEndpoint creates an endpoint and attempts verification immediately. A

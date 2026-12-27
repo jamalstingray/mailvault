@@ -102,7 +102,7 @@ func TestIssueKey_RefusesWithoutIssuingAKey(t *testing.T) {
 		})
 	}
 
-	keys, err := accounts.ListKeys(context.Background(), user.ID)
+	keys, err := accounts.ListKeys(context.Background(), user.ID, account.KeyQuery{Limit: 100})
 	require.NoError(t, err)
 	assert.Empty(t, keys)
 }
@@ -138,7 +138,7 @@ func TestIssueKey_AKeyThatCouldNotBeWrittenIsAFailure(t *testing.T) {
 	err := IssueKey(context.Background(), Config{DatabaseURL: dsn}, []string{"owner@example.com"}, failingWriter{}, &stderr)
 
 	require.ErrorIs(t, err, io.ErrClosedPipe)
-	keys, listErr := accounts.ListKeys(context.Background(), user.ID)
+	keys, listErr := accounts.ListKeys(context.Background(), user.ID, account.KeyQuery{Limit: 100})
 	require.NoError(t, listErr)
 	require.Len(t, keys, 1, "the key was issued before the write failed")
 	assert.Contains(t, err.Error(), keys[0].ID, "the operator is told which key to have revoked")

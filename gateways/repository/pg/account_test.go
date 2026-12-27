@@ -35,7 +35,7 @@ func TestAccountRepository_RoundTrip(t *testing.T) {
 	assert.Equal(t, "default", k.Name)
 
 	require.NoError(t, repo.TouchKey(ctx, k.ID))
-	keys, err := repo.ListKeys(ctx, u.ID)
+	keys, err := repo.ListKeys(ctx, u.ID, account.KeyQuery{Limit: 100})
 	require.NoError(t, err)
 	require.Len(t, keys, 1)
 	assert.NotNil(t, keys[0].LastUsedAt)
@@ -55,7 +55,7 @@ func TestAccountRepository_RoundTrip(t *testing.T) {
 	assert.ErrorIs(t, repo.RevokeKey(ctx, u.ID, k.ID, true), account.ErrKeyNotFound, "already revoked")
 	_, _, err = repo.FindByKeyHash(ctx, "hash1")
 	assert.ErrorIs(t, err, account.ErrKeyNotFound, "revoked keys are not found")
-	keys, _ = repo.ListKeys(ctx, u.ID)
+	keys, _ = repo.ListKeys(ctx, u.ID, account.KeyQuery{Limit: 100})
 	assert.Empty(t, keys)
 }
 

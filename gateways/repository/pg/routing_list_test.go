@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mailvault/mailvault/domain/routing"
+	"github.com/mailvault/mailvault/internal/listing"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -237,7 +238,7 @@ func TestRoutingRepository_ListAddressesRefusesWhatItCannotRead(t *testing.T) {
 	repo := NewRoutingRepository(pool)
 	user := insertUser(t, pool, "o@x.test")
 
-	_, err := repo.ListAddresses(ctx, user, routing.AddressQuery{Limit: 10, After: &routing.Position{ID: "not-a-uuid"}})
+	_, err := repo.ListAddresses(ctx, user, routing.AddressQuery{Limit: 10, After: &listing.Position{ID: "not-a-uuid"}})
 	assert.ErrorIs(t, err, routing.ErrNotFound, "a place that names no address")
 
 	for _, limit := range []int{0, -1} {
@@ -344,7 +345,7 @@ func TestRoutingRepository_ListDomainsFindsAClaimByName(t *testing.T) {
 	got, err = repo.ListDomains(ctx, user, routing.DomainQuery{Name: str("a\x00b"), Limit: 10})
 	require.NoError(t, err)
 	assert.Empty(t, got)
-	got, err = repo.ListDomains(ctx, user, routing.DomainQuery{After: &routing.Position{CreatedAt: at, ID: "not-a-uuid"}, Limit: 10})
+	got, err = repo.ListDomains(ctx, user, routing.DomainQuery{After: &listing.Position{CreatedAt: at, ID: "not-a-uuid"}, Limit: 10})
 	require.NoError(t, err)
 	assert.Empty(t, got)
 

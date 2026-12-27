@@ -10,6 +10,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/mailvault/mailvault/internal/listing"
 )
 
 // The two states an endpoint can be in. There is no "disabled": an endpoint
@@ -64,6 +66,22 @@ type Endpoint struct {
 	UpdatedAt time.Time
 }
 
+// Position is where e sits in a listing: what a later query passes as After
+// to continue from it.
+func (e Endpoint) Position() listing.Position {
+	return listing.Position{CreatedAt: e.CreatedAt, ID: e.ID}
+}
+
+// Query says which of a user's endpoints to list. They are listed oldest
+// first, by creation time and then id.
+type Query struct {
+	// After is the place of the last endpoint already read; nil starts at
+	// the beginning. The endpoint it was taken from need not still exist.
+	After *listing.Position
+	// Limit is the most endpoints to return. It must be positive.
+	Limit int
+}
+
 // Change is one edit to an endpoint's configuration, as Repository.Update
 // applies it. It replaces the whole configuration.
 type Change struct {
@@ -91,7 +109,9 @@ type Change struct {
 // matching routing.Repository's contract.
 type Repository interface {
 	Create(ctx context.Context, e Endpoint) (Endpoint, error) // ErrNameTaken
-	List(ctx context.Context, userID string) ([]Endpoint, error)
+	// List returns the endpoints of userID that q selects, in listing order
+	// (see Query). A position that names nothing selects nothing.
+	List(ctx context.Context, userID string, q Query) ([]Endpoint, error)
 	Get(ctx context.Context, userID, id string) (Endpoint, error)         // ErrNotFound
 	GetByName(ctx context.Context, userID, name string) (Endpoint, error) // ErrNotFound
 	// Update replaces the mutable configuration in one write, which is also

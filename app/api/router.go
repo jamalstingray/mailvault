@@ -73,7 +73,7 @@ type Accounts interface {
 	Authenticate(ctx context.Context, key string) (account.User, account.APIKey, error)
 	TouchKey(ctx context.Context, keyID string) error
 	CreateKey(ctx context.Context, userID, name string) (account.APIKey, string, error)
-	ListKeys(ctx context.Context, userID string) ([]account.APIKey, error)
+	ListKeys(ctx context.Context, userID string, q account.KeyQuery) ([]account.APIKey, error)
 	RevokeKey(ctx context.Context, userID, keyID string, force bool) error
 }
 
@@ -98,7 +98,7 @@ type Routing interface {
 // handler tests run against a fake with no database in sight.
 type EndpointService interface {
 	Add(ctx context.Context, userID string, in endpoint.Input) (endpoint.Endpoint, error)
-	List(ctx context.Context, userID string) ([]endpoint.Endpoint, error)
+	List(ctx context.Context, userID string, q endpoint.Query) ([]endpoint.Endpoint, error)
 	Get(ctx context.Context, userID, id string) (endpoint.Endpoint, error)
 	GetByName(ctx context.Context, userID, name string) (endpoint.Endpoint, error)
 	Update(ctx context.Context, userID, id string, in endpoint.Input, ifVersion int64) (endpoint.Endpoint, error)

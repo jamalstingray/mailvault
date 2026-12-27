@@ -21,6 +21,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/mailvault/mailvault/internal/listing"
 	"github.com/mailvault/mailvault/internal/mailaddr"
 )
 
@@ -47,6 +48,22 @@ type APIKey struct {
 	RevokedAt  *time.Time
 }
 
+// Position is where k sits in a listing: what a later query passes as After
+// to continue from it.
+func (k APIKey) Position() listing.Position {
+	return listing.Position{CreatedAt: k.CreatedAt, ID: k.ID}
+}
+
+// KeyQuery says which of a user's keys to list. They are listed oldest
+// first, by creation time and then id.
+type KeyQuery struct {
+	// After is the place of the last key already read; nil starts at the
+	// beginning. The key it was taken from need not still exist.
+	After *listing.Position
+	// Limit is the most keys to return. It must be positive.
+	Limit int
+}
+
 // Repository is the persistence this use case needs for users and keys.
 type Repository interface {
 	// CreateUserWithKey registers email together with its first key, as one
@@ -65,8 +82,9 @@ type Repository interface {
 	// that never existed.
 	FindByKeyHash(ctx context.Context, hash string) (User, APIKey, error)
 	TouchKey(ctx context.Context, keyID string) error
-	// ListKeys excludes revoked keys.
-	ListKeys(ctx context.Context, userID string) ([]APIKey, error)
+	// ListKeys returns the keys of userID that q selects, in listing order
+	// (see KeyQuery). It excludes revoked keys.
+	ListKeys(ctx context.Context, userID string, q KeyQuery) ([]APIKey, error)
 	// RevokeKey returns ErrKeyNotFound when keyID is not owned by userID or
 	// is already revoked. When keyID is the user's last live key it returns
 	// ErrLastKey and revokes nothing, unless force is set. Counting the keys
@@ -196,9 +214,11 @@ func (uc *UseCase) IssueKey(ctx context.Context, email, name string) (User, APIK
 	return user, apiKey, plaintext, nil
 }
 
-// ListKeys returns userID's non-revoked API keys.
-func (uc *UseCase) ListKeys(ctx context.Context, userID string) ([]APIKey, error) {
-	return uc.repo.ListKeys(ctx, userID)
+// ListKeys returns userID's non-revoked API keys that q selects, oldest
+// first: see KeyQuery. Nothing bounds how many keys an account creates, so
+// there is no listing without a limit.
+func (uc *UseCase) ListKeys(ctx context.Context, userID string, q KeyQuery) ([]APIKey, error) {
+	return uc.repo.ListKeys(ctx, userID, q)
 }
 
 // RevokeKey revokes keyID, provided it belongs to userID and isn't already

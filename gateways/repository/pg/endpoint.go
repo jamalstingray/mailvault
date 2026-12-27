@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mailvault/mailvault/domain/endpoint"
+	"github.com/mailvault/mailvault/internal/listing"
 )
 
 // EndpointRepository implements endpoint.Repository over Postgres.
@@ -76,16 +77,33 @@ func (r *EndpointRepository) Create(ctx context.Context, e endpoint.Endpoint) (e
 	return out, nil
 }
 
+// A row comparison, so the page after ($2, $3) starts at the first endpoint
+// past it in the order the listing is read in. A listing from the beginning
+// passes the two as NULL.
 const listEndpointsSQL = `
 SELECT ` + endpointColumns + `
 FROM endpoints e
 WHERE e.user_id = $1
-ORDER BY e.name`
+  AND ($2::timestamptz IS NULL OR (e.created_at, e.id) > ($2::timestamptz, $3::uuid))
+ORDER BY e.created_at, e.id
+LIMIT $4`
 
-// List returns userID's endpoints.
-func (r *EndpointRepository) List(ctx context.Context, userID string) ([]endpoint.Endpoint, error) {
-	rows, err := r.pool.Query(ctx, listEndpointsSQL, userID)
-	if err != nil {
+// List returns the endpoints of userID that q selects: see
+// endpoint.Repository.
+func (r *EndpointRepository) List(ctx context.Context, userID string, q endpoint.Query) ([]endpoint.Endpoint, error) {
+	// Without a limit this is every endpoint of a user who may have made
+	// any number of them. No caller means that, so it is a bug to say so.
+	if q.Limit <= 0 {
+		return nil, fmt.Errorf("listing endpoints: limit must be positive, got %d", q.Limit)
+	}
+	afterAt, afterID := afterArgs(q.After)
+
+	rows, err := r.pool.Query(ctx, listEndpointsSQL, userID, afterAt, afterID, q.Limit)
+	switch {
+	case isUnreadableID(err):
+		// A position Postgres cannot read names nothing.
+		return nil, nil
+	case err != nil:
 		return nil, fmt.Errorf("listing endpoints: %w", err)
 	}
 	defer rows.Close()
@@ -98,10 +116,22 @@ func (r *EndpointRepository) List(ctx context.Context, userID string) ([]endpoin
 		}
 		out = append(out, e)
 	}
-	if err := rows.Err(); err != nil {
+	switch err := rows.Err(); {
+	case isUnreadableID(err):
+		return nil, nil
+	case err != nil:
 		return nil, fmt.Errorf("listing endpoints: %w", err)
 	}
 	return out, nil
+}
+
+// afterArgs gives a listing's position as the two parameters its statement
+// takes: both NULL when the listing starts at the beginning.
+func afterArgs(after *listing.Position) (at *time.Time, id *string) {
+	if after == nil {
+		return nil, nil
+	}
+	return &after.CreatedAt, &after.ID
 }
 
 const getEndpointSQL = `

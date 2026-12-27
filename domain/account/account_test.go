@@ -73,7 +73,7 @@ func (m *memRepo) TouchKey(_ context.Context, id string) error {
 	m.touched = append(m.touched, id)
 	return nil
 }
-func (m *memRepo) ListKeys(_ context.Context, userID string) ([]APIKey, error) {
+func (m *memRepo) ListKeys(_ context.Context, userID string, _ KeyQuery) ([]APIKey, error) {
 	var out []APIKey
 	for _, k := range m.keys {
 		if k.UserID == userID && k.RevokedAt == nil {
@@ -193,7 +193,7 @@ func TestCreateKey_ValidatesNameAndReturnsPlaintextOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ci", k.Name)
 	assert.True(t, strings.HasPrefix(plain, KeyPrefix))
-	keys, _ := uc(m).ListKeys(context.Background(), u.ID)
+	keys, _ := uc(m).ListKeys(context.Background(), u.ID, KeyQuery{Limit: 100})
 	assert.Len(t, keys, 2)
 }
 
@@ -214,7 +214,7 @@ func TestCreateKey_RefusesANameThatIsNotPrintableText(t *testing.T) {
 		_, _, err := uc(m).CreateKey(context.Background(), u.ID, in)
 		assert.ErrorIs(t, err, ErrInvalidKeyName, name)
 	}
-	keys, _ := uc(m).ListKeys(context.Background(), u.ID)
+	keys, _ := uc(m).ListKeys(context.Background(), u.ID, KeyQuery{Limit: 100})
 	assert.Len(t, keys, 1, "a refused name must not create a key")
 
 	for _, in := range []string{"laptop", "CI — produção", "ノート", "a b"} {

@@ -75,16 +75,9 @@ type DomainPage struct {
 // It always asks for a page by size. The request with no limit is answered
 // with the whole list or, once that no longer fits in one response, refused.
 func (c *Client) ListDomainsPage(ctx context.Context, o ListDomainsOptions) (DomainPage, error) {
-	limit := o.Limit
-	if limit == 0 {
-		limit = pageLimit
-	}
-	q := url.Values{"limit": []string{strconv.Itoa(limit)}}
+	q := pageQuery(o.Limit, o.Cursor)
 	if o.Name != "" {
 		q.Set("name", o.Name)
-	}
-	if o.Cursor != "" {
-		q.Set("cursor", o.Cursor)
 	}
 
 	var page DomainPage
@@ -104,22 +97,10 @@ func (c *Client) ListDomainsPage(ctx context.Context, o ListDomainsOptions) (Dom
 // or removed while the pages are read may or may not appear, and every other
 // domain appears once.
 func (c *Client) ListDomains(ctx context.Context) ([]Domain, error) {
-	var all []Domain
-	var o ListDomainsOptions
-	for {
-		page, err := c.ListDomainsPage(ctx, o)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, page.Domains...)
-		if page.NextCursor == "" {
-			return all, nil
-		}
-		if len(page.Domains) == 0 || page.NextCursor == o.Cursor {
-			return nil, errListingStalled("domains")
-		}
-		o.Cursor = page.NextCursor
-	}
+	return everyPage("domains", func(cursor string) ([]Domain, string, error) {
+		page, err := c.ListDomainsPage(ctx, ListDomainsOptions{Cursor: cursor})
+		return page.Domains, page.NextCursor, err
+	})
 }
 
 // FindDomain returns the caller's claim on a domain name. found is false
@@ -143,18 +124,6 @@ func (c *Client) FindDomain(ctx context.Context, name string) (d Domain, found b
 		}
 	}
 	return Domain{}, false, nil
-}
-
-// errListingStalled is a listing whose server said there is another page
-// and then did not move on to it. The reading stops there, for the same
-// reason one response is capped: what a broken or replaced server can make
-// this client do is bounded.
-func errListingStalled(what string) error {
-	return &Error{
-		StatusCode: http.StatusOK,
-		Code:       CodeInternal,
-		Message:    "the server's listing of " + what + " does not advance: a page that is not the last brought no new " + what,
-	}
 }
 
 // AddDomain claims a domain. The returned Domain carries the TXT record that
@@ -228,25 +197,13 @@ type AddressPage struct {
 	NextCursor string
 }
 
-// pageLimit is the page size asked for when the caller names none: the most
-// the server gives. The server also ends a page early when the items on it
-// are large, so a page is always within what do accepts in one response.
-const pageLimit = 1000
-
-// nextCursorHeader is where the server says a listing has another page.
-const nextCursorHeader = "Next-Cursor"
-
 // ListAddressesPage returns one page of the caller's addresses.
 //
 // It always asks for a page by size. The request with no limit is the one
 // from before pages existed, which the server answers with the whole list
 // or, once that no longer fits in one response, refuses.
 func (c *Client) ListAddressesPage(ctx context.Context, o ListAddressesOptions) (AddressPage, error) {
-	limit := o.Limit
-	if limit == 0 {
-		limit = pageLimit
-	}
-	q := url.Values{"limit": []string{strconv.Itoa(limit)}}
+	q := pageQuery(o.Limit, o.Cursor)
 	if o.DomainID != "" {
 		q.Set("domain", o.DomainID)
 	}
@@ -255,9 +212,6 @@ func (c *Client) ListAddressesPage(ctx context.Context, o ListAddressesOptions) 
 	}
 	if o.CatchAll != nil {
 		q.Set("catch_all", strconv.FormatBool(*o.CatchAll))
-	}
-	if o.Cursor != "" {
-		q.Set("cursor", o.Cursor)
 	}
 
 	var page AddressPage
@@ -277,24 +231,10 @@ func (c *Client) ListAddressesPage(ctx context.Context, o ListAddressesOptions) 
 // added or deleted while the pages are read may or may not appear, and every
 // other address appears once.
 func (c *Client) ListAddresses(ctx context.Context, domainID string) ([]Address, error) {
-	var all []Address
-	o := ListAddressesOptions{DomainID: domainID}
-	for {
-		page, err := c.ListAddressesPage(ctx, o)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, page.Addresses...)
-		if page.NextCursor == "" {
-			return all, nil
-		}
-		// The loop ends when the server says the list has. A server that
-		// is not moving through it would never say so: errListingStalled.
-		if len(page.Addresses) == 0 || page.NextCursor == o.Cursor {
-			return nil, errListingStalled("addresses")
-		}
-		o.Cursor = page.NextCursor
-	}
+	return everyPage("addresses", func(cursor string) ([]Address, string, error) {
+		page, err := c.ListAddressesPage(ctx, ListAddressesOptions{DomainID: domainID, Cursor: cursor})
+		return page.Addresses, page.NextCursor, err
+	})
 }
 
 // FindAddress returns one address of a domain by name: the alias with that
