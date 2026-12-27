@@ -644,8 +644,7 @@ func readMessage(r io.Reader, declared, limit int64) ([]byte, error) {
 	}
 	// bytes.MinRead more, because ReadFrom wants that much free before each
 	// read, the one that finds the end included.
-	var buf bytes.Buffer
-	buf.Grow(int(min(declared, limit)) + bytes.MinRead)
+	buf := bytes.NewBuffer(make([]byte, 0, int(min(declared, limit))+bytes.MinRead))
 	_, err := buf.ReadFrom(r)
 	return buf.Bytes(), err
 }

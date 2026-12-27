@@ -48,9 +48,8 @@ func Encrypt(plaintext []byte, recipient string) ([]byte, error) {
 
 	// All of the ciphertext's room at once. A buffer left to grow as it is
 	// written to allocates about three times the ciphertext on the way.
-	var buf bytes.Buffer
-	buf.Grow(CiphertextSize(len(plaintext)))
-	if err := encryptTo(&buf, r, plaintext); err != nil {
+	buf := bytes.NewBuffer(make([]byte, 0, CiphertextSize(len(plaintext))))
+	if err := encryptTo(buf, r, plaintext); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil

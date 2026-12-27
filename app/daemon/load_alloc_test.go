@@ -30,13 +30,23 @@ func TestAMessageIsAllocatedWithinItsBudget(t *testing.T) {
 	// which is written once where it is both encrypted and signed. An inbox
 	// builds the JSON form, which quotes the message and varies with how
 	// the collector falls.
+	//
+	// CI runs this with the race detector, which does not change the first
+	// two: their buffers are made with their room and not grown into it,
+	// because a build with the detector allocates twice for bytes.Buffer.Grow.
+	// It does change the third, measured at 11 to 13 there, where the
+	// standard library grows the buffers of the JSON form.
+	inbox := 9.5
+	if raceDetector {
+		inbox = 14
+	}
 	budgets := []struct {
 		route string
 		times float64
 	}{
 		{"relay", 1.5},
 		{"webhook", 2.75},
-		{"inbox", 9.5},
+		{"inbox", inbox},
 	}
 
 	addr := startLoadTarget(t, 0)

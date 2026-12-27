@@ -107,19 +107,18 @@ func (s *Signer) header(unix int64, preimage []byte) string {
 type Body struct {
 	unix   int64
 	prefix int
-	buf    bytes.Buffer
+	buf    *bytes.Buffer
 }
 
 // NewBody starts a body that will be signed as posted at ts. size is how
 // long the body is expected to be: the room is set aside at once, and a
 // longer body is taken all the same.
 func NewBody(ts time.Time, size int) *Body {
-	b := &Body{unix: ts.Unix()}
-	prefix := strconv.FormatInt(b.unix, 10) + "."
-	b.prefix = len(prefix)
-	b.buf.Grow(len(prefix) + size)
-	b.buf.WriteString(prefix)
-	return b
+	unix := ts.Unix()
+	prefix := strconv.FormatInt(unix, 10) + "."
+	buf := bytes.NewBuffer(make([]byte, 0, len(prefix)+size))
+	buf.WriteString(prefix)
+	return &Body{unix: unix, prefix: len(prefix), buf: buf}
 }
 
 // Write adds p to the end of the body. It never fails.
