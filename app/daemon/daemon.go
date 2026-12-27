@@ -189,12 +189,15 @@ func smtpConnectionCapWarning(cfg Config) (msg string, ok bool) {
 }
 
 // registrationWarning reports whether cfg leaves account registration open
-// on a production deployment, and the message build should warn with when
-// it does. Pure and side-effect free so it can be tested directly against
-// both branches without capturing a logger.
+// on a deployment that is not a development one, and the message build
+// should warn with when it does. "Not development" is the line every other
+// guard in this package draws: a deployment called staging, or anything
+// else, is as reachable as one called production. A role that serves no API
+// has no registration to leave open. Pure and side-effect free so it can be
+// tested directly without capturing a logger.
 func registrationWarning(cfg Config) (msg string, ok bool) {
-	if cfg.Environment == "production" && cfg.RegistrationToken == "" {
-		return "REGISTRATION_TOKEN is empty: anyone can register on this host", true
+	if cfg.roleServesAPI() && cfg.Environment != "development" && cfg.RegistrationToken == "" {
+		return "REGISTRATION_TOKEN is empty: anyone who can reach the API can register an account on this host", true
 	}
 	return "", false
 }

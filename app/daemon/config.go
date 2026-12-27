@@ -395,10 +395,12 @@ type Config struct {
 	// operator never chose.
 	ForwardMaxReceived int `conf:"env:FORWARD_MAX_RECEIVED,default:25"`
 
-	// RegistrationToken gates who may register a new mailbox. Empty means no
-	// registration endpoint is usable; it carries no default because there is
-	// no safe one — a baked-in default would let anyone who reads this
-	// source register a mailbox on every deployment that forgot to change it.
+	// RegistrationToken gates who may register an account: when set,
+	// POST /v1/register requires it in X-Registration-Token. Empty leaves
+	// registration open to anyone who can reach the API, which build warns
+	// about outside development (registrationWarning). It carries no
+	// default because there is no safe one: a baked-in token would be the
+	// same "secret" on every deployment that forgot to change it.
 	RegistrationToken string `conf:"env:REGISTRATION_TOKEN,mask"`
 
 	// MTASTSMX, when non-empty, makes the api role publish an MTA-STS policy

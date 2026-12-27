@@ -142,13 +142,21 @@ func TestBuildWiresTheAPIHandler(t *testing.T) {
 }
 
 // TestRegistrationWarning pins the pure helper build consults before
-// deciding whether to log a warning: open registration on a production
-// deployment is the one combination worth calling out, since it means
-// anyone who can reach the host can create an account.
+// deciding whether to log a warning: open registration anywhere but a
+// development deployment is worth calling out, since it means anyone who
+// can reach the host can create an account.
 func TestRegistrationWarning(t *testing.T) {
 	msg, ok := registrationWarning(Config{Environment: "production", RegistrationToken: ""})
 	assert.True(t, ok)
 	assert.Contains(t, msg, "REGISTRATION_TOKEN")
+
+	// Any name that is not "development" is a deployment somebody can reach.
+	_, ok = registrationWarning(Config{Environment: "staging", RegistrationToken: ""})
+	assert.True(t, ok)
+
+	// The smtp role serves no API, so it has no registration to leave open.
+	_, ok = registrationWarning(Config{Environment: "production", Role: "smtp", RegistrationToken: ""})
+	assert.False(t, ok)
 
 	msg, ok = registrationWarning(Config{Environment: "production", RegistrationToken: "s3cret"})
 	assert.False(t, ok)
