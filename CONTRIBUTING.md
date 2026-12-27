@@ -47,6 +47,7 @@ CI runs these same targets, so a change that passes them here passes there.
 | `make vuln` | Builds both executables, as `make build` does and as a release does, and scans all four with `govulncheck`. Any finding fails. | no |
 | `make vuln-source` | Scans the source, tests included. Findings are printed and do not fail; a scan that cannot run does. | no |
 | `make consumer` | The Go client and both executables, fetched and built the way a module outside this repository does: `go get` and `go install` in an empty module with a module cache of its own, against this tree packed as a module proxy serves it. It also compiles the example program of [docs/api.md](docs/api.md). Needs no network. | no |
+| `make demo` | The walkthrough of [examples/local](examples/local/README.md), from start to finish: three containers, a server, an account, a verified domain, a message forwarded and one kept in an inbox. It removes what it made. | yes |
 | `make check` | All of the above. | yes |
 
 The three scans answer different questions, and can disagree about the same

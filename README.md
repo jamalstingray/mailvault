@@ -93,12 +93,13 @@ Build both binaries and start the server:
 
 ```bash
 make build          # build/mailvaultd, the server, and build/mailvault, the CLI
-SMTP_ADDRESS=127.0.0.1:2525 ./build/mailvaultd
+HTTP_ADDRESS=127.0.0.1:3000 SMTP_ADDRESS=127.0.0.1:2525 ./build/mailvaultd
 ```
 
 `SMTP_ADDRESS` is set because the default, `0.0.0.0:25`, is a port an
-ordinary user cannot bind. The HTTP API listens on `HTTP_ADDRESS`, default
-`0.0.0.0:3000`. From another terminal:
+ordinary user cannot bind. `HTTP_ADDRESS` is set because the default,
+`0.0.0.0:3000`, listens on every interface, and a development server lets
+anyone who reaches the API register. From another terminal:
 
 ```bash
 curl http://localhost:3000/healthz
@@ -127,9 +128,13 @@ verified by a TXT record, and mail reaches the server through its MX record.
 [examples/local](examples/local/README.md), above, is how to see mail flow
 without one.
 
+When you are done, stop the server with Ctrl-C and remove the database:
+`docker rm -f -v mailvault-postgres`.
+
 ### Use it
 
-With a domain added and its TXT record published:
+The commands from here on say `mailvault`: that is `./build/mailvault`, or
+put it on your `PATH`. With a domain added and its TXT record published:
 
 ```bash
 mailvault domain verify example.com

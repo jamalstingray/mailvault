@@ -1,4 +1,4 @@
-.PHONY: build test test-full bench-load lint modules vuln vuln-source check consumer consumer-published \
+.PHONY: build test test-full bench-load lint modules vuln vuln-source check consumer consumer-published demo \
 	release-snapshot release-build release-verify release-tag-check goreleaser-version \
 	print-golangci-lint-version print-goreleaser-version migration/create
 
@@ -118,8 +118,15 @@ consumer-published: export VERSION ?= main
 consumer-published:
 	scripts/consumer-check.sh published "$$VERSION"
 
+# The walkthrough of examples/local/README.md, run from start to finish and
+# then removed: containers, a server, an account, a verified domain, one
+# message forwarded and one kept in an inbox. It needs Docker with Compose,
+# and fails if any step of what a new user is told to do stops working.
+demo: build
+	examples/local/demo.sh
+
 # Everything CI checks, in one command.
-check: modules lint test-full vuln vuln-source consumer
+check: modules lint test-full vuln vuln-source consumer demo
 
 # Everything a release is made of, built into dist/ from the working tree,
 # and then checked: both binaries for every platform, the archives,
