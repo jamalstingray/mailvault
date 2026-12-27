@@ -110,9 +110,13 @@ consumer:
 # branch, a commit or `latest`. It needs the network, and it is the check of
 # a release after its tag is pushed, not of a change: nothing in `make
 # check` or in CI depends on what is published.
-VERSION := main
+#
+# VERSION reaches the script through the environment, and TAG below does
+# too: written into the recipe as $(VERSION) it would be shell text, and a
+# branch or a tag can be named `$(anything)`.
+consumer-published: export VERSION ?= main
 consumer-published:
-	scripts/consumer-check.sh published $(VERSION)
+	scripts/consumer-check.sh published "$$VERSION"
 
 # Everything CI checks, in one command.
 check: modules lint test-full vuln vuln-source consumer
@@ -145,7 +149,7 @@ release-verify: $(GOVULNCHECK)
 # is on main, and the module proxy does not already serve that version from
 # another commit. Run it before pushing a tag, which cannot be taken back.
 release-tag-check:
-	scripts/release-tag-check.sh $(TAG)
+	scripts/release-tag-check.sh "$$TAG"
 
 goreleaser-version:
 	@found="$$(goreleaser --version 2>/dev/null | awk '/^GitVersion:/ {print $$2}')"; \

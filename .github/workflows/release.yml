@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with: { go-version-file: go.mod }
       - name: The tag is a version, on main, that the module proxy does not serve from another commit
-        run: make release-tag-check TAG="$GITHUB_REF_NAME"
+        run: scripts/release-tag-check.sh "$GITHUB_REF_NAME"
       - id: tools
         run: echo "goreleaser=$(make -s print-goreleaser-version)" >> "$GITHUB_OUTPUT"
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
