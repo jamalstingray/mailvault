@@ -54,7 +54,7 @@ backups live (§8).
 ## 2. Setting up
 
 ```bash
-mailvault domain add example.com      # then publish the TXT and MX records it prints
+mailvault domain add example.com      # then publish the records it prints, and the MX record
 mailvault domain verify example.com
 mailvault inbox add main              # makes a key here, uploads the public half
 mailvault addr add @example.com --inbox main
@@ -442,7 +442,8 @@ A failed deposit is logged with a `cause` from a fixed set
 
 ### Backups and restore
 
-Exclude inbox mail from your dumps:
+[running.md](running.md#backups-and-restoring) has the whole procedure. What
+an inbox adds to it is this. Exclude inbox mail from your dumps:
 
 ```bash
 pg_dump -Fc --exclude-table-data=inbox_messages "$DATABASE_URL" > mailvault.dump

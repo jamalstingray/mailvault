@@ -137,6 +137,77 @@ reads, so the two can also simply be given the same environment.
 Publish the MX record last, once the certificate is valid and the SMTP role is
 healthy.
 
+## The database
+
+Everything the server stores is in one PostgreSQL database: accounts, the
+hashes of API keys, domains, addresses, endpoints, inboxes and the mail in
+them. Only the roles that serve the API (`all`, `api`) connect to it.
+
+**Version.** The tests run against PostgreSQL 16. The schema has also been
+applied on 17 and 18. Nothing older has been tried.
+
+**The role.** Give the server a role that owns its database. It does not
+have to be a superuser:
+
+```sql
+CREATE ROLE mailvault LOGIN PASSWORD '<password>';
+CREATE DATABASE mailvault OWNER mailvault;
+```
+
+The first start creates the `pgcrypto` extension, the tables and a
+`schema_migrations` table that records the version of the schema, all in the
+`public` schema. A role that does not own the database needs `CREATE` on
+that schema to do it, and the first migration still fails for it, at `CREATE
+EXTENSION pgcrypto`, unless a superuser created the extension in that
+database first. That failure leaves the database marked dirty: see
+[Upgrading](#upgrading). Once the schema is current, serving needs only
+`SELECT`, `INSERT`, `UPDATE` and `DELETE` on the tables.
+
+**TLS to the database.** `DATABASE_URL` is a pgx connection string, and
+`sslmode` in it means what it means to libpq. Left out, it is `prefer`: TLS
+if the server offers it and plaintext if it does not, with the certificate
+not checked. Use `verify-full` when the database is on another host, or at
+least `require`.
+
+**Connections.** Each process that serves the API keeps a pool of up to 4
+connections, or one for each CPU where there are more than 4.
+`pool_max_conns=<n>` in `DATABASE_URL` sets another size:
+
+```
+DATABASE_URL=postgres://mailvault:<password>@db.internal:5432/mailvault?sslmode=verify-full&pool_max_conns=10
+```
+
+A process opens one more connection for a moment when it starts, to apply
+the schema, and `mailvaultd issue-key` opens its own. Count all of that, for
+each replica, against the database's `max_connections`.
+
+**Size.** What the database holds is small, except inbox mail. One inbox
+holds at most `INBOX_MAX_BYTES` of ciphertext (100 MiB unless set) and one
+account at most `INBOX_MAX_PER_USER` inboxes (10), so one account can fill
+1,000 MiB at the defaults, before indexes and before PostgreSQL has
+reclaimed the rows of deleted mail. How many accounts there are is yours to
+bound: set `REGISTRATION_TOKEN`.
+
+## DNS
+
+For the server, once: an `A` or `AAAA` record for `SMTP_HOSTNAME`, pointing
+at the address senders reach port 25 on. The certificate in `SMTP_TLS_CERT`
+is for this name.
+
+For each domain that receives mail here:
+
+| Record | Value | |
+|---|---|---|
+| `_mailvault.<domain>` `TXT` | `mailvault-verify=<token>` | Printed by `mailvault domain add`. It stays published: [domains.md](domains.md) says why. |
+| `<domain>` `MX` | `SMTP_HOSTNAME` | Publish it last, when the domain is verified and has addresses. |
+| `_mta-sts.<domain>`, `mta-sts.<domain>`, `_smtp._tls.<domain>` | See [TLS](#tls). | Optional. |
+
+The CLI prints the MX record, on `domain add` and `domain verify`, only when
+the server has `MTA_STS_MX` set, and then it names the first host of that
+setting. With it unset the CLI prints the TXT record alone, and the name of
+the MX host is yours to tell your users: a wrong MX record loses every
+message sent to the domain, so the server does not guess one.
+
 ## TLS
 
 `SMTP_REQUIRE_TLS` defaults to `true`: a `MAIL FROM` sent on a connection that
@@ -149,7 +220,8 @@ sender sees:
 ```
 
 No recipient resolution is attempted, the failed-recipient counter is not
-incremented, and nothing is logged beyond a fixed reason token. A client that
+incremented, and nothing is logged beyond a fixed reason token, at level
+`debug`. A client that
 completes STARTTLS, or that connected on the implicit-TLS port
 (`SMTP_TLS_MODE=implicit`), is accepted normally on that same connection.
 
@@ -191,8 +263,9 @@ refuse delivery on any mismatch — then switch to `enforce` once that week
 has passed with no unexpected TLS-RPT failure reports.
 
 The `api` role serves the policy at `/.well-known/mta-sts.txt` when
-`MTA_STS_MX` is set to your MX hostname (`MTA_STS_MODE` and `MTA_STS_MAX_AGE`
-set the rest), so publishing it takes a `mta-sts.<d>` hostname with a valid
+`MTA_STS_MX` is set to your MX hostname. `MTA_STS_MODE` and `MTA_STS_MAX_AGE`
+set the rest: `testing` and 86400 seconds, one day, unless set, so the week
+shown above is a `MTA_STS_MAX_AGE=604800`. Publishing it takes a `mta-sts.<d>` hostname with a valid
 certificate routed to that role, plus the DNS records above. Change the `id`
 whenever the policy changes, or senders keep the old one.
 
@@ -261,6 +334,18 @@ What it says about sizing:
   long. A destination that does not answer holds them until its timeout
   (`WEBHOOK_TIMEOUT`, `RELAY_TIMEOUT`).
 
+### What the table does not say
+
+It does not say how many processor cores a server needs. The rates are what
+one 16-thread laptop answered with every far end on loopback, and the run
+leaves out three things a real server pays for: TLS on the listener,
+PostgreSQL (the recipient lookup and the inbox store are stand-ins) and DNS
+that takes time to answer. No figure for cores is given because none has
+been measured. `make bench-load` on the host compares it with the laptop.
+
+PostgreSQL is not in the memory figures either. Where it shares the host,
+budget it separately: [The database](#the-database) says what it holds.
+
 ### Measuring it on your own host
 
 The table is one run of `make bench-load` on a laptop (a 13th-generation
@@ -298,6 +383,218 @@ The memory columns include the benchmark's own sender and destinations,
 which run in the same process: about 25 MiB before any mail, and the same
 for a small message as for a large one.
 
+## Backups and restoring
+
+Everything the server stores is in the database, so a backup is a `pg_dump`.
+It can be taken while the server runs.
+
+```bash
+pg_dump -Fc --exclude-table-data=inbox_messages "$DATABASE_URL" > mailvault.dump
+```
+
+`--exclude-table-data=inbox_messages` leaves the mail in inboxes out and
+keeps the inboxes. [inbox.md](inbox.md#backups-and-restore) says why you
+want that. Without it the dump holds the mail too, as ciphertext.
+
+Use the `pg_dump` of the server's own major version. A newer one writes a
+dump that an older `pg_restore` refuses (`unsupported version in file
+header`) and that an older server rejects in part (`unrecognized
+configuration parameter "transaction_timeout"`, from a version 18 client
+into a version 16 server). Running it inside the database's container gets
+the right one:
+
+```bash
+docker exec <postgres> pg_dump -U mailvault -Fc --exclude-table-data=inbox_messages mailvault > mailvault.dump
+```
+
+The dump does not hold what is in the server's environment. Keep these with
+it:
+
+| Keep | Why |
+|---|---|
+| `WEBHOOK_SIGNING_KEY`, `WEBHOOK_SIGNING_KEY_ID` | Receivers verify what is posted to them against the public half of this key. |
+| `INTERNAL_TOKEN`, `REGISTRATION_TOKEN`, the relay's credentials | They can be replaced, but both roles and your users hold the old ones. |
+| The TLS certificate and key | Unless you can have them issued again. |
+
+Inbox keys are not on the server. Each is on the machine that made the
+inbox, and its holder backs it up.
+
+### Restoring
+
+Restore into an empty database owned by the server's role, **before** any
+`mailvaultd` is started against it. A daemon pointed at an empty database
+creates the schema, and the restore then fails with `type
+"domain_verification_status" already exists`.
+
+```bash
+psql -U postgres -c "CREATE ROLE mailvault LOGIN PASSWORD '<password>'"
+psql -U postgres -c "CREATE DATABASE mailvault OWNER mailvault"
+pg_restore -U mailvault -d mailvault --exit-on-error --single-transaction mailvault.dump
+```
+
+If a daemon did run first, add `--clean --if-exists`.
+
+Then, before the server receives mail, move every inbox's sequence past what
+readers may have seen ([inbox.md](inbox.md#backups-and-restore)):
+
+```sql
+UPDATE inboxes SET next_seq = next_seq + 1000000;
+```
+
+Start the build that took the backup, or a newer one. The dump carries the
+version of its schema: a newer build migrates it forward when it starts, and
+an older build refuses to start ([Upgrading](#upgrading)). `mailvault
+whoami`, with a key from before the backup, shows that it worked.
+
+A restore takes the server back to the moment of the dump. Of what happened
+since:
+
+- Accounts, domains and addresses added since are gone. Mail for them is
+  refused with `550`, which a sender does not retry.
+- API keys revoked since are valid again. Revoke them again.
+- A domain that changed hands since is back with the account that held it.
+- Inbox mail received since is gone, and with the option above all inbox
+  mail is.
+- Mail that was forwarded or posted is unaffected: none of it was stored.
+
+## Upgrading
+
+Back up first. The only way back from a migration is a restore.
+
+The schema is upgraded by the first `all` or `api` process of the new build
+to start. It holds a lock in the database while it does, so replicas started
+together wait for one another and each migration is applied once. A
+migration is one transaction: it is applied whole or not at all.
+
+**Two roles.** Upgrade the `api` role first, then the `smtp` role: only the
+`api` role migrates. While the `api` role is down the `smtp` role answers
+`451` to every recipient and senders retry, so mail is delayed and not lost.
+
+**Two versions at once.** A process that is already running is not stopped
+by a migration, and does not look at the version of the schema again.
+Whether an older build keeps working against a newer schema depends on what
+the migration changed, and no release promises it. Stop the old `all` or
+`api` processes before the new one starts.
+
+**An older build against a newer database** does not start:
+
+```
+applying migrations: running migrations up: no migration found for version 8: ...
+```
+
+`DATABASE_MIGRATE=false` starts it anyway, with no check of the schema at
+all. [inbox.md](inbox.md#upgrades-and-rollbacks) says what that costs across
+one migration.
+
+**A migration that fails.** The daemon logs `daemon failed`, with the SQL of
+the migration and PostgreSQL's own error at the end of the line, and exits.
+The migration's changes are undone, but `schema_migrations` is left at the
+version that failed with `dirty = true`, and every later start stops with:
+
+```
+Dirty database version 7. Fix and force version.
+```
+
+`mailvaultd` has no command for that. Remove what made the migration fail,
+then set the row back by hand to the last version that was applied, here 6,
+and start again:
+
+```sql
+UPDATE schema_migrations SET version = 6, dirty = false;
+```
+
+If it was the first migration that failed (version 1), delete the row
+instead: `DELETE FROM schema_migrations;`.
+
+**Going back.** There is no downgrade. The `*.down.sql` files in
+`gateways/repository/pg/migrations` are for tests: the daemon never runs
+them, and several destroy data. `000004` drops the inbox tables with the
+mail in them, `000002` deletes every address that forwards to no mailbox,
+and `000007` turns `superseded` claims into `failed` ones and drops open
+contests. To go back, restore the backup taken before the upgrade and start
+the old build.
+
+**From `v0.1.0`.** This is not an upgrade: `v0.1.0` is another program with
+another schema, and `mailvaultd` does not start against its database. Give
+it an empty one. [CHANGELOG.md](../CHANGELOG.md) says how the two differ.
+
+### What the migrations do
+
+No version has been released, so a new installation applies all of these to
+an empty database, where they take no time. The last column is for a
+database that followed `main` and already has data.
+
+| Migration | Adds | On a database that already has data |
+|---|---|---|
+| `000001` | The `pgcrypto` extension, accounts, API keys, domains, addresses | |
+| `000002` | Endpoints | Reads every address once, with the table locked. |
+| `000003` | A rule that a catch-all does not forward to a mailbox | The same. It fails if such a catch-all exists: change those addresses first. |
+| `000004` | Inboxes and the mail in them | Builds an index on addresses, and writes to them wait. |
+| `000005`, `000006` | An edit counter on endpoints and on addresses | Nothing is rewritten. |
+| `000007` | The `superseded` status and the record checks on domains | Reads every domain once, with the table locked. |
+
+None of them rewrites a table or changes what is stored. None sets a lock
+timeout: a migration that needs a table waits behind any long transaction
+on it, and other queries wait behind the migration.
+
+## Reading the log
+
+The log is the only place the server says what it did with a message. There
+are no metrics and no delivery history. It is written to stdout as
+`key=value` text at level `info`; `LOGGING_TYPE=json`, `LOGGING_LEVEL` and
+`LOGGING_STDERR` change that ([`.env.example`](../.env.example)).
+
+No line carries the content of a message, the local part of a recipient or
+the URL of an endpoint. No id ties the lines of one message together: the
+lines of one SMTP session have the same `remote_ip` where they have one, and
+follow one another.
+
+### A sender was answered 451
+
+| At | Line | Fields | What happened |
+|---|---|---|---|
+| `RCPT TO` | `WARN recipient rejected` with `reason=no_live_sink`, after `WARN recipient has no live sink` | `domain`; `address_id` | The address has no mailbox to forward to, no inbox and no verified endpoint. Its owner has to give it one. |
+| `RCPT TO` | `WARN recipient rejected` with `reason=internal` | `domain` | The lookup failed: the database did not answer, or for the `smtp` role the `api` role did not (`API_URL`, `INTERNAL_TOKEN`). |
+| `RCPT TO` | `WARN recipient rejected` with `reason=domain_contested` | `domain` | A contest is open ([domains.md](domains.md)). The reply is `451 4.7.1`. |
+| `DATA` | `WARN message tempfailed by verification` | `score` | A check could not finish. The `INFO verify: pipeline complete` line above it has `spf`, `dkim`, `dmarc`, `dnsbl` and `rspamd`: look for `temperror`. It is usually DNS. |
+| `DATA` | `ERROR delivery failed` | `routes`, `error` | A delivery failed. `error` says `temporary` for a `451` and `permanent` for a `554`, and names the relay or `endpoint or inbox`. The lines above it say which one: see below. |
+| `DATA` | `ERROR reading message failed` | `error` | The connection broke or timed out while the message was being sent. |
+
+The other values of `reason` (`recipient_not_found`, `domain_not_found`,
+`domain_not_verified`, `invalid_address`) are `550` replies.
+
+A sender that is not answered at all was refused when it connected, and the
+connection was closed without a reply: `WARN smtp connection refused: ...`,
+which names the rate limit, the connection cap or the cap for one address.
+
+A sender refused for not using TLS (`530`) leaves a line only at
+`LOGGING_LEVEL=debug`: `mail from refused: tls required`.
+
+### An endpoint, an inbox or the relay failed
+
+| Line | Fields | What happened |
+|---|---|---|
+| `WARN endpoint post failed` | `endpoint_id` | The endpoint could not be reached: DNS, connect, TLS or the timeout. |
+| `WARN endpoint rejected delivery` | `endpoint_id`, `status` | The endpoint answered, and not with `2xx` or `410`. |
+| `WARN endpoint outcome failed` | `endpoint_id`, `status` if it answered | Written once for each endpoint that failed, `410` included. |
+| `WARN inbox deposit failed` | `inbox_id`, `reason`, `cause`, `size` | `reason` says why: the inbox is full, the message is over the inbox's limit, the inbox is gone, or storage did not answer. [inbox.md](inbox.md#logs) lists `cause`. |
+| `WARN relay outcome failed` | `destination_index`, `code` | The relay refused one destination with that SMTP code. |
+| `ERROR delivery failed` with `relay temporary failure: relay: ...` | `error` | The relay could not be reached or the transaction broke. The text has the reason, such as `connection refused`. |
+
+An endpoint also keeps its own count. `mailvault endpoint list` shows the
+failures in a row and the last error to the account that owns it, and `GET
+/v1/endpoints` returns `consecutive_failures`, `last_failure_at`,
+`last_success_at` and `last_error`. Nothing disables an endpoint that keeps
+failing. An API key sees one account only, so for every account at once, ask
+the database:
+
+```sql
+SELECT id, user_id, name, consecutive_failures, last_failure_at, last_error
+FROM endpoints WHERE consecutive_failures > 0 ORDER BY last_failure_at DESC;
+```
+
+The relay has no such record. Its failures are in the log and nowhere else.
+
 ## Recovering an account
 
 An account's API keys are the only way in to it, and each is shown once, when
@@ -312,7 +609,8 @@ mailvaultd issue-key you@example.com "new laptop" # or as you name it
 ```
 
 Run it with the server's own configuration in the environment, where `ROLE`
-is `all` or `api`: it reads `DATABASE_URL` and nothing else. In a container
+is `all` or `api`: it checks that configuration as the server does when it
+starts, and of it uses `DATABASE_URL` alone. In a container
 that is `docker exec <container> mailvaultd issue-key you@example.com`. The
 key is printed on stdout and nothing else is, so it can be piped to where it
 is going; what is said about it goes to stderr. It shows up in `mailvault keys
