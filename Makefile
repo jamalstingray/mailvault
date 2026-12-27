@@ -1,5 +1,5 @@
 .PHONY: build test test-full bench-load lint modules vuln vuln-source vuln-dist check release-snapshot \
-	print-golangci-lint-version print-goreleaser-version migration/create
+	consumer consumer-published print-golangci-lint-version print-goreleaser-version migration/create
 
 # The versions of the tools the targets below run. The CI workflow calls
 # these targets and reads these versions, so what passes here passes there.
@@ -97,8 +97,24 @@ vuln-source: $(GOVULNCHECK)
 	fi; \
 	exit $$rc
 
+# The Go client and both executables, got the way somebody outside this
+# repository gets them: `go get` and `go install` in a new module with a
+# module cache of its own, no replace directive and no path into this
+# checkout. It checks this tree, packed as a module proxy would serve it, so
+# it needs no network and no commit has to be published first.
+consumer:
+	scripts/consumer-check.sh candidate
+
+# The same against what proxy.golang.org serves for VERSION: a tag, a
+# branch, a commit or `latest`. It needs the network, and it is the check of
+# a release after its tag is pushed, not of a change: nothing in `make
+# check` or in CI depends on what is published.
+VERSION := main
+consumer-published:
+	scripts/consumer-check.sh published $(VERSION)
+
 # Everything CI checks, in one command.
-check: modules lint test-full vuln vuln-source
+check: modules lint test-full vuln vuln-source consumer
 
 # Everything a release is made of, built into dist/ from the working tree:
 # both binaries for every platform, the archives, checksums.txt. It publishes

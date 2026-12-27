@@ -17,9 +17,12 @@ managed through a small bearer-key REST API. With forwarding and webhooks
 nothing is retained. An inbox does retain mail: stored encrypted to a key
 only you hold, for a limited time (7 days by default).
 
-> **Status: pre-release.** No version has been tagged yet. The API, the CLI
-> and the settings can still change without notice, and there are no prebuilt
-> binaries: you build from source.
+> **Status: pre-release.** No version of this implementation has been tagged
+> yet. The API, the CLI and the settings can still change without notice, and
+> there are no prebuilt binaries: you build from source, or install from the
+> `main` branch with Go. Say `@main`, not `@latest`: until `v0.2.0` is
+> released, `@latest` is `v0.1.0`, an earlier implementation that has none of
+> these packages. [docs/cli.md](docs/cli.md#installing) has the commands.
 
 ## What it does
 

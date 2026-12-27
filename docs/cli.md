@@ -4,14 +4,38 @@
 domains, forwarding addresses, inboxes and API keys over the same REST API the server
 exposes — it never talks to the database.
 
-There are no prebuilt binaries yet, so it is built from this repository:
+## Installing
+
+There are no prebuilt binaries yet. With Go 1.27.5 or later, install it from
+the `main` branch:
+
+```bash
+go install github.com/mailvault/mailvault/cmd/mailvault@main
+```
+
+or build it in a checkout of this repository:
 
 ```bash
 make build          # builds build/mailvaultd and build/mailvault
 ```
 
-The examples below call it `mailvault`: put `build/mailvault` on your `PATH`,
-or write `./build/mailvault`.
+The examples below call it `mailvault`: `go install` puts it in `$(go env
+GOPATH)/bin`, which has to be on your `PATH`; from a checkout, put
+`build/mailvault` there or write `./build/mailvault`.
+
+Until `v0.2.0` is released, the version has to be named:
+
+- **`@main`** is the newest commit, so the same command installs a different
+  build next week. To install one build again, on another machine or in a
+  script, name its commit instead: `@<commit>`. The twelve hex digits that
+  end the version `mailvault version` prints are the commit it was built
+  from.
+- **`@latest`, or no version at all, does not work.** It selects `v0.1.0`,
+  an earlier implementation published under this module path that has no
+  `cmd/mailvault` and no `pkg/mailvault`, and the command fails with `does
+  not contain package`. [CHANGELOG.md](../CHANGELOG.md) says how the two
+  differ. A release candidate, `v0.2.0-rc.1`, also has to be asked for by
+  name: `@latest` never selects a pre-release over a release.
 
 `mailvault version` says which build it is, and `mailvaultd --version` does
 the same for the server.

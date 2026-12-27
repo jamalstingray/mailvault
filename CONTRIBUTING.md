@@ -46,6 +46,7 @@ CI runs these same targets, so a change that passes them here passes there.
 | `make modules` | `go mod verify`, and that `go.mod` and `go.sum` are what `go mod tidy` would write. | no |
 | `make vuln` | Builds both executables, as `make build` does and as a release does, and scans all four with `govulncheck`. Any finding fails. | no |
 | `make vuln-source` | Scans the source, tests included. Findings are printed and do not fail; a scan that cannot run does. | no |
+| `make consumer` | The Go client and both executables, fetched and built the way a module outside this repository does: `go get` and `go install` in an empty module with a module cache of its own, against this tree packed as a module proxy serves it. It also compiles the example program of [docs/api.md](docs/api.md). Needs no network. | no |
 | `make check` | All of the above. | yes |
 
 The three scans answer different questions, and can disagree about the same
@@ -222,9 +223,9 @@ Before tagging, move what is under "Unreleased" in
 
 ### The first release
 
-The repository is public and has no release yet. Two things in it wait for
-one, because each would be wrong or broken until then, and they change
-together:
+The repository is public and has no release of this implementation yet.
+Three things in it wait for one, because each would be wrong or broken until
+then, and they change together:
 
 1. **The release badge.** With the others under the title of the README:
 
@@ -246,5 +247,13 @@ together:
 
    The server is `mailvaultd_X.Y.Z_<os>_<arch>.tar.gz` on the same page, with
    `.env.example` and the guides inside.
+3. **`@main` in the install commands.** The README, [docs/cli.md](docs/cli.md)
+   and [docs/api.md](docs/api.md) tell readers to name `@main`, because
+   `@latest` is `v0.1.0`, the implementation this one replaced. That stops
+   being true when `v0.2.0` is published, and not before: a candidate such
+   as `v0.2.0-rc.1` is a pre-release, which `@latest` never prefers to a
+   release, so for a candidate the commands name its tag. Check with
+   `make consumer-published VERSION=latest`, which fails until `@latest`
+   is this implementation.
 
 The project is under the [MIT license](LICENSE).

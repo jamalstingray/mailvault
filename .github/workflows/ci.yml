@@ -53,6 +53,18 @@ jobs:
         with:
           version: ${{ steps.tools.outputs.golangci-lint }}
 
+  # The Go client and both executables, fetched and built the way a module
+  # outside this repository does it. It checks this commit, served from
+  # files, so it does not depend on the commit being on a public proxy.
+  consumer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with: { go-version-file: go.mod }
+      - run: make consumer
+
   vuln:
     runs-on: ubuntu-latest
     steps:

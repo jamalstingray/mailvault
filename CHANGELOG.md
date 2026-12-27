@@ -7,7 +7,52 @@ commit in it.
 
 ## Unreleased
 
-No version has been tagged yet. This is what the first one will contain.
+This will be `v0.2.0`, the first release of this implementation, after one
+or more candidates (`v0.2.0-rc.1`).
+
+### Replaces v0.1.0
+
+`v0.1.0`, of June 2026, is an earlier MailVault that was published under
+this same module path. This implementation replaces it and shares no code,
+no API and no database schema with it. It is a different program with the
+same purpose, and there is no upgrade in place: a new installation is set up
+beside the old one, and domains and addresses are added again.
+
+| | `v0.1.0` | From `v0.2.0` |
+|---|---|---|
+| Executables | `service`, `smtpd` and `worker` | One server, `mailvaultd`, which runs as `ROLE=all`, `api` or `smtp`, and the `mailvault` CLI |
+| API | `/api/v1/…`, a password and a JWT session, a key per domain for sending | `/v1/…`, with an account's API keys as the only credential. No route carries over |
+| Go client | `github.com/mailvault/mailvault-go-sdk` | `github.com/mailvault/mailvault/pkg/mailvault`, in this module |
+| CLI | `github.com/mailvault/mailvault-cli`, with a local copy of the mail | `cmd/mailvault`, in this module, which keeps no mail |
+| Received mail | Stored for every address, encrypted to a key of the domain | Forwarded or posted and not kept. Kept only in an inbox, encrypted to a key the server never has, until it expires |
+| Sending | `POST /api/v1/send` | None: MailVault receives and forwards, and does not send mail on your behalf |
+| Webhooks | Configured for a domain | An endpoint, attached to addresses, verified by a handshake |
+| Metrics | Prometheus, with a Grafana stack | None. The log is what the server says about what it did |
+| Database | Its own schema | Another schema. `mailvaultd` does not start against a `v0.1.0` database: give it an empty one |
+
+The repositories of the earlier client and CLI are archived, and neither
+works with this server.
+
+For Go, `v0.1.0` stays on the module proxy, as every published version
+does, and is retracted from `v0.2.0` on: `go get` and `go install` then skip
+it, and a build that still requires it is told so. Until `v0.2.0` is out,
+`@latest` still selects `v0.1.0`, which has none of this implementation's
+packages: name `@main`, a commit or a candidate's tag
+([docs/cli.md](docs/cli.md#installing)).
+
+### Changed on main since the repository became public
+
+Nothing was tagged, so these broke only a build made from `main` in
+December 2026:
+
+- **Creating an endpoint says whether to encrypt.** `POST /v1/endpoints`
+  refuses a body with no `encrypt`, and refuses `encrypt: true` with no key
+  and `encrypt: false` with one. In `pkg/mailvault`,
+  `AddEndpointInput.Encrypt` is a `*bool`: `new(true)` or `new(false)`.
+- **Lists come a page at a time.** `GET /v1/domains`, `/v1/addresses`,
+  `/v1/endpoints` and `/v1/keys` take `limit` and `cursor`. A request with
+  neither is still answered whole, and is refused once the list no longer
+  fits in one response. `pkg/mailvault` and the CLI always page.
 
 ### Added
 

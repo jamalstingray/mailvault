@@ -2,6 +2,11 @@ module github.com/mailvault/mailvault
 
 go 1.27.5
 
+// v0.1.0 is the implementation this one replaced, published under the same
+// module path: other packages, other executables and another API. Nothing
+// here builds on it. See CHANGELOG.md.
+retract v0.1.0
+
 require (
 	blitiri.com.ar/go/spf v1.5.1
 	filippo.io/age v1.2.1
