@@ -469,6 +469,10 @@ func TestRejectReasonCoversEverySentinel(t *testing.T) {
 		{forward.ErrDomainNotVerified, "domain_not_verified"},
 		{forward.ErrDomainContested, "domain_contested"},
 		{fmt.Errorf("%w: %q", forward.ErrInvalidAddress, "no-at-sign"), "invalid_address"},
+		// Not "internal": an address whose endpoint is still pending, or
+		// whose inbox was deleted, is its owner's to fix, and an operator
+		// who reads "internal" goes looking at the database instead.
+		{forward.ErrNoLiveSink, "no_live_sink"},
 		{errors.New("connection refused"), "internal"},
 	} {
 		got := rejectReason(tc.err)
@@ -739,4 +743,12 @@ func TestRejectDomain_NeverReturnsTheLocalPart(t *testing.T) {
 		assert.NotContains(t, got, local, "the local part must not survive into the logged value")
 		assert.Equal(t, "example.com", got)
 	}
+}
+
+// A recipient that has nowhere to deliver right now is answered as a fault
+// on this side is: 451 4.3.0, so the sender keeps the message while the
+// address is put right. Its token in the log differs; the reply does not.
+func TestResolveError_ARecipientWithNoLiveSinkIsDeferredLikeAFault(t *testing.T) {
+	assert.Equal(t, tempFail(), resolveError(forward.ErrNoLiveSink))
+	assert.Equal(t, tempFail(), resolveError(errors.New("connection refused")))
 }

@@ -501,6 +501,12 @@ func rejectReason(err error) string {
 		return "domain_contested"
 	case errors.Is(err, forward.ErrInvalidAddress):
 		return "invalid_address"
+	case errors.Is(err, forward.ErrNoLiveSink):
+		// The one token whose reply is the default's. The sender is told
+		// the same thing, "try again later", but the operator is not: this
+		// is an address its owner has to put right, and "internal" would
+		// send whoever reads the log to the database.
+		return "no_live_sink"
 	default:
 		// Matches resolveError's default: an unrecognised failure is a fault
 		// on our side, most often the database.
@@ -549,6 +555,11 @@ func resolveError(err error) error {
 			EnhancedCode: smtp.EnhancedCode{5, 1, 3},
 			Message:      "Invalid recipient address",
 		}
+	case errors.Is(err, forward.ErrNoLiveSink):
+		// Temporary, and worded as a fault here is: what the address lacks
+		// is not the sender's business. Named so that this ladder and
+		// rejectReason's keep the same rungs.
+		return tempFail()
 	default:
 		// An unrecognised failure is a fault on our side — most often the
 		// database. Say "try again" rather than telling a legitimate sender
