@@ -390,3 +390,33 @@ func TestSanitizeAuthResults_AMessageWithNothingToRenameIsNotCopied(t *testing.T
 		})
 	}
 }
+
+func TestHeaderSize(t *testing.T) {
+	cases := []struct {
+		name   string
+		raw    string
+		size   int
+		fields int
+	}{
+		{"empty", "", 0, 0},
+		{"a header and a body", "A: b\r\nC: d\r\n\r\nE: f\r\n", 12, 2},
+		{"the body's lines are not fields", "A: b\r\n\r\nC: d\r\nE: f\r\n", 6, 1},
+		{"a folded field is one field", "A: b\r\n c\r\n\td\r\nE: f\r\n\r\n", 20, 2},
+		{"no blank line: all of it is header", "A: b\r\nC: d\r\n", 12, 2},
+		{"no line ending at the end", "A: b\r\nC: d", 10, 2},
+		{"opens with the blank line", "\r\nA: b\r\n", 0, 0},
+		{"bare line feeds", "A: b\nC: d\n\nbody\n", 10, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			size, fields := HeaderSize([]byte(tc.raw))
+			if size != tc.size || fields != tc.fields {
+				t.Errorf("HeaderSize(%q) = %d bytes, %d fields; want %d, %d", tc.raw, size, fields, tc.size, tc.fields)
+			}
+			// The header's end, as the rest of the package finds it.
+			if end := findHeaderEnd([]byte(tc.raw)); size != end {
+				t.Errorf("HeaderSize(%q) ends the header at %d, findHeaderEnd at %d", tc.raw, size, end)
+			}
+		})
+	}
+}
