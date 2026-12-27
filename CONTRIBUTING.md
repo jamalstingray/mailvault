@@ -220,26 +220,18 @@ the draft and publishes it. Only maintainers push tags.
 Before tagging, move what is under "Unreleased" in
 [CHANGELOG.md](CHANGELOG.md) to a section for the version, with its date.
 
-### The first public release
+### The first release
 
-Three things in the repository describe a project that is not public yet and
-has no release. They are left that way on purpose, because each would be
-wrong or broken until then, and they change together:
+The repository is public and has no release yet. Two things in it wait for
+one, because each would be wrong or broken until then, and they change
+together:
 
-1. **Private vulnerability reporting.** Turn it on in the repository's
-   settings (Code security). The link [SECURITY.md](SECURITY.md) gives
-   answers 404 until it is on.
-2. **Badges.** Under the title of the README. The CI and Go reference ones
-   show nothing for a private repository, and the release one needs a
-   release:
+1. **The release badge.** With the others under the title of the README:
 
    ```markdown
-   [![CI](https://github.com/mailvault/mailvault/actions/workflows/ci.yml/badge.svg)](https://github.com/mailvault/mailvault/actions/workflows/ci.yml)
-   [![Go Reference](https://pkg.go.dev/badge/github.com/mailvault/mailvault/pkg/mailvault.svg)](https://pkg.go.dev/github.com/mailvault/mailvault/pkg/mailvault)
    [![Release](https://img.shields.io/github/v/release/mailvault/mailvault)](https://github.com/mailvault/mailvault/releases/latest)
-   [![License](https://img.shields.io/github/license/mailvault/mailvault)](LICENSE)
    ```
-3. **Installing without building.** Replace the "Status: pre-release" note
+2. **Installing without building.** Replace the "Status: pre-release" note
    in the README, and the sentence in [docs/cli.md](docs/cli.md) that says
    there are no prebuilt binaries, with how to get one:
 

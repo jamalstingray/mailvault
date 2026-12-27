@@ -1,5 +1,9 @@
 # MailVault
 
+[![CI](https://github.com/mailvault/mailvault/actions/workflows/ci.yml/badge.svg)](https://github.com/mailvault/mailvault/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/mailvault/mailvault/pkg/mailvault.svg)](https://pkg.go.dev/github.com/mailvault/mailvault/pkg/mailvault)
+[![License](https://img.shields.io/github/license/mailvault/mailvault)](LICENSE)
+
 Self-hosted mail forwarding for your own domains: one server that accepts
 mail for `anything@yourdomain`, filters it, and delivers it where you say.
 
