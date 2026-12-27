@@ -47,6 +47,15 @@ sender ──▶ SMTP ──▶ SPF · DKIM · DMARC ─┼─ HTTPS ──▶ y
 It is not a mailbox server: there is no IMAP or POP, and no authenticated
 submission, so it does not send mail on your behalf.
 
+## Try MailVault locally
+
+Receive and forward your first email without a public domain or an external
+SMTP provider. [examples/local](examples/local/README.md) runs a database, a
+DNS server and a mailbox beside the server, on this machine only, with
+Docker Compose. In four steps you add a made-up domain, verify it against
+that DNS, send `hi@example.test` a message with `curl`, and read it in the
+mailbox's web page with the headers the server added on the way.
+
 ## Quick start
 
 There are two ways to run MailVault, and they ask for different things.
@@ -108,10 +117,8 @@ What a development server does not do, each with a warning in its log:
 
 Receiving real mail also needs a domain whose DNS you control: a domain is
 verified by a TXT record, and mail reaches the server through its MX record.
-To see mail flow without one, [examples/local](examples/local/README.md)
-runs a database, a DNS server and a mailbox beside the server, on this
-machine only: you add a made-up domain, verify it, send it a message and
-watch the message arrive.
+[examples/local](examples/local/README.md), above, is how to see mail flow
+without one.
 
 ### Use it
 
@@ -155,7 +162,7 @@ MTA-STS and recovering an account that lost its keys.
 
 | Guide | For |
 | ----- | --- |
-| [docs/running.md](docs/running.md) | Running a server that receives real mail: required settings, Docker, the `api` and `smtp` roles, TLS and MTA-STS, recovering an account. |
+| [docs/running.md](docs/running.md) | Running a server that receives real mail: required settings, Docker, the `api` and `smtp` roles, TLS and MTA-STS, memory under load, recovering an account. |
 | [docs/cli.md](docs/cli.md) | The `mailvault` command: first run, every command, exit codes for scripts, settings. |
 | [docs/api.md](docs/api.md) | The REST API with `curl`, replacing and listing addresses, and the Go client. |
 | [docs/domains.md](docs/domains.md) | Who holds a domain: why the TXT record stays published, what happens when it goes missing, and how a domain passes to another account. |
