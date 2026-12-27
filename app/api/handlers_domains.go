@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -66,23 +67,61 @@ type addDomainRequest struct {
 	Domain string `json:"domain"`
 }
 
+// listDomains returns the caller's domains as a JSON array, oldest first.
+//
+// ?name=<domain> narrows the list to the claim on that name, which is how a
+// client finds one domain without reading them all.
+//
+// ?limit=<n> asks for a page of at most n, and ?cursor= continues from the
+// Next-Cursor header of the page before, exactly as for addresses: see
+// listAddresses and writePage. Without either the whole list is returned in
+// one response, or refused when it does not fit in one.
 func (h *handler) listDomains(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.user(w, r)
 	if !ok {
 		return
 	}
 
-	domains, err := h.routing.ListDomains(r.Context(), user.ID)
+	// Not r.URL.Query(), which drops the pairs it cannot decode: a lost
+	// filter would answer with domains the caller did not ask about.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, codeValidation, "the query string is malformed")
+		return
+	}
+	var q routing.DomainQuery
+	if query.Has("name") {
+		name := query.Get("name")
+		// Not every domain, which is what dropping the filter would answer.
+		if name == "" {
+			writeError(w, http.StatusBadRequest, codeValidation, "name must not be empty")
+			return
+		}
+		q.Name = &name
+	}
+	limit, after, problem := pageQuery(query)
+	if problem != "" {
+		writeError(w, http.StatusBadRequest, codeValidation, problem)
+		return
+	}
+	paged := query.Has("limit") || query.Has("cursor")
+
+	// One more than the page holds: whether it comes back is whether there
+	// is a next page, with no second query to count.
+	q.After, q.Limit = after, limit+1
+	domains, err := h.routing.ListDomains(r.Context(), user.ID, q)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
 
-	out := make([]domainJSON, 0, len(domains))
-	for _, d := range domains {
-		out = append(out, toDomainJSON(d, h.mxHost))
+	page, next, err := pageOf(domains, limit,
+		func(d routing.Domain) any { return toDomainJSON(d, h.mxHost) }, routing.Domain.Position)
+	if err != nil {
+		h.fail(w, r, err)
+		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writePage(w, page, next, paged, "domains")
 }
 
 // addDomain claims a domain and returns the DNS record proving it.

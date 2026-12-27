@@ -26,8 +26,10 @@ type memRepo struct {
 	addresses map[string]Address
 	seq       int
 
-	// listed is every query ListAddresses was given.
-	listed []AddressQuery
+	// listed is every query ListAddresses was given, and listedDomains
+	// every one ListDomains was.
+	listed        []AddressQuery
+	listedDomains []DomainQuery
 
 	// meanwhile, when set, runs once just before the named repository call
 	// takes effect: what another request, or the recheck job, did between
@@ -74,10 +76,11 @@ func (m *memRepo) CreateDomain(_ context.Context, userID, name, token string) (D
 	return d, nil
 }
 
-func (m *memRepo) ListDomains(_ context.Context, userID string) ([]Domain, error) {
+func (m *memRepo) ListDomains(_ context.Context, userID string, q DomainQuery) ([]Domain, error) {
+	m.listedDomains = append(m.listedDomains, q)
 	var out []Domain
 	for _, d := range m.domains {
-		if d.UserID == userID {
+		if d.UserID == userID && (q.Name == nil || d.Name == *q.Name) {
 			out = append(out, d)
 		}
 	}
@@ -287,7 +290,7 @@ func TestListAddresses_MatchesALocalPartTheWayOneIsStored(t *testing.T) {
 func TestListAddresses_PassesTheRestOfTheQueryThrough(t *testing.T) {
 	m := newMem()
 	domainID := "d1"
-	after := AddressPosition{CreatedAt: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC), ID: "a7"}
+	after := Position{CreatedAt: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC), ID: "a7"}
 	q := AddressQuery{DomainID: &domainID, CatchAll: new(true), After: &after, Limit: 42}
 
 	_, err := uc(m, nil).ListAddresses(context.Background(), "u1", q)
@@ -295,4 +298,31 @@ func TestListAddresses_PassesTheRestOfTheQueryThrough(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, m.listed, 1)
 	assert.Equal(t, q, m.listed[0])
+}
+
+func TestListDomains_MatchesANameTheWayOneIsStored(t *testing.T) {
+	m := newMem()
+	u := uc(m, nil)
+	added, err := u.AddDomain(context.Background(), "u1", "example.com")
+	require.NoError(t, err)
+
+	name := " EXAMPLE.com. "
+	got, err := u.ListDomains(context.Background(), "u1", DomainQuery{Name: &name, Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, added.ID, got[0].ID)
+	assert.Equal(t, " EXAMPLE.com. ", name, "the caller's query is not written to")
+
+	bad := "not a domain"
+	_, err = u.ListDomains(context.Background(), "u1", DomainQuery{Name: &bad, Limit: 2})
+	assert.ErrorIs(t, err, ErrInvalidDomain)
+}
+
+func TestListDomains_PassesTheRestOfTheQueryThrough(t *testing.T) {
+	m := newMem()
+	after := Position{CreatedAt: time.Unix(1, 0), ID: "d1"}
+	_, err := uc(m, nil).ListDomains(context.Background(), "u1", DomainQuery{After: &after, Limit: 7})
+	require.NoError(t, err)
+	require.Len(t, m.listedDomains, 1)
+	assert.Equal(t, DomainQuery{After: &after, Limit: 7}, m.listedDomains[0])
 }

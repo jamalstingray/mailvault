@@ -1,13 +1,8 @@
 package api
 
 import (
-	"encoding/base64"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -88,24 +83,6 @@ type updateAddressRequest struct {
 	Version int64 `json:"version"`
 }
 
-const (
-	// maxAddressLimit is the most addresses one response lists, whatever
-	// ?limit= asks for.
-	maxAddressLimit = 1000
-
-	// maxAddressPageBytes is the most a listing weighs. A count does not
-	// bound it: an address carries up to routing.MaxDestinations
-	// destinations of no fixed length, so a full page of large ones would
-	// run to megabytes. It is half of what this repository's own client
-	// accepts in one response (maxResponseBytes in pkg/mailvault), and far
-	// above a full page of ordinary addresses.
-	maxAddressPageBytes = 512 << 10
-
-	// nextCursorHeader carries the ?cursor= of the next page. It is absent
-	// from the last one.
-	nextCursorHeader = "Next-Cursor"
-)
-
 // listAddresses returns the caller's addresses as a JSON array, oldest
 // first.
 //
@@ -115,7 +92,7 @@ const (
 // domain's whole list.
 //
 // ?limit=<n> asks for a page of at most n. A page ends at n addresses, at
-// maxAddressLimit, or at maxAddressPageBytes, whichever comes first, and
+// maxPageLimit, or at maxPageBytes, whichever comes first, and
 // when more remain the Next-Cursor header holds the ?cursor= that continues
 // from there. Without ?limit= or ?cursor= the request is the one every
 // client made before pages existed, and it keeps that meaning: the whole
@@ -152,21 +129,13 @@ func (h *handler) listAddresses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page, next, err := addressPage(addrs, limit)
+	page, next, err := pageOf(addrs, limit,
+		func(a routing.Address) any { return toAddressJSON(a) }, routing.Address.Position)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	if next != nil {
-		if !paged {
-			writeError(w, http.StatusBadRequest, codeValidation,
-				"too many addresses for one response: read them a page at a time with limit, "+
-					"then cursor from the Next-Cursor header")
-			return
-		}
-		w.Header().Set(nextCursorHeader, encodeAddressCursor(*next))
-	}
-	writeJSON(w, http.StatusOK, page)
+	writePage(w, page, next, paged, "addresses")
 }
 
 // addressQuery reads the query string of a listing. problem, when not
@@ -194,110 +163,8 @@ func addressQuery(query url.Values) (q routing.AddressQuery, problem string) {
 		return q, "catch_all must be true or false"
 	}
 
-	limit, ok := queryInt(query, "limit", maxAddressLimit, 1)
-	if !ok {
-		return q, "limit must be a whole number of 1 or more"
-	}
-	q.Limit = int(min(limit, maxAddressLimit))
-
-	if v := query.Get("cursor"); v != "" {
-		after, ok := decodeAddressCursor(v)
-		if !ok {
-			return q, "cursor is not one this API returned"
-		}
-		q.After = &after
-	}
-	return q, ""
-}
-
-// addressPage turns what was read into the page to send: at most limit
-// addresses, and no more of them than fit in maxAddressPageBytes. next is
-// the place of the last address on the page when any were left off, which
-// is where the next page starts; nil when this is the last.
-//
-// The first address always goes on the page, whatever it weighs, so that a
-// page never fails to move the listing on. One address is bounded by the
-// request body that created it (maxBodyBytes), which is well inside the
-// budget.
-func addressPage(addrs []routing.Address, limit int) (page []json.RawMessage, next *routing.AddressPosition, err error) {
-	page = make([]json.RawMessage, 0, min(len(addrs), limit))
-	size := len("[]\n")
-	for _, a := range addrs {
-		if len(page) == limit {
-			break
-		}
-		raw, err := json.Marshal(toAddressJSON(a))
-		if err != nil {
-			return nil, nil, fmt.Errorf("encoding address %s: %w", a.ID, err)
-		}
-		size += len(raw) + len(",")
-		if size > maxAddressPageBytes && len(page) > 0 {
-			break
-		}
-		page = append(page, raw)
-	}
-	if len(page) < len(addrs) {
-		last := addrs[len(page)-1].Position()
-		next = &last
-	}
-	return page, next, nil
-}
-
-// encodeAddressCursor writes a place in the listing as a ?cursor= value: the
-// creation time in microseconds, which is all the database keeps of it, a
-// dot, and the id. base64 says only that the value is the API's to read,
-// not the client's: it hides nothing, and nothing in it needs hiding, since
-// a cursor only ever selects among the caller's own addresses.
-func encodeAddressCursor(p routing.AddressPosition) string {
-	return base64.RawURLEncoding.EncodeToString(
-		[]byte(strconv.FormatInt(p.CreatedAt.UnixMicro(), 10) + "." + p.ID))
-}
-
-// decodeAddressCursor reads what encodeAddressCursor wrote. Everything
-// about a cursor is checked here, because past this point it is a timestamp
-// and a uuid handed to the database, and one it could not read would come
-// back as a failure of the server instead of the caller's mistake.
-func decodeAddressCursor(s string) (routing.AddressPosition, bool) {
-	raw, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return routing.AddressPosition{}, false
-	}
-	micros, id, ok := strings.Cut(string(raw), ".")
-	if !ok || !isCanonicalUUID(id) {
-		return routing.AddressPosition{}, false
-	}
-	n, err := strconv.ParseInt(micros, 10, 64)
-	if err != nil {
-		return routing.AddressPosition{}, false
-	}
-	at := time.UnixMicro(n).UTC()
-	// Any int64 is a time to Go, but not to a timestamptz column.
-	if at.Year() < 1 || at.Year() > 9999 {
-		return routing.AddressPosition{}, false
-	}
-	return routing.AddressPosition{CreatedAt: at, ID: id}, true
-}
-
-// isCanonicalUUID reports whether s is a uuid the way the database prints
-// one: 8-4-4-4-12 lowercase hex digits.
-func isCanonicalUUID(s string) bool {
-	if len(s) != 36 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch i {
-		case 8, 13, 18, 23:
-			if c != '-' {
-				return false
-			}
-		default:
-			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-				return false
-			}
-		}
-	}
-	return true
+	q.Limit, q.After, problem = pageQuery(query)
+	return q, problem
 }
 
 // addAddress creates an alias, or a catch-all when local_part is null. A

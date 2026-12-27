@@ -382,17 +382,30 @@ func (s *Store) AddDomain(_ context.Context, userID, name string) (routing.Domai
 	return d, nil
 }
 
-func (s *Store) ListDomains(_ context.Context, userID string) ([]routing.Domain, error) {
+func (s *Store) ListDomains(_ context.Context, userID string, q routing.DomainQuery) ([]routing.Domain, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	before := func(a, b routing.Position) bool {
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.Before(b.CreatedAt)
+		}
+		return a.ID < b.ID
+	}
 	var out []routing.Domain
 	for _, d := range s.domains {
-		if d.UserID == userID {
-			out = append(out, d)
+		if d.UserID != userID || (q.Name != nil && d.Name != *q.Name) {
+			continue
 		}
+		if q.After != nil && !before(*q.After, d.Position()) {
+			continue
+		}
+		out = append(out, d)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	sort.Slice(out, func(i, j int) bool { return before(out[i].Position(), out[j].Position()) })
+	if len(out) > q.Limit {
+		out = out[:q.Limit]
+	}
 	return out, nil
 }
 
@@ -541,6 +554,34 @@ func (s *Store) sinkInbox(userID string, inboxID *string, otherSinks int) (*stri
 	return &id, nil
 }
 
+// SeedDomains gives the account registered as email n more claims,
+// s00000.example onwards, none of them verified. It is for a test that
+// needs more domains than are worth claiming one request at a time; nothing
+// is validated.
+func (s *Store) SeedDomains(email string, n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var userID string
+	for _, u := range s.users {
+		if u.Email == email {
+			userID = u.ID
+		}
+	}
+	for i := range n {
+		d := routing.Domain{
+			ID:                newID(),
+			UserID:            userID,
+			Name:              fmt.Sprintf("s%05d.example", i),
+			Status:            routing.StatusPending,
+			VerificationToken: fmt.Sprintf("%064x", i),
+			CreatedAt:         s.tick(),
+		}
+		d.UpdatedAt = d.CreatedAt
+		s.domains[d.ID] = d
+	}
+}
+
 // SeedAliases gives domainID n aliases, a00000 onwards, each forwarding to
 // one address. It is for a test that needs more addresses than are worth
 // creating one request at a time; nothing is validated.
@@ -574,7 +615,7 @@ func (s *Store) ListAddresses(_ context.Context, userID string, q routing.Addres
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	before := func(a, b routing.AddressPosition) bool {
+	before := func(a, b routing.Position) bool {
 		if !a.CreatedAt.Equal(b.CreatedAt) {
 			return a.CreatedAt.Before(b.CreatedAt)
 		}

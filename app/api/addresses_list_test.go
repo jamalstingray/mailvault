@@ -146,18 +146,18 @@ func TestListAddresses_AFullLastPageNamesNoNextPage(t *testing.T) {
 // quietly cut down to one.
 func TestListAddresses_WithoutALimitAnswersEverythingOrRefuses(t *testing.T) {
 	t.Run("everything, while it fits in one response", func(t *testing.T) {
-		ts, key, _ := seededServer(t, maxAddressLimit)
+		ts, key, _ := seededServer(t, maxPageLimit)
 
 		page := ts.listAddresses(t, key, nil)
 
 		require.Equal(t, http.StatusOK, page.status, "%s", page.body)
-		assert.Len(t, page.items, maxAddressLimit)
+		assert.Len(t, page.items, maxPageLimit)
 		assert.Empty(t, page.next)
 		assert.LessOrEqual(t, len(page.body), clientResponseCap)
 	})
 
 	t.Run("refused, once it does not", func(t *testing.T) {
-		ts, key, _ := seededServer(t, maxAddressLimit+1)
+		ts, key, _ := seededServer(t, maxPageLimit+1)
 
 		page := ts.listAddresses(t, key, nil)
 
@@ -170,7 +170,7 @@ func TestListAddresses_WithoutALimitAnswersEverythingOrRefuses(t *testing.T) {
 
 		// And the same account, asked a page at a time, is listed whole.
 		pages := ts.readAddressPages(t, key, url.Values{"limit": {"400"}})
-		assert.Equal(t, seededLocalParts(maxAddressLimit+1), localParts(pages...))
+		assert.Equal(t, seededLocalParts(maxPageLimit+1), localParts(pages...))
 	})
 }
 
@@ -191,7 +191,7 @@ func TestListAddresses_APageOfLargeAddressesEndsBeforeItOutgrowsAResponse(t *tes
 
 	require.Greater(t, len(pages), 1, "sixty of these do not fit one response")
 	for i, p := range pages {
-		assert.LessOrEqual(t, len(p.body), maxAddressPageBytes, "page %d", i)
+		assert.LessOrEqual(t, len(p.body), maxPageBytes, "page %d", i)
 		assert.LessOrEqual(t, len(p.body), clientResponseCap, "page %d", i)
 		assert.NotEmpty(t, p.items, "page %d: a page always moves the listing on", i)
 	}
@@ -202,12 +202,12 @@ func TestListAddresses_APageOfLargeAddressesEndsBeforeItOutgrowsAResponse(t *tes
 }
 
 func TestListAddresses_AskingForMoreThanTheMaximumGetsTheMaximum(t *testing.T) {
-	ts, key, _ := seededServer(t, maxAddressLimit+5)
+	ts, key, _ := seededServer(t, maxPageLimit+5)
 
 	page := ts.listAddresses(t, key, url.Values{"limit": {"1000000"}})
 
 	require.Equal(t, http.StatusOK, page.status, "%s", page.body)
-	assert.Len(t, page.items, maxAddressLimit)
+	assert.Len(t, page.items, maxPageLimit)
 	assert.NotEmpty(t, page.next)
 }
 
@@ -281,13 +281,13 @@ func TestListAddresses_RefusesAQueryItCannotRead(t *testing.T) {
 // the database keeps, and an id. Losing either digit of it would resume
 // somewhere else.
 func TestAddressCursor_RoundTripsAPlaceExactly(t *testing.T) {
-	places := []routing.AddressPosition{
+	places := []routing.Position{
 		{CreatedAt: time.Date(2026, 9, 7, 10, 0, 0, 123456000, time.UTC), ID: "0f8fad5b-d9cb-469f-a165-70867728950e"},
 		{CreatedAt: time.Date(1999, 12, 31, 23, 59, 59, 999999000, time.UTC), ID: "00000000-0000-0000-0000-000000000000"},
 		{CreatedAt: time.Date(2026, 9, 7, 7, 0, 0, 1000, time.FixedZone("", -3*3600)), ID: "ffffffff-ffff-ffff-ffff-ffffffffffff"},
 	}
 	for _, want := range places {
-		got, ok := decodeAddressCursor(encodeAddressCursor(want))
+		got, ok := decodeCursor(encodeCursor(want))
 
 		require.True(t, ok)
 		assert.True(t, want.CreatedAt.Equal(got.CreatedAt), "%s != %s", want.CreatedAt, got.CreatedAt)

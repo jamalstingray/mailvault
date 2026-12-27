@@ -122,21 +122,43 @@ type AddressQuery struct {
 	CatchAll *bool
 	// After is the place of the last address already read; nil starts at
 	// the beginning. The address it was taken from need not still exist.
-	After *AddressPosition
+	After *Position
 	// Limit is the most addresses to return. It must be positive.
 	Limit int
 }
 
-// AddressPosition is an address's place in a listing.
-type AddressPosition struct {
+// Position is a domain's or an address's place in a listing of its kind.
+type Position struct {
 	CreatedAt time.Time
 	ID        string
 }
 
 // Position is where a sits in a listing: what a later query passes as After
 // to continue from a.
-func (a Address) Position() AddressPosition {
-	return AddressPosition{CreatedAt: a.CreatedAt, ID: a.ID}
+func (a Address) Position() Position {
+	return Position{CreatedAt: a.CreatedAt, ID: a.ID}
+}
+
+// DomainQuery selects some of a user's claims and says how many to return.
+// The zero value of a filter leaves it out.
+//
+// Claims are listed oldest first, with the id breaking a tie, as addresses
+// are and for the same reason: see AddressQuery.
+type DomainQuery struct {
+	// Name narrows to the claim on exactly this name: one per account at
+	// most.
+	Name *string
+	// After is the place of the last claim already read; nil starts at the
+	// beginning. The claim it was taken from need not still exist.
+	After *Position
+	// Limit is the most claims to return. It must be positive.
+	Limit int
+}
+
+// Position is where d sits in a listing: what a later query passes as After
+// to continue from d.
+func (d Domain) Position() Position {
+	return Position{CreatedAt: d.CreatedAt, ID: d.ID}
 }
 
 // Repository is the persistence this use case needs for domains and
@@ -145,7 +167,10 @@ func (a Address) Position() AddressPosition {
 // ownership lookup.
 type Repository interface {
 	CreateDomain(ctx context.Context, userID, name, token string) (Domain, error) // ErrDomainTaken
-	ListDomains(ctx context.Context, userID string) ([]Domain, error)
+	// ListDomains returns the claims of userID that q selects, in listing
+	// order (see DomainQuery), starting after q.After and at most q.Limit
+	// of them. A name or position that names nothing selects nothing.
+	ListDomains(ctx context.Context, userID string, q DomainQuery) ([]Domain, error)
 	GetDomain(ctx context.Context, userID, id string) (Domain, error) // ErrNotFound
 	DeleteDomain(ctx context.Context, userID, id string) error        // ErrNotFound
 	SetDomainStatus(ctx context.Context, id, status string, verifiedAt *time.Time) error
@@ -304,9 +329,21 @@ func newVerificationToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// ListDomains returns userID's domains.
-func (uc *UseCase) ListDomains(ctx context.Context, userID string) ([]Domain, error) {
-	return uc.repo.ListDomains(ctx, userID)
+// ListDomains returns the claims of userID that q selects, at most q.Limit
+// of them and starting after q.After. See DomainQuery for the order.
+//
+// q.Name is matched the way a name is stored, so it is normalised here
+// exactly as AddDomain normalises one: ErrInvalidDomain for a spelling no
+// claim could have.
+func (uc *UseCase) ListDomains(ctx context.Context, userID string, q DomainQuery) ([]Domain, error) {
+	if q.Name != nil {
+		name, err := mailaddr.NormalizeDomain(*q.Name)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidDomain, err)
+		}
+		q.Name = &name
+	}
+	return uc.repo.ListDomains(ctx, userID, q)
 }
 
 // GetDomain returns a single domain owned by userID.

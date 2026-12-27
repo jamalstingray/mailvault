@@ -237,7 +237,7 @@ func TestRoutingRepository_ListAddressesRefusesWhatItCannotRead(t *testing.T) {
 	repo := NewRoutingRepository(pool)
 	user := insertUser(t, pool, "o@x.test")
 
-	_, err := repo.ListAddresses(ctx, user, routing.AddressQuery{Limit: 10, After: &routing.AddressPosition{ID: "not-a-uuid"}})
+	_, err := repo.ListAddresses(ctx, user, routing.AddressQuery{Limit: 10, After: &routing.Position{ID: "not-a-uuid"}})
 	assert.ErrorIs(t, err, routing.ErrNotFound, "a place that names no address")
 
 	for _, limit := range []int{0, -1} {
@@ -245,4 +245,110 @@ func TestRoutingRepository_ListAddressesRefusesWhatItCannotRead(t *testing.T) {
 		require.Error(t, err, "limit %d would mean every address, in one answer", limit)
 		assert.NotErrorIs(t, err, routing.ErrNotFound)
 	}
+}
+
+// --- domains ----------------------------------------------------------------
+
+// A user's claims are listed like their addresses: oldest first with the id
+// breaking a tie, so that a listing read a page at a time returns each claim
+// once even when many were made in the same instant.
+func TestRoutingRepository_ListDomainsPagesThroughClaimsMadeAtTheSameInstant(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	pool := startPostgresPool(t)
+	ctx := context.Background()
+	repo := NewRoutingRepository(pool)
+	user, other := insertUser(t, pool, "o@x.test"), insertUser(t, pool, "other@x.test")
+
+	// Two instants, with more claims in each than a page holds.
+	base := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	const perInstant = 17
+	var want []string
+	instantOf := map[string]int{}
+	for instant, prefix := range []string{"z", "a"} { // creation order is not name order
+		var ids []string
+		for i := range perInstant {
+			d, err := repo.CreateDomain(ctx, user, fmt.Sprintf("%s%03d.test", prefix, i), fmt.Sprintf("tok-%s%d", prefix, i))
+			require.NoError(t, err)
+			ids = append(ids, d.ID)
+			instantOf[d.ID] = instant
+		}
+		_, err := pool.Exec(ctx, `UPDATE domains SET created_at = $1 WHERE id = ANY($2::uuid[])`,
+			base.Add(time.Duration(instant)*time.Microsecond), ids)
+		require.NoError(t, err)
+		want = append(want, ids...)
+	}
+	// Another account's claims, one of them on a name this user has too.
+	_, err := repo.CreateDomain(ctx, other, "a000.test", "tok-other")
+	require.NoError(t, err)
+
+	readAll := func(limit int) []string {
+		var got []string
+		q := routing.DomainQuery{Limit: limit}
+		for range 1000 {
+			page, err := repo.ListDomains(ctx, user, q)
+			require.NoError(t, err)
+			require.LessOrEqual(t, len(page), limit)
+			for _, d := range page {
+				require.Equal(t, user, d.UserID, "a listing holds only its owner's claims")
+				got = append(got, d.ID)
+			}
+			if len(page) < limit {
+				return got
+			}
+			last := page[len(page)-1].Position()
+			q.After = &last
+		}
+		t.Fatal("the listing never ends")
+		return nil
+	}
+
+	for _, limit := range []int{1, 5, perInstant, perInstant + 1, 1000} {
+		t.Run(fmt.Sprintf("pages of %d", limit), func(t *testing.T) {
+			got := readAll(limit)
+			assert.ElementsMatch(t, want, got, "every claim exactly once")
+			for i := 1; i < len(got); i++ {
+				assert.LessOrEqual(t, instantOf[got[i-1]], instantOf[got[i]], "oldest first, position %d", i)
+			}
+		})
+	}
+	assert.Equal(t, readAll(1000), readAll(3), "the same order every time, or a place in it would mean nothing")
+}
+
+func TestRoutingRepository_ListDomainsFindsAClaimByName(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	pool := startPostgresPool(t)
+	ctx := context.Background()
+	repo := NewRoutingRepository(pool)
+	user, other := insertUser(t, pool, "o@x.test"), insertUser(t, pool, "other@x.test")
+	mine, err := repo.CreateDomain(ctx, user, "example.com", "tok-mine")
+	require.NoError(t, err)
+	_, err = repo.CreateDomain(ctx, user, "example.org", "tok-org")
+	require.NoError(t, err)
+	_, err = repo.CreateDomain(ctx, other, "example.com", "tok-theirs")
+	require.NoError(t, err)
+
+	got, err := repo.ListDomains(ctx, user, routing.DomainQuery{Name: str("example.com"), Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, got, 1, "the caller's claim on the name, and nobody else's")
+	assert.Equal(t, mine.ID, got[0].ID)
+
+	got, err = repo.ListDomains(ctx, user, routing.DomainQuery{Name: str("nobody.test"), Limit: 10})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+
+	// A name or a place the database cannot read names nothing.
+	got, err = repo.ListDomains(ctx, user, routing.DomainQuery{Name: str("a\x00b"), Limit: 10})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	got, err = repo.ListDomains(ctx, user, routing.DomainQuery{After: &routing.Position{CreatedAt: at, ID: "not-a-uuid"}, Limit: 10})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+
+	// No limit is a bug in the caller, not "everything".
+	_, err = repo.ListDomains(ctx, user, routing.DomainQuery{})
+	require.Error(t, err)
 }

@@ -159,6 +159,29 @@ being cut to a first page that such a client would take for all of it. The
 CLI and `pkg/mailvault` always page: `ListAddresses` reads every page,
 `ListAddressesPage` one, and `FindAddress` looks one address up by name.
 
+## Listing and finding domains
+
+`GET /v1/domains` is read the same way: oldest claim first, `limit` and
+`cursor`, the `Next-Cursor` header, a page of at most 1000 and under
+512 KiB, and the request with neither answered whole or refused.
+
+It takes one filter, `name=<domain>`, which finds a domain without reading
+the list. An account has at most one claim on a name, so the answer is that
+claim or an empty array:
+
+```bash
+curl "http://localhost:3000/v1/domains?name=example.com&limit=1" \
+  -H "Authorization: Bearer $API_KEY"
+# => [ {"id": "...", "domain": "example.com", "status": "verified", ...} ]   or   []
+```
+
+In `pkg/mailvault`, `ListDomains` reads every page, `ListDomainsPage` one,
+and `FindDomain` looks one domain up by name. The CLI takes a domain by name
+or by id everywhere, and looks a name up this way.
+
+The lists of endpoints, inboxes and API keys are each one response, with no
+pages.
+
 ## Go client
 
 `pkg/mailvault` is the Go client for this API, and what the CLI is built on.

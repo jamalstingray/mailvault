@@ -80,7 +80,7 @@ type Accounts interface {
 // Routing is the slice of the routing use case this API needs.
 type Routing interface {
 	AddDomain(ctx context.Context, userID, name string) (routing.Domain, error)
-	ListDomains(ctx context.Context, userID string) ([]routing.Domain, error)
+	ListDomains(ctx context.Context, userID string, q routing.DomainQuery) ([]routing.Domain, error)
 	GetDomain(ctx context.Context, userID, id string) (routing.Domain, error)
 	DeleteDomain(ctx context.Context, userID, id string) error
 	VerifyDomain(ctx context.Context, userID, id string) (routing.Domain, error)

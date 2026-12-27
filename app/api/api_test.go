@@ -213,6 +213,8 @@ type fakeRouting struct {
 
 	listAddrCalled bool
 	listAddrQuery  routing.AddressQuery
+	// listDomainQueries is every query ListDomains was given.
+	listDomainQueries []routing.DomainQuery
 
 	// inboxID is the pointer the last AddAddress or UpdateAddress was given.
 	inboxID *string
@@ -262,16 +264,32 @@ func (f *fakeRouting) AddDomain(_ context.Context, userID, name string) (routing
 	return d, nil
 }
 
-func (f *fakeRouting) ListDomains(_ context.Context, userID string) ([]routing.Domain, error) {
+// ListDomains keeps the listing order, the paging and the name filter of
+// the real repository.
+func (f *fakeRouting) ListDomains(_ context.Context, userID string, q routing.DomainQuery) ([]routing.Domain, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.listDomainQueries = append(f.listDomainQueries, q)
+	before := func(a, b routing.Position) bool {
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.Before(b.CreatedAt)
+		}
+		return a.ID < b.ID
+	}
 	out := []routing.Domain{}
 	for _, d := range f.domains {
-		if d.UserID == userID {
-			out = append(out, d)
+		if d.UserID != userID || (q.Name != nil && d.Name != *q.Name) {
+			continue
 		}
+		if q.After != nil && !before(*q.After, d.Position()) {
+			continue
+		}
+		out = append(out, d)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(out, func(i, j int) bool { return before(out[i].Position(), out[j].Position()) })
+	if len(out) > q.Limit {
+		out = out[:q.Limit]
+	}
 	return out, nil
 }
 
@@ -349,7 +367,7 @@ func (f *fakeRouting) ListAddresses(_ context.Context, userID string, q routing.
 	defer f.mu.Unlock()
 	f.listAddrCalled = true
 	f.listAddrQuery = q
-	before := func(a, b routing.AddressPosition) bool {
+	before := func(a, b routing.Position) bool {
 		if !a.CreatedAt.Equal(b.CreatedAt) {
 			return a.CreatedAt.Before(b.CreatedAt)
 		}
@@ -435,11 +453,38 @@ func (f *fakeRouting) listArgs() (called bool, domainID *string) {
 	return f.listAddrCalled, f.listAddrQuery.DomainID
 }
 
+// domainQueries is every query ListDomains was given.
+func (f *fakeRouting) domainQueries() []routing.DomainQuery {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]routing.DomainQuery(nil), f.listDomainQueries...)
+}
+
 // listQuery is the query the last ListAddresses was given.
 func (f *fakeRouting) listQuery() routing.AddressQuery {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.listAddrQuery
+}
+
+// seedDomains gives userID n claims, s0000.test onwards, all made at the
+// same instant, with ids a cursor can carry.
+func (f *fakeRouting) seedDomains(userID string, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range n {
+		f.seq++
+		d := routing.Domain{
+			ID:                fmt.Sprintf("00000000-0000-4000-8000-%012d", f.seq),
+			UserID:            userID,
+			Name:              fmt.Sprintf("s%04d.test", i),
+			Status:            routing.StatusPending,
+			VerificationToken: fmt.Sprintf("%064x", f.seq),
+			CreatedAt:         testTime,
+			UpdatedAt:         testTime,
+		}
+		f.domains[d.ID] = d
+	}
 }
 
 // seedAddresses puts n aliases on domainID, s0000 onwards, all created at

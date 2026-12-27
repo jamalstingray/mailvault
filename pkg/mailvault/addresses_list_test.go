@@ -128,7 +128,7 @@ func TestListAddressesPage_AlwaysAsksForAPage(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Len(t, srv.seen(), 1)
-	assert.Equal(t, url.Values{"limit": {strconv.Itoa(addressPageLimit)}}, srv.seen()[0],
+	assert.Equal(t, url.Values{"limit": {strconv.Itoa(pageLimit)}}, srv.seen()[0],
 		"nothing but the page size: an unset filter is not sent")
 
 	_, err = srv.client(t).ListAddressesPage(context.Background(), ListAddressesOptions{CatchAll: new(true)})

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -45,24 +46,29 @@ func isUUID(s string) bool {
 }
 
 // resolveDomain turns a command argument into a domain. A UUID is used as an
-// id directly; anything else is matched against the caller's domain names,
-// case-insensitively, at the cost of one extra request.
+// id directly; anything else is looked up among the caller's domains by
+// name, case-insensitively, at the cost of one extra request. It is asked
+// for by name, not searched for in the list: an account may hold more
+// domains than one response carries.
 func resolveDomain(ctx context.Context, c *mailvault.Client, arg string) (mailvault.Domain, error) {
 	if isUUID(arg) {
 		return c.GetDomain(ctx, arg)
 	}
 
-	name := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(arg), "."))
-	domains, err := c.ListDomains(ctx)
+	d, found, err := c.FindDomain(ctx, arg)
+	var apiErr *mailvault.Error
+	if errors.As(err, &apiErr) && apiErr.Code == mailvault.CodeValidation {
+		// The server refused the name as one no domain could have. To the
+		// caller that is the same outcome as a name nobody has claimed.
+		return mailvault.Domain{}, notFoundf("no such domain: %s", arg)
+	}
 	if err != nil {
 		return mailvault.Domain{}, err
 	}
-	for _, d := range domains {
-		if strings.EqualFold(d.Domain, name) {
-			return d, nil
-		}
+	if !found {
+		return mailvault.Domain{}, notFoundf("no such domain: %s", arg)
 	}
-	return mailvault.Domain{}, notFoundf("no such domain: %s", arg)
+	return d, nil
 }
 
 // resolveEndpoint turns a command argument into an endpoint. A UUID is used

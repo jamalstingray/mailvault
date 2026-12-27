@@ -79,29 +79,46 @@ func (r *RoutingRepository) CreateDomain(ctx context.Context, userID, name, toke
 const listDomainsSQL = `
 SELECT ` + domainColumns + `
 FROM domains
-WHERE user_id = $1
-ORDER BY created_at`
+WHERE user_id = $1`
 
-// ListDomains returns userID's domains.
-func (r *RoutingRepository) ListDomains(ctx context.Context, userID string) ([]routing.Domain, error) {
-	rows, err := r.pool.Query(ctx, listDomainsSQL, userID)
-	if err != nil {
-		return nil, fmt.Errorf("listing domains: %w", err)
+// listDomainsQuery writes the statement for q, the way listAddressesQuery
+// does and for its reasons: only the conditions asked for, and (created_at,
+// id) as the order a listing can be resumed in.
+func listDomainsQuery(userID string, q routing.DomainQuery) (string, []any) {
+	var sql strings.Builder
+	sql.WriteString(listDomainsSQL)
+	args := []any{userID}
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
 	}
-	defer rows.Close()
 
-	var out []routing.Domain
-	for rows.Next() {
-		d, err := scanDomain(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scanning domain: %w", err)
-		}
-		out = append(out, d)
+	if q.Name != nil {
+		sql.WriteString(" AND domain = " + arg(*q.Name))
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("listing domains: %w", err)
+	if q.After != nil {
+		sql.WriteString(" AND (created_at, id) > (" + arg(q.After.CreatedAt) + "::timestamptz, " + arg(q.After.ID) + "::uuid)")
 	}
-	return out, nil
+	sql.WriteString(" ORDER BY created_at, id LIMIT " + arg(q.Limit))
+	return sql.String(), args
+}
+
+// ListDomains returns the claims of userID that q selects: see
+// routing.Repository.
+func (r *RoutingRepository) ListDomains(ctx context.Context, userID string, q routing.DomainQuery) ([]routing.Domain, error) {
+	// Without a limit this is every claim of a user who may have made any
+	// number of them. No caller means that, so it is a bug to say so.
+	if q.Limit <= 0 {
+		return nil, fmt.Errorf("listing domains: limit must be positive, got %d", q.Limit)
+	}
+
+	sql, args := listDomainsQuery(userID, q)
+	out, err := r.queryDomains(ctx, "listing domains", sql, args...)
+	if isUnreadableID(err) {
+		// A name or a cursor Postgres cannot read names nothing.
+		return nil, nil
+	}
+	return out, err
 }
 
 const getDomainSQL = `
