@@ -27,7 +27,9 @@ import (
 	"github.com/mailvault/mailvault/domain/forward"
 	"github.com/mailvault/mailvault/domain/inbox"
 	posterhttp "github.com/mailvault/mailvault/gateways/poster/http"
+	"github.com/mailvault/mailvault/internal/agecrypt"
 	"github.com/mailvault/mailvault/internal/egress"
+	"github.com/mailvault/mailvault/internal/testpg"
 	"github.com/mailvault/mailvault/internal/websign"
 )
 
@@ -67,26 +69,13 @@ import (
 // the far ends read into a fixed buffer.
 //
 // The sender declares the size of each message (SIZE on MAIL FROM), as the
-// servers that send large mail do. The server reads a message whose size it
-// was not told into a buffer that grows, which allocates about 1.2 times
-// the message more.
+// servers that send large mail do. BenchmarkSessionsUndeclaredSize is the
+// same mail from a sender that does not.
 //
 // TestAMessageIsAllocatedWithinItsBudget is the part of this that runs with
 // the tests: it fails when a message starts to be copied more often.
 func BenchmarkSessions(b *testing.B) {
-	sizes := []struct {
-		name  string
-		bytes int
-	}{
-		{"64KiB", 64 << 10},
-		{"1MiB", 1 << 20},
-		{"3MiB", 3 << 20}, // about the largest an inbox stores: INBOX_MAX_MESSAGE_BYTES
-		// Not 25 MiB, the most SMTP takes: a webhook payload is the message
-		// and a little more, and WEBHOOK_MAX_BYTES is 25 MiB too. An inbox
-		// refuses a message this long, and that refusal is what its rows
-		// measure.
-		{"24MiB", 24 << 20},
-	}
+	sizes := loadSizes
 	destinations := []struct {
 		name  string
 		delay time.Duration
@@ -104,13 +93,174 @@ func BenchmarkSessions(b *testing.B) {
 					for _, sessions := range []int{1, 5, 10} {
 						name := fmt.Sprintf("route=%s/size=%s/sessions=%d", route, size.name, sessions)
 						b.Run(name, func(b *testing.B) {
-							runSessions(b, addr, route+"@"+loadDomain, message, sessions)
+							runSessions(b, addr, route+"@"+loadDomain, message, sessions, true)
 						})
 					}
 				}
 			}
 		})
 	}
+}
+
+// loadSizes are the messages every benchmark here sends.
+var loadSizes = []struct {
+	name  string
+	bytes int
+}{
+	{"64KiB", 64 << 10},
+	{"1MiB", 1 << 20},
+	{"3MiB", 3 << 20}, // about the largest an inbox stores: INBOX_MAX_MESSAGE_BYTES
+	// Not 25 MiB, the most SMTP takes: a webhook payload is the message
+	// and a little more, and WEBHOOK_MAX_BYTES is 25 MiB too. An inbox
+	// refuses a message this long, and that refusal is what its rows
+	// measure.
+	{"24MiB", 24 << 20},
+}
+
+// BenchmarkSessionsUndeclaredSize is the fast rows of BenchmarkSessions at
+// ten senders, from a sender that does not say how large its message is (no
+// SIZE on MAIL FROM). The server then reads the message into a buffer that
+// grows, which allocates about 1.2 times the message more, and cannot refuse
+// a message that is too large before it has been sent. Compare each row with
+// the row of the same name under BenchmarkSessions/dest=fast.
+//
+//	make bench-load BENCH=BenchmarkSessionsUndeclaredSize
+func BenchmarkSessionsUndeclaredSize(b *testing.B) {
+	addr := startLoadTarget(b, 0)
+	for _, route := range loadRouteNames {
+		for _, size := range loadSizes {
+			message := loadMessage(size.bytes)
+			b.Run(fmt.Sprintf("route=%s/size=%s/sessions=10", route, size.name), func(b *testing.B) {
+				runSessions(b, addr, route+"@"+loadDomain, message, 10, false)
+			})
+		}
+	}
+}
+
+// BenchmarkSessionsPostgres puts back the two things BenchmarkSessions
+// leaves out: the recipient is looked up in a real PostgreSQL, and what an
+// inbox stores is stored in it. The database is a throwaway PostgreSQL 16
+// container, as the tests use, so it needs Docker, and its numbers are that
+// container's on this machine's disk: they say what the database adds to a
+// row of BenchmarkSessions, not what yours will do.
+//
+//	make bench-load-pg
+//
+// The rows are a relay, which is the lookup alone, and an inbox, which is
+// the lookup and the stored message. A 24 MiB message is left out: an inbox
+// refuses it before the database is asked. While a row runs, a reader
+// empties the inbox every emptyInboxEvery, as whoever reads an inbox does,
+// so that it stays under INBOX_MAX_MESSAGES and INBOX_MAX_BYTES at their
+// defaults: a deposit counts what the inbox holds, so an inbox that only
+// grew would measure that count. A row that outruns the reader shows it in
+// deferred-%, which is what a full inbox answers.
+func BenchmarkSessionsPostgres(b *testing.B) {
+	if testing.Short() {
+		b.Skip("requires docker")
+	}
+	addr := startLoadTargetOnPostgres(b)
+	for _, route := range []string{"relay", "inbox"} {
+		for _, size := range loadSizes[:3] {
+			message := loadMessage(size.bytes)
+			for _, sessions := range []int{1, 10} {
+				b.Run(fmt.Sprintf("route=%s/size=%s/sessions=%d", route, size.name, sessions), func(b *testing.B) {
+					runSessions(b, addr, route+"@"+loadDomain, message, sessions, true)
+				})
+			}
+		}
+	}
+}
+
+// emptyInboxEvery is how often the reader of BenchmarkSessionsPostgres
+// deletes what the inbox holds.
+const emptyInboxEvery = 50 * time.Millisecond
+
+// startLoadTargetOnPostgres starts the SMTP half of a daemon over the store
+// a daemon builds on a real database, with one account that holds
+// loadDomain, a relay address and an inbox address, and returns the address
+// to send mail to. The smart host and the DNS server are the stand-ins of
+// startLoadTarget.
+func startLoadTargetOnPostgres(b *testing.B) string {
+	b.Helper()
+	ctx := context.Background()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	pool, dsn := testpg.Start(b)
+	cfg := loadSettings(b, startSmartHost(b, 0), startEmptyDNS(b))
+	cfg.DatabaseURL = dsn
+
+	db, err := buildStore(ctx, cfg, func(s string) error {
+		_, err := agecrypt.ParseRecipient(s)
+		return err
+	}, log)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(db.pool.Close)
+
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		b.Fatal(err)
+	}
+	user, _, err := db.accounts.Register(ctx, "bench@"+loadDomain)
+	if err != nil {
+		b.Fatal(err)
+	}
+	domain, err := db.routes.AddDomain(ctx, user.ID, loadDomain)
+	if err != nil {
+		b.Fatal(err)
+	}
+	// Verified by hand: proving a domain takes a TXT record, and the DNS
+	// here knows no name.
+	if _, err := pool.Exec(ctx, `UPDATE domains SET verification_status = 'verified', verified_at = now() WHERE id = $1`, domain.ID); err != nil {
+		b.Fatal(err)
+	}
+	box, err := db.inboxes.Add(ctx, user.ID, "bench", identity.Recipient().String())
+	if err != nil {
+		b.Fatal(err)
+	}
+	relay, stored := "relay", "inbox"
+	if _, err := db.routes.AddAddress(ctx, user.ID, domain.ID, &relay, []string{"mailbox@elsewhere.test"}, nil, nil); err != nil {
+		b.Fatal(err)
+	}
+	if _, err := db.routes.AddAddress(ctx, user.ID, domain.ID, &stored, nil, nil, &box.ID); err != nil {
+		b.Fatal(err)
+	}
+
+	m, err := buildMail(cfg, db.forward, nil, db.inboxes, log)
+	if err != nil {
+		b.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- m.srv.Serve(m.ln) }()
+
+	reading, stopReading := context.WithCancel(ctx)
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		tick := time.NewTicker(emptyInboxEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-reading.Done():
+				return
+			case <-tick.C:
+				_, _ = pool.Exec(reading, `DELETE FROM inbox_messages WHERE inbox_id = $1`, box.ID)
+			}
+		}
+	}()
+
+	b.Cleanup(func() {
+		stopReading()
+		<-read
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = m.srv.Shutdown(ctx)
+		if err := <-served; err != nil {
+			b.Errorf("the SMTP server stopped with: %v", err)
+		}
+	})
+	return m.ln.Addr().String()
 }
 
 const (
@@ -358,8 +508,9 @@ func loadMessage(size int) []byte {
 }
 
 // runSessions sends b.N messages to rcpt at addr from sessions senders at
-// once and reports what it measured.
-func runSessions(b *testing.B, addr, rcpt string, message []byte, sessions int) {
+// once and reports what it measured. declareSize is whether each sender
+// says how large its message is.
+func runSessions(b *testing.B, addr, rcpt string, message []byte, sessions int, declareSize bool) {
 	b.Helper()
 
 	// What the rows before this one left behind goes back to the system, or
@@ -386,7 +537,7 @@ func runSessions(b *testing.B, addr, rcpt string, message []byte, sessions int) 
 					return
 				}
 				sent := time.Now()
-				code, err := sendOnce(addr, rcpt, message)
+				code, err := sendOnce(addr, rcpt, message, declareSize)
 				took[i] = time.Since(sent)
 				switch {
 				case err != nil:
@@ -419,6 +570,7 @@ func runSessions(b *testing.B, addr, rcpt string, message []byte, sessions int) 
 	b.ReportMetric(100*float64(refused.Load())/n, "refused-%")
 	b.ReportMetric(1000*(gcCPUSeconds()-gcBefore)/n, "gc-cpu-ms/msg")
 	b.ReportMetric(mebibytes(peak.heap), "peak-heap-MiB")
+	b.ReportMetric(mebibytes(peak.live), "peak-live-MiB")
 	if peak.resident > 0 {
 		b.ReportMetric(mebibytes(peak.resident), "peak-rss-MiB")
 	}
@@ -443,7 +595,12 @@ func mebibytes(n uint64) float64 { return float64(n) / (1 << 20) }
 // It does not return until the server has closed the connection. A server at
 // its connection limit turns the next one away, and a sender that counted
 // its own close as the end would race the server to it.
-func sendOnce(addr, rcpt string, message []byte) (code int, err error) {
+//
+// Every message goes out under a first field of its own, of one length. An
+// inbox takes a message it already holds as a retransmission and stores
+// nothing, so the same bytes sent again would measure that answer and not a
+// stored message.
+func sendOnce(addr, rcpt string, message []byte, declareSize bool) (code int, err error) {
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
 		return 0, err
@@ -459,13 +616,19 @@ func sendOnce(addr, rcpt string, message []byte) (code int, err error) {
 	if code, _, err = text.ReadResponse(0); err != nil || code != 220 {
 		return code, err
 	}
+	// With the size, as a server that sends large mail does (RFC 1870),
+	// unless this sender is one that does not say.
+	first := fmt.Sprintf("X-Load-Sequence: %020d\r\n", sent.Add(1))
+	from := "MAIL FROM:<sender@remote.test>"
+	if declareSize {
+		from += " SIZE=" + strconv.Itoa(len(first)+len(message))
+	}
 	steps := []struct {
 		command string
 		want    int
 	}{
 		{"EHLO client.remote.test", 250},
-		// With the size, as a server that sends large mail does (RFC 1870).
-		{"MAIL FROM:<sender@remote.test> SIZE=" + strconv.Itoa(len(message)), 250},
+		{from, 250},
 		{"RCPT TO:<" + rcpt + ">", 250},
 		{"DATA", 354},
 	}
@@ -478,6 +641,9 @@ func sendOnce(addr, rcpt string, message []byte) (code int, err error) {
 		}
 	}
 
+	if _, err := conn.Write([]byte(first)); err != nil {
+		return 0, err
+	}
 	if _, err := conn.Write(message); err != nil {
 		return 0, err
 	}
@@ -494,12 +660,21 @@ func sendOnce(addr, rcpt string, message []byte) (code int, err error) {
 	return code, nil
 }
 
+// sent numbers the messages sendOnce has sent.
+var sent atomic.Uint64
+
 // memoryPeak is the most memory a process was seen to hold while it was
 // watched. resident is zero where it cannot be read.
 type memoryPeak struct {
 	// heap is the bytes of the Go heap occupied by objects, live or not yet
 	// collected.
 	heap uint64
+	// live is the bytes of the Go heap that the last collection found still
+	// in use: what the process was holding on to, with the garbage that
+	// heap counts taken away. It is known only as of a collection, so it
+	// lags, and a row too short to be collected during reports what the
+	// collection before it found.
+	live uint64
 	// resident is the physical memory of the whole process, as the kernel
 	// counts it.
 	resident uint64
@@ -516,11 +691,14 @@ func watchMemory() *memoryWatch {
 	w := &memoryWatch{done: make(chan struct{}), peak: make(chan memoryPeak, 1)}
 	go func() {
 		var peak memoryPeak
-		heap := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+		heap := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/gc/heap/live:bytes"}}
 		look := func() {
 			metrics.Read(heap)
 			if heap[0].Value.Kind() == metrics.KindUint64 {
 				peak.heap = max(peak.heap, heap[0].Value.Uint64())
+			}
+			if heap[1].Value.Kind() == metrics.KindUint64 {
+				peak.live = max(peak.live, heap[1].Value.Uint64())
 			}
 			peak.resident = max(peak.resident, residentBytes())
 		}

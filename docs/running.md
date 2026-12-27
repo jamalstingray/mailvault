@@ -282,88 +282,149 @@ and where the mail goes.
 This is ten senders at once, each connection carrying one message, by where
 the recipient delivers and how large the message is:
 
-| Goes to | Message | Messages/s | p50 | p99 | Peak memory |
-|---|---|---:|---:|---:|---:|
-| a relay | 64 KiB | 3,132 | 3.1 ms | 4.8 ms | 29 MiB |
-| a relay | 1 MiB | 566 | 17 ms | 28 ms | 53 MiB |
-| a relay | 3 MiB | 211 | 45 ms | 71 ms | 102 MiB |
-| a relay | 24 MiB | 26 | 355 ms | 560 ms | 558 MiB |
-| an endpoint | 64 KiB | 2,912 | 3.4 ms | 4.7 ms | 32 MiB |
-| an endpoint | 1 MiB | 530 | 18 ms | 33 ms | 77 MiB |
-| an endpoint | 3 MiB | 211 | 46 ms | 78 ms | 170 MiB |
-| an endpoint | 24 MiB | 27 | 344 ms | 547 ms | 1,089 MiB |
-| an inbox | 64 KiB | 3,318 | 3.0 ms | 4.5 ms | 39 MiB |
-| an inbox | 1 MiB | 708 | 14 ms | 23 ms | 111 MiB |
-| an inbox | 3 MiB | 265 | 36 ms | 87 ms | 262 MiB |
-| an inbox | 24 MiB (refused) | 61 | 150 ms | 356 ms | 606 MiB |
-| all three | 64 KiB | 1,721 | 5.7 ms | 8.1 ms | 38 MiB |
-| all three | 1 MiB | 289 | 34 ms | 49 ms | 113 MiB |
-| all three | 3 MiB | 102 | 95 ms | 127 ms | 272 MiB |
-| all three | 24 MiB (refused) | 27 | 327 ms | 556 ms | 1,090 MiB |
+| Goes to | Message | Messages/s | p50 | p99 | In use | Peak memory |
+|---|---|---:|---:|---:|---:|---:|
+| a relay | 64 KiB | 3,135 | 3.1 ms | 4.5 ms | 3 MiB | 29 MiB |
+| a relay | 1 MiB | 558 | 17 ms | 30 ms | 16 MiB | 53 MiB |
+| a relay | 3 MiB | 213 | 45 ms | 68 ms | 38 MiB | 102 MiB |
+| a relay | 24 MiB | 27 | 344 ms | 542 ms | 266 MiB | 534 MiB |
+| an endpoint | 64 KiB | 2,899 | 3.4 ms | 5.0 ms | 4 MiB | 33 MiB |
+| an endpoint | 1 MiB | 512 | 19 ms | 32 ms | 29 MiB | 81 MiB |
+| an endpoint | 3 MiB | 215 | 45 ms | 74 ms | 75 MiB | 170 MiB |
+| an endpoint | 24 MiB | 27 | 350 ms | 501 ms | 555 MiB | 1,042 MiB |
+| an inbox | 64 KiB | 3,395 | 2.9 ms | 4.6 ms | 6 MiB | 36 MiB |
+| an inbox | 1 MiB | 722 | 14 ms | 22 ms | 49 MiB | 126 MiB |
+| an inbox | 3 MiB | 273 | 35 ms | 67 ms | 123 MiB | 254 MiB |
+| an inbox | 24 MiB (refused) | 66 | 144 ms | 270 ms | 266 MiB | 513 MiB |
+| all three | 64 KiB | 1,743 | 5.7 ms | 7.5 ms | 6 MiB | 39 MiB |
+| all three | 1 MiB | 291 | 34 ms | 52 ms | 44 MiB | 115 MiB |
+| all three | 3 MiB | 103 | 95 ms | 139 ms | 109 MiB | 244 MiB |
+| all three | 24 MiB (refused) | 26 | 343 ms | 574 ms | 483 MiB | 999 MiB |
 
-Peak memory is the resident memory of the whole process at its highest. The
-endpoint and the inbox encrypt, the endpoint takes the `raw` format, and the
-senders said how large each message was (`SIZE`), as servers that send large
-mail do.
+Peak memory is the resident memory of the whole process at its highest, and
+the figure to size a host by. In use is the most of it that Go's collector
+found the server still holding. The difference is memory of messages already
+answered, which the collector gives back only as it gets to it. The endpoint
+and the inbox encrypt, the endpoint takes the `raw` format, the messages are
+plain text with a short header, and the senders said how large each message
+was (`SIZE`), as servers that send large mail do.
 
 What it says about sizing:
 
-- **Mail that is only relayed costs a little over twice its size for each
-  connection**, about 55 MiB for a 24 MiB message. The message is held once.
-  The rest is the memory of messages already answered, which Go's collector
-  gives back only as it gets to it. Ten connections of the largest messages
-  come to about 0.55 GiB.
-- **Mail posted to an endpoint costs between four and five times its size**,
-  about 110 MiB for a 24 MiB message: the body that is posted is held beside
-  the message until the endpoint answers. Ten connections of the largest
-  messages come to about 1.1 GiB. A host with 2 GB has room for that and a
-  host with 1 GB does not: lower `SMTP_MAX_CONCURRENT_CONNECTIONS` or
-  `SMTP_MAX_MESSAGE_BYTES` there, since the bound is their product.
+- **Mail that is only relayed is held once, and costs about twice its size
+  in peak memory.** Ten 24 MiB messages were 266 MiB in use and 534 MiB at
+  the peak.
+- **Mail posted to an endpoint is held twice, and costs about four times its
+  size in peak memory**: the body that is posted is held beside the message
+  until the endpoint answers. Ten connections of the largest messages come
+  to about 1 GiB. A host with 2 GB has room for that and a host with 1 GB
+  does not: lower `SMTP_MAX_CONCURRENT_CONNECTIONS` or
+  `SMTP_MAX_MESSAGE_BYTES` there, since memory grows with their product.
 - **Most mail is small, and small mail is cheap.** At 64 KiB every row stays
-  under 50 MiB with ten senders. The large rows are the worst case the
-  limits allow, which is what a server has to survive, not what it sees.
+  under 50 MiB with ten senders. The large rows are the largest these
+  messages get under the limits, not what a server sees day to day.
 - **A message an inbox refuses for its size has still been read and
   checked.** An inbox stores at most `INBOX_MAX_MESSAGE_BYTES`; the 24 MiB
-  rows of an inbox show what a refusal costs, about two and a half times the
-  message until the reply. With all three destinations the inbox's refusal refuses
-  the message, as [delivery.md](delivery.md) describes.
+  rows of an inbox show what a refusal costs, about twice the message until
+  the reply. With all three destinations the inbox's refusal refuses the
+  message, as [delivery.md](delivery.md) describes.
 - **Destinations are delivered to one after another**, so a message takes
   the sum of their times. When each of them took 200 ms to answer, a 1 MiB
-  message took about 225 ms for one destination and about 660 ms for all
+  message took about 225 ms for one destination and about 650 ms for all
   three, and the connection, and the message in memory, were held for that
   long. A destination that does not answer holds them until its timeout
   (`WEBHOOK_TIMEOUT`, `RELAY_TIMEOUT`).
 
-### What the table does not say
+### A sender that does not say the size
 
-It does not say how many processor cores a server needs. The rates are what
-one 16-thread laptop answered with every far end on loopback, and the run
-leaves out three things a real server pays for: TLS on the listener,
-PostgreSQL (the recipient lookup and the inbox store are stand-ins) and DNS
-that takes time to answer. No figure for cores is given because none has
-been measured. `make bench-load` on the host compares it with the laptop.
+A sender that gives no `SIZE` leaves the server to find out how large the
+message is as it arrives, in a buffer that grows by copying. With ten such
+senders (`make bench-load BENCH=BenchmarkSessionsUndeclaredSize`):
 
-PostgreSQL is not in the memory figures either. Where it shares the host,
-budget it separately: [The database](#the-database) says what it holds.
+| Goes to | Message | Allocated for each message, with `SIZE` | Without | Peak memory, with `SIZE` | Without |
+|---|---|---:|---:|---:|---:|
+| a relay | 1 MiB | 1.1 MiB | 2.2 MiB | 53 MiB | 54 MiB |
+| a relay | 3 MiB | 3.1 MiB | 6.8 MiB | 102 MiB | 107 MiB |
+| a relay | 24 MiB | 24 MiB | 52 MiB | 534 MiB | 589 MiB |
+| an endpoint | 24 MiB | 48 MiB | 76 MiB | 1,042 MiB | 1,034 MiB |
+
+It allocates about one more message for each message and holds no more of
+it at once: the peak is a tenth higher for the largest relayed mail and
+within the run's noise elsewhere. Rates were within a tenth too.
+
+### With a real database
+
+The table above looks recipients up and stores inbox mail in stand-ins that
+answer at once. `make bench-load-pg` puts PostgreSQL back, in the throwaway
+PostgreSQL 16 container the tests use, so it needs Docker. One run, on the
+same laptop, the container's data on its SSD:
+
+| Goes to | Message | Senders | Messages/s | p50 | p99 |
+|---|---|---:|---:|---:|---:|
+| a relay | 64 KiB | 10 | 3,346 | 2.9 ms | 4.3 ms |
+| a relay | 3 MiB | 10 | 203 | 47 ms | 78 ms |
+| one inbox | 64 KiB | 1 | 160 | 6.3 ms | 11 ms |
+| one inbox | 64 KiB | 10 | 341 | 31 ms | 56 ms |
+| one inbox | 1 MiB | 1 | 38 | 27 ms | 43 ms |
+| one inbox | 1 MiB | 10 | 112 | 91 ms | 149 ms |
+| one inbox | 3 MiB | 1 | 20 | 46 ms | 73 ms |
+| one inbox | 3 MiB | 10 | 55 | 169 ms | 372 ms |
+
+- **Looking a recipient up costs nothing that shows.** The relay rows are
+  the rows of the first table, with the lookup in PostgreSQL.
+- **Storing is what an inbox costs, and one inbox stores one message at a
+  time.** Each stored message is a transaction that PostgreSQL writes to
+  disk, and deposits to one inbox wait for one another
+  ([inbox.md](inbox.md)): ten senders to the same inbox stored about twice
+  what one sender did, not ten times. Mail to different inboxes does not
+  wait this way, and was not measured.
+- A reader emptied the inbox throughout, as whoever reads an inbox does. A
+  deposit counts what the inbox holds, so a full inbox is slower than these
+  rows, and by how much was not measured either.
+
+### What the tables do not say
+
+They do not say how many processor cores a server needs. The rates are what
+one 16-thread laptop answered with every far end on loopback, and the runs
+leave out things a real server pays for: TLS on the listener, DNS that takes
+time to answer, and DKIM signatures to check, which the messages do not
+carry. No figure for cores is given because none has been measured. `make
+bench-load` on the host compares it with the laptop.
+
+They do not say what other mail costs. The messages are plain text with a
+short header, to one recipient, and the endpoint takes `raw`. An endpoint
+that takes `json`, which is what `mailvault endpoint add` makes unless told
+otherwise, has the message parsed and a second document built from it, and
+a message to many recipients is delivered to each in turn: neither has been
+measured, so budget above the table for them.
+
+A row runs for two seconds, which at 24 MiB is about fifty messages: its
+p99 is close to its slowest message. And PostgreSQL's own memory is in none
+of the figures. Where it shares the host, budget it separately: [The
+database](#the-database) says what it holds.
 
 ### Measuring it on your own host
 
-The table is one run of `make bench-load` on a laptop (a 13th-generation
-Core i7, 16 threads, Linux, Go 1.27.5), with every destination on loopback.
-It is for comparing rows with one another, not for predicting another
-machine. To get your own:
+The first table is one run of `make bench-load` on a laptop (a
+13th-generation Core i7, 16 threads, Linux, Go 1.27.5), with every
+destination on loopback. It is for comparing rows with one another, not for
+predicting another machine. To get your own:
 
 ```bash
 make bench-load                  # every row, about six minutes, up to 2 GB of memory
 make bench-load BENCHTIME=50x    # 50 messages in every row instead of 2 seconds of them
+make bench-load BENCH=BenchmarkSessionsUndeclaredSize   # senders that give no SIZE, about a minute
+make bench-load-pg               # with PostgreSQL, about a minute, needs Docker
 ```
 
-It needs Go and the source, no Docker and no network: the server it measures
-is the SMTP half of `mailvaultd` as a default configuration builds it, with
-verification, the relay client, the webhook poster and inbox encryption, and
-only the far ends replaced by ones that read what they are sent and discard
-it. `BenchmarkSessions` in `app/daemon` says exactly what differs from a
-default server. Each row is named for what it varies and reports:
+`make bench-load` needs Go and the source, no Docker and no network: the
+server it measures is the SMTP half of `mailvaultd` as a default
+configuration builds it, with verification, the relay client, the webhook
+poster and inbox encryption, and only the far ends replaced by ones that
+read what they are sent and discard it. `BenchmarkSessions` in `app/daemon`
+says exactly what differs from a default server. None of these runs in CI
+or in `make check`: they take minutes and their numbers mean nothing on a
+shared runner. Each row is named for what it varies and reports:
 
 | Column | Meaning |
 |---|---|
@@ -373,15 +434,26 @@ default server. Each row is named for what it varies and reports:
 | `sessions=` | Senders at once: 1, 5 or 10. |
 | `msgs/s` | Messages answered each second, all senders together. |
 | `p50-ms`, `p95-ms`, `p99-ms` | How long one message took, from connecting to the reply after `DATA`. |
-| `deferred-%`, `refused-%` | Messages answered `4xx` and `5xx`. Deferred is 0 unless something timed out or the connection limit was passed. |
+| `deferred-%`, `refused-%` | Messages answered `4xx` and `5xx`. Deferred is 0 unless something timed out or an inbox was full. |
 | `peak-heap-MiB` | The most the Go heap held, garbage not yet collected included. |
-| `peak-rss-MiB` | The most resident memory the process had. Linux only. |
-| `gc-cpu-ms/msg` | Processor time spent collecting garbage, for each message. |
+| `peak-live-MiB` | The most of the Go heap that a collection found still in use: what the server was holding on to, without that garbage. "In use" above. |
+| `peak-rss-MiB` | The most resident memory the process had. Linux only. "Peak memory" above. |
+| `gc-cpu-ms/msg` | Processor time spent collecting garbage, for each message, as the Go runtime estimates it. |
 | `B/op`, `allocs/op` | Memory allocated for each message, over its whole life, not held at once. |
 
-The memory columns include the benchmark's own sender and destinations,
-which run in the same process: about 25 MiB before any mail, and the same
-for a small message as for a large one.
+The memory columns are of the whole process, and the benchmark's own sender
+and destinations run in it: about 25 MiB before any mail, and the same for
+a small message as for a large one.
+
+Four of the columns are memory, and they answer different questions.
+`B/op` is everything allocated for one message over its life, most of it
+free again a moment later: it says how hard the collector works, not how
+much memory the server needs. `peak-live-MiB` is what a collection found in
+use, the part it could not free; it is known only as of a collection, so a
+peak between two of them is missed. `peak-heap-MiB` adds the garbage the
+collector had not reached yet. `peak-rss-MiB` is what the operating system
+had given the process, and it is the one a memory limit is compared with:
+size a host by it.
 
 ## Backups and restoring
 

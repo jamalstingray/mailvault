@@ -19,8 +19,8 @@ import (
 )
 
 // Start returns a migrated database as a pgxpool, plus its DSN. The container
-// is purged when the test finishes.
-func Start(t *testing.T) (*pgxpool.Pool, string) {
+// is purged when the test, or the benchmark, finishes.
+func Start(t testing.TB) (*pgxpool.Pool, string) {
 	t.Helper()
 
 	docker, err := dockertest.NewPool("")

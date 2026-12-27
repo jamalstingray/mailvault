@@ -1,4 +1,4 @@
-.PHONY: build test test-full bench-load lint modules vuln vuln-source check consumer consumer-published demo \
+.PHONY: build test test-full bench-load bench-load-pg lint modules vuln vuln-source check consumer consumer-published demo \
 	release-snapshot release-build release-verify release-tag-check goreleaser-version \
 	print-golangci-lint-version print-goreleaser-version migration/create
 
@@ -36,8 +36,18 @@ BENCHTIME := 2s
 # Docker and nothing outside this machine, takes several minutes and, in its
 # largest rows, about 2 GB of memory. It is a measurement, not a check: it
 # is not part of `make check` and nothing fails on its numbers.
+#
+# BENCH names another of its benchmarks: BenchmarkSessionsUndeclaredSize is
+# the same mail from senders that do not say how large a message is.
+BENCH := BenchmarkSessions
 bench-load:
-	go test ./app/daemon/ -run '^$$' -bench '^BenchmarkSessions$$' -benchtime $(BENCHTIME) -timeout 60m
+	go test ./app/daemon/ -run '^$$' -bench '^$(BENCH)$$' -benchtime $(BENCHTIME) -timeout 60m
+
+# The same with the recipient looked up, and inbox mail stored, in a real
+# PostgreSQL: a throwaway container, as the tests use, so this one needs
+# Docker. BenchmarkSessionsPostgres says what it adds and what it leaves out.
+bench-load-pg:
+	go test ./app/daemon/ -run '^$$' -bench '^BenchmarkSessionsPostgres$$' -benchtime $(BENCHTIME) -timeout 60m
 
 # golangci-lint is installed from its releases, not built here, so this
 # checks that the one on PATH is the version CI runs: a different version
