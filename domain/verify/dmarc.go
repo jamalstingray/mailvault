@@ -249,6 +249,18 @@ func wrapDNSErr(err error) error {
 // than panicking or erroring the pipeline — CheckDMARC turns that into
 // StatusPermError.
 func rfc5322FromDomain(raw []byte) (domain string, ok bool) {
+	// The parser below reads a header strictly, and passes over what it
+	// cannot read without a word: "From : a@bank.example" is no field to
+	// it, nor is a From behind a bare carriage return. To many programs
+	// that show mail to people both are the sender. So the From fields are
+	// counted first the way the most lenient of those would count them, and
+	// a message with more than one by that count is as unevaluable as one
+	// with two plain ones: its reader could be shown a sender other than
+	// the one checked here. A message with exactly one by that count, which
+	// the strict parser then does not find, fails just below.
+	if countFieldsNamed(raw, "From") != 1 {
+		return "", false
+	}
 	msg, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
 		return "", false

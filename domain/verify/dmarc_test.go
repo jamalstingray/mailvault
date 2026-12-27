@@ -791,6 +791,69 @@ func TestCheckDMARC_MultipleFromHeadersUnevaluable(t *testing.T) {
 	}
 }
 
+// A second From does not have to be written the way a strict parser reads
+// one to be shown to a person. Space or a fold before the colon, or a bare
+// carriage return or line feed in front of the field, hides it from the
+// parser this check uses and from few of the programs that display mail.
+// Each of these has a From for evil.example that passes SPF, and one for
+// example.com that a lenient reader finds too: none is evaluated, as if
+// both were plain.
+func TestCheckDMARC_ASecondFromOnlyALenientReaderFindsIsStillASecondFrom(t *testing.T) {
+	const evil = "From: attacker@evil.example\r\n"
+	for name, header := range map[string]string{
+		"space before the colon":         "From : ceo@example.com\r\n" + evil,
+		"a tab before the colon":         "From\t: ceo@example.com\r\n" + evil,
+		"a fold before the colon":        "From\r\n : ceo@example.com\r\n" + evil,
+		"behind a bare carriage return":  "Subject: x\rFrom: ceo@example.com\r\n" + evil,
+		"behind a bare line feed":        "Subject: x\nFrom: ceo@example.com\r\n" + evil,
+		"after the plain one":            evil + "FROM  : ceo@example.com\r\n",
+		"both of them written leniently": "From : ceo@example.com\r\nfrom\t: attacker@evil.example\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeResolver{txt: map[string][]string{
+				"_dmarc.example.com":  {"v=DMARC1; p=reject"},
+				"_dmarc.evil.example": {"v=DMARC1; p=none"},
+			}}
+			in := Input{Raw: []byte(header + "Subject: hi\r\n\r\nbody\r\n")}
+			spf := SPFResult{Status: StatusPass, Domain: "evil.example"}
+
+			got := CheckDMARC(context.Background(), f, DefaultConfig(), in, spf, DKIMResult{})
+
+			if got.Status != StatusPermError {
+				t.Fatalf("Status = %q, want %q (FromDomain %q, Err %q)", got.Status, StatusPermError, got.FromDomain, got.Err)
+			}
+			if got.FromDomain != "" {
+				t.Fatalf("FromDomain = %q, want empty", got.FromDomain)
+			}
+		})
+	}
+}
+
+// One From, written so that only a lenient reader finds it, is not a sender
+// this check can vouch for either: the strict parser finds none.
+func TestCheckDMARC_AFromOnlyALenientReaderFindsIsNotEvaluated(t *testing.T) {
+	in := Input{Raw: []byte("From : ceo@example.com\r\nSubject: hi\r\n\r\nbody\r\n")}
+
+	got := CheckDMARC(context.Background(), &fakeResolver{}, DefaultConfig(), in, SPFResult{Status: StatusPass, Domain: "example.com"}, DKIMResult{})
+
+	if got.Status != StatusPermError {
+		t.Fatalf("Status = %q, want %q", got.Status, StatusPermError)
+	}
+}
+
+// The name is looked for in the header only, and by the whole name.
+func TestCheckDMARC_OnlyAFromFieldOfTheHeaderCounts(t *testing.T) {
+	f := &fakeResolver{txt: map[string][]string{"_dmarc.example.com": {"v=DMARC1; p=reject"}}}
+	in := Input{Raw: []byte("From: ceo@example.com\r\nX-From: someone@else.example\r\nFrom-Address: x@y.example\r\n" +
+		"Subject: From: nobody\r\n\r\nFrom: a line of the body\r\nFrom : another\r\n")}
+
+	got := CheckDMARC(context.Background(), f, DefaultConfig(), in, SPFResult{Status: StatusPass, Domain: "example.com"}, DKIMResult{})
+
+	if got.Status != StatusPass || got.FromDomain != "example.com" {
+		t.Fatalf("Status = %q, FromDomain = %q, want pass for example.com (Err %q)", got.Status, got.FromDomain, got.Err)
+	}
+}
+
 // TestCheckDMARC_MultipleMailboxesInFromUnevaluable pins the same
 // unevaluable treatment for a single From header listing more than one
 // mailbox — the other shape of the same ambiguity

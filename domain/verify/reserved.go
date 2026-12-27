@@ -137,3 +137,17 @@ func fieldNamed(field []byte, name string) (colon int, ok bool) {
 	}
 	return colon, bytes.EqualFold(bytes.TrimRight(field[:colon], " \t\r\n"), []byte(name))
 }
+
+// countFieldsNamed returns how many fields of raw's header are called name,
+// by the lenient reading fieldNamed and cutLine give: whatever its case,
+// with space or a fold before the colon, and after any of the three line
+// endings.
+func countFieldsNamed(raw []byte, name string) int {
+	n := 0
+	for _, field := range splitHeaderFields(raw[:findHeaderEnd(raw)]) {
+		if _, ok := fieldNamed(field, name); ok {
+			n++
+		}
+	}
+	return n
+}
