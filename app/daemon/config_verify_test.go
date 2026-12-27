@@ -360,6 +360,7 @@ func validConfig() Config {
 		SMTPOpTimeout:           10 * time.Second,
 		SMTPMaxMessageBytes:     26214400,
 		SMTPMaxHeaderBytes:      102400,
+		SMTPMaxHeaderFields:     1000,
 		VerifyMaxDKIMSignatures: 10,
 		VerifyDNSBLRejectAt:     2,
 		VerifyQuarantineAt:      0.5,

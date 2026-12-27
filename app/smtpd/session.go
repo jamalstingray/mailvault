@@ -218,15 +218,20 @@ func (s *session) Data(r io.Reader) error {
 	// that the verdict above it was never reached on.
 	raw = verify.NormalizeHeader(raw)
 
-	// Before anything reads the header: see Config.MaxHeaderBytes for what
-	// reading a large one costs. Permanent, like a message over its own
-	// limit, since the same header would be refused on every retry.
-	if limit := s.backend.maxHeaderBytes; limit > 0 {
-		if size := int64(verify.HeaderLen(raw)); size > limit {
-			s.log.Warn("message refused: header over the limit",
-				slog.Int64("header_bytes", size), slog.Int64("limit", limit))
-			return headerTooLarge()
-		}
+	// Before anything reads the header: see Config.MaxHeaderBytes and
+	// Config.MaxHeaderFields for what reading a large one costs. Permanent,
+	// like a message over its own limit, since the same header would be
+	// refused on every retry.
+	size, fields := verify.HeaderSize(raw)
+	if limit := s.backend.maxHeaderBytes; limit > 0 && int64(size) > limit {
+		s.log.Warn("message refused: header over the limit",
+			slog.Int("header_bytes", size), slog.Int64("limit", limit))
+		return headerTooLarge("Message header too large")
+	}
+	if limit := s.backend.maxHeaderFields; limit > 0 && fields > limit {
+		s.log.Warn("message refused: header has too many fields",
+			slog.Int("header_fields", fields), slog.Int("limit", limit))
+		return headerTooLarge("Message header has too many fields")
 	}
 
 	// A nil Verifier (Backend.verifier) skips the block below entirely and
@@ -641,14 +646,14 @@ func messageRejected() error {
 }
 
 // headerTooLarge is the reply to a message whose header is over
-// Config.MaxHeaderBytes. It is the code and enhanced code of a message over
-// MaxMessageBytes (5.3.4, "message too big for system", RFC 3463), with a
-// text that says which of the two it was.
-func headerTooLarge() error {
+// Config.MaxHeaderBytes or Config.MaxHeaderFields. It is the code and
+// enhanced code of a message over MaxMessageBytes (5.3.4, "message too big
+// for system", RFC 3463), with a text that says which limit it was.
+func headerTooLarge(text string) error {
 	return &smtp.SMTPError{
 		Code:         552,
 		EnhancedCode: smtp.EnhancedCode{5, 3, 4},
-		Message:      "Message header too large",
+		Message:      text,
 	}
 }
 

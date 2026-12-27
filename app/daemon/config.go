@@ -186,10 +186,16 @@ type Config struct {
 	// with the square of this, a third of a second of one processor at the
 	// default and forty at a megabyte, so raise it no further than the mail
 	// you receive needs.
-	SMTPMaxHeaderBytes int64         `conf:"env:SMTP_MAX_HEADER_BYTES,default:102400"`
-	SMTPMaxRecipients  int           `conf:"env:SMTP_MAX_RECIPIENTS,default:50"`
-	SMTPReadTimeout    time.Duration `conf:"env:SMTP_READ_TIMEOUT,default:60s"`
-	SMTPWriteTimeout   time.Duration `conf:"env:SMTP_WRITE_TIMEOUT,default:60s"`
+	SMTPMaxHeaderBytes int64 `conf:"env:SMTP_MAX_HEADER_BYTES,default:102400"`
+	// SMTPMaxHeaderFields is the most fields a header may have, refused the
+	// same way. See smtpd.Config.MaxHeaderFields. Mail in ordinary use has
+	// some tens of fields, and a few hundred after many hops. With both
+	// limits at their defaults the costliest header measured took 1.4
+	// seconds of one processor to verify; lowering either lowers that.
+	SMTPMaxHeaderFields int           `conf:"env:SMTP_MAX_HEADER_FIELDS,default:1000"`
+	SMTPMaxRecipients   int           `conf:"env:SMTP_MAX_RECIPIENTS,default:50"`
+	SMTPReadTimeout     time.Duration `conf:"env:SMTP_READ_TIMEOUT,default:60s"`
+	SMTPWriteTimeout    time.Duration `conf:"env:SMTP_WRITE_TIMEOUT,default:60s"`
 
 	// SMTPRatePerMinute and SMTPRateBurst are the per-IP connection rate limit.
 	// Zero disables it.
@@ -739,6 +745,9 @@ func (c *Config) validateSMTP() error {
 	if c.SMTPMaxHeaderBytes <= 0 {
 		return fmt.Errorf("SMTP_MAX_HEADER_BYTES must be positive, got %d", c.SMTPMaxHeaderBytes)
 	}
+	if c.SMTPMaxHeaderFields <= 0 {
+		return fmt.Errorf("SMTP_MAX_HEADER_FIELDS must be positive, got %d", c.SMTPMaxHeaderFields)
+	}
 	return nil
 }
 
@@ -1175,6 +1184,7 @@ func (c *Config) smtpConfig() smtpd.Config {
 		TLSKey:                   c.SMTPTLSKey,
 		MaxMessageBytes:          c.SMTPMaxMessageBytes,
 		MaxHeaderBytes:           c.SMTPMaxHeaderBytes,
+		MaxHeaderFields:          c.SMTPMaxHeaderFields,
 		MaxRecipients:            c.SMTPMaxRecipients,
 		ReadTimeout:              c.SMTPReadTimeout,
 		WriteTimeout:             c.SMTPWriteTimeout,

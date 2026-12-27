@@ -816,3 +816,56 @@ func TestSessionRefusesAHeaderOverTheLimitBeforeVerifyingIt(t *testing.T) {
 	_, calls = verifier.snapshot()
 	assert.Equal(t, 1, calls)
 }
+
+// TestSessionRefusesAHeaderOfTooManyFieldsBeforeVerifyingIt: the other
+// thing a header's cost grows with. A signature is checked by looking for
+// each field it names among all the fields there are, so many names over
+// many fields cost their product, in a header well within the limit on its
+// bytes.
+func TestSessionRefusesAHeaderOfTooManyFieldsBeforeVerifyingIt(t *testing.T) {
+	cfg := testConfig()
+	cfg.MaxHeaderBytes = 1 << 16
+	cfg.MaxHeaderFields = 8
+	verifier := &fakeVerifier{result: verify.Result{Action: verify.ActionAccept}}
+	cfg.Verifier = verifier
+
+	fake := &fakeDeliverer{known: map[string]forward.Route{
+		"hello@example.com": {AddressID: "a1", Destinations: []string{"x@dest.test"}},
+	}}
+	addr := startServer(t, cfg, fake)
+
+	send := func(message string) error {
+		c, err := smtp.Dial(addr)
+		require.NoError(t, err)
+		defer func() { _ = c.Close() }()
+		require.NoError(t, c.Hello("client.test"))
+		require.NoError(t, c.Mail("sender@remote.test", nil))
+		require.NoError(t, c.Rcpt("hello@example.com", nil))
+		w, err := c.Data()
+		require.NoError(t, err)
+		_, err = io.WriteString(w, message)
+		require.NoError(t, err)
+		return w.Close()
+	}
+
+	err := send(strings.Repeat("A: b\r\n", 9) + "\r\nbody\r\n")
+	require.Error(t, err)
+	assertSMTPCode(t, err, 552)
+	var smtpErr *smtp.SMTPError
+	require.ErrorAs(t, err, &smtpErr)
+	assert.Equal(t, smtp.EnhancedCode{5, 3, 4}, smtpErr.EnhancedCode)
+	assert.Equal(t, "Message header has too many fields", smtpErr.Message)
+
+	delivered, _, _ := fake.snapshot()
+	assert.Empty(t, delivered, "a refused message must not reach the deliverer")
+	_, calls := verifier.snapshot()
+	assert.Zero(t, calls, "the fields must be counted before the header is verified")
+
+	// Eight fields are eight however many lines each is folded over, and
+	// the lines of the body are not fields.
+	folded := strings.Repeat("A: b\r\n c\r\n\td\r\n", 8)
+	require.NoError(t, send(folded+"\r\n"+strings.Repeat("E: f\r\n", 100)))
+
+	delivered, _, _ = fake.snapshot()
+	assert.Len(t, delivered, 1)
+}

@@ -54,10 +54,10 @@ December 2026:
   neither is still answered whole, and is refused once the list no longer
   fits in one response. `pkg/mailvault` and the CLI always page.
 - **A message's header has a size limit.** A header over
-  `SMTP_MAX_HEADER_BYTES`, 102400 bytes unless set, is refused with `552`
-  before it is verified. Until now a header could be as large as the
-  message, and verifying a large one could hold a processor for a long
-  time.
+  `SMTP_MAX_HEADER_BYTES`, 102400 bytes unless set, or of more fields than
+  `SMTP_MAX_HEADER_FIELDS`, 1000 unless set, is refused with `552` before
+  it is verified. Until now a header could be as large as the message, and
+  verifying a large one could hold a processor for a long time.
 
 ### Added
 
