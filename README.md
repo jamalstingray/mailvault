@@ -97,9 +97,10 @@ HTTP_ADDRESS=127.0.0.1:3000 SMTP_ADDRESS=127.0.0.1:2525 ./build/mailvaultd
 ```
 
 `SMTP_ADDRESS` is set because the default, `0.0.0.0:25`, is a port an
-ordinary user cannot bind. `HTTP_ADDRESS` is set because the default,
-`0.0.0.0:3000`, listens on every interface, and a development server lets
-anyone who reaches the API register. From another terminal:
+ordinary user cannot bind. The HTTP API listens on `HTTP_ADDRESS`, default
+`0.0.0.0:3000`, which is every interface, and a development server lets
+anyone who reaches the API register: so it is set here to this machine
+alone. From another terminal:
 
 ```bash
 curl http://localhost:3000/healthz
