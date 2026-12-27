@@ -200,6 +200,14 @@ func (s *session) Data(r io.Reader) error {
 		}
 	}
 
+	// From here on the message has one reading of where its header's lines
+	// end, whoever reads it: the verifier just below, this server looking
+	// for its own fields' names, and whatever program receives the message.
+	// It has to come before verification. A header verified as it arrived
+	// and straightened out afterwards could show its reader a From field
+	// that the verdict above it was never reached on.
+	raw = verify.NormalizeHeader(raw)
+
 	// A nil Verifier (Backend.verifier) skips the block below entirely and
 	// every message is forwarded tagged accept with no Authentication-Results
 	// header at all — the property that makes wiring the pipeline in safe to
@@ -291,9 +299,7 @@ func (s *session) Data(r io.Reader) error {
 	// fields put above it: a Received line always, and with a verifier its
 	// Authentication-Results and the quarantine mark. What the message
 	// itself says in those fields' names, or could add to them from its
-	// first line, is taken out of the way first. SanitizeReserved goes
-	// first of the two: it leaves the header with one reading of where its
-	// fields begin, which the other then relies on.
+	// first line, is taken out of the way first.
 	//
 	// Any pre-existing Authentication-Results field already claiming our
 	// identity is renamed out of the way (RFC 8601 §5 — see
@@ -302,9 +308,8 @@ func (s *session) Data(r io.Reader) error {
 	// destination right beside our genuine one, or in place of it when no
 	// verifier ran, with no way for the reader to tell them apart.
 	//
-	// Both run after Verify, against the message as received and not the
-	// copy verification saw (in.Raw), which stays exactly what was
-	// measured.
+	// Both run after Verify and only rename those two fields, which no
+	// check reads, so what was verified is otherwise what is passed on.
 	raw = verify.SanitizeReserved(raw)
 	raw = verify.SanitizeAuthResults(raw, s.backend.identity)
 

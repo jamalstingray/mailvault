@@ -284,6 +284,37 @@ func TestMessagesCannotSpeakInThisServersFields(t *testing.T) {
 	}
 }
 
+// The message is verified as it will be delivered. A header with a bare
+// carriage return or line feed in it is read differently by different
+// programs, so it is given one reading before the verifier sees it: a
+// verdict reached on the bytes as they arrived would sit above a header
+// that reads otherwise once it is straightened out.
+func TestVerifySeesTheHeaderThatIsDelivered(t *testing.T) {
+	fv := &fakeVerifier{result: verify.Result{Action: verify.ActionAccept}}
+	fd := &fakeDeliverer{known: map[string]forward.Route{
+		"hello@example.com": {AddressID: "a1", Destinations: []string{"x@dest.test"}},
+	}}
+	cfg := testConfig()
+	cfg.Verifier = fv
+	addr := startServer(t, cfg, fd)
+
+	require.NoError(t, sendBody(t, addr, "hello@example.com",
+		"Subject: x\rFrom: a@bank.example\r\nFrom: b@evil.example\r\n\r\nbody\r\n"))
+	require.NoError(t, sendBody(t, addr, "hello@example.com",
+		" ; dkim=pass header.d=bank.example\r\nFrom: b@evil.example\r\n\r\nbody\r\n"))
+
+	inputs, _ := fv.snapshot()
+	delivered, _, _ := fd.snapshot()
+	require.Len(t, inputs, 2)
+	require.Len(t, delivered, 2)
+	assert.Equal(t, "Subject: x\r\nFrom: a@bank.example\r\nFrom: b@evil.example\r\n\r\nbody\r\n",
+		string(inputs[0].Raw), "both From fields are there for the checks to find")
+	for i := range inputs {
+		assert.Equal(t, string(inputs[i].Raw), string(delivered[i]),
+			"message %d: what was verified is what is passed on", i)
+	}
+}
+
 // TestVerifyEnvelopeCarriesTheActionAndEveryCheckOutcome pins how the
 // verdict travels. There is no stored verdict — nothing is stored at all —
 // so the complete shape the pipeline produced travels to

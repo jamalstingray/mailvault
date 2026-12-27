@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const quarantineMark = "X-MailVault-Action: quarantine\r\n"
@@ -196,4 +197,49 @@ func TestSanitizeAuthResults_AMessageWithNoHeaderIsAllBody(t *testing.T) {
 	raw := "\r\nAuthentication-Results: mailvault.example; spf=pass\r\n\r\nmore\r\n"
 
 	assert.Equal(t, raw, string(SanitizeAuthResults([]byte(raw), "mailvault.example")))
+}
+
+// What is verified has to be what is delivered. A From field behind a bare
+// carriage return is no field to the parser the DMARC check uses and is one
+// to many programs that read mail, so a message verified as it arrived
+// could pass on the sender the check saw and show its reader another. Once
+// the header has one reading, the check sees every From there is: two of
+// them is a message it will not evaluate, and one is the one a reader sees.
+func TestNormalizeHeader_TheSenderThatIsCheckedIsTheOneAReaderSees(t *testing.T) {
+	two := "Subject: x\rFrom: a@bank.example\r\nFrom: b@evil.example\r\n\r\nbody\r\n"
+
+	domain, ok := rfc5322FromDomain(NormalizeHeader([]byte(two)))
+	assert.False(t, ok, "two From fields are not evaluated for either; got %q", domain)
+
+	for name, hidden := range map[string]string{
+		"behind a carriage return": "Subject: x\rFrom: a@bank.example\r\n\r\nbody\r\n",
+		"behind a line feed":       "Subject: x\nFrom: a@bank.example\n\nbody\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			domain, ok := rfc5322FromDomain(NormalizeHeader([]byte(hidden)))
+			require.True(t, ok)
+			assert.Equal(t, "bank.example", domain)
+		})
+	}
+}
+
+func TestNormalizeHeader_ChangesOnlyLineEndingsOfTheHeader(t *testing.T) {
+	for name, tc := range map[string]struct{ raw, want string }{
+		"bare line endings in the header": {
+			"A: 1\rB: 2\nC: 3\r\n\nbody\rkept\nas it is\r\n",
+			"A: 1\r\nB: 2\r\nC: 3\r\n\r\nbody\rkept\nas it is\r\n"},
+		"a field of this server's name is not its business": {
+			"X-MailVault-Action: accept\r\n\r\nbody\r\n",
+			"X-MailVault-Action: accept\r\n\r\nbody\r\n"},
+		"a first line that would continue a field": {
+			" x\r\nA: 1\r\n\r\nbody\r\n",
+			"\r\n x\r\nA: 1\r\n\r\nbody\r\n"},
+		"an empty message": {"", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := NormalizeHeader([]byte(tc.raw))
+			assert.Equal(t, tc.want, string(got))
+			assert.Equal(t, tc.want, string(NormalizeHeader(got)), "settled after one pass")
+		})
+	}
 }

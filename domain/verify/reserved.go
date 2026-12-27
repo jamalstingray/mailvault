@@ -12,45 +12,34 @@ const actionFieldName = "X-MailVault-Action"
 // it, which is the point.
 const renamedActionFieldName = "X-Original-MailVault-Action"
 
-// SanitizeReserved makes a received message safe to put this server's own
-// header fields above. It runs on every message, verified or not, before
-// anything is prepended and before SanitizeAuthResults, and does three
-// things.
+// NormalizeHeader gives a received message's header one reading. It runs on
+// every message as soon as it has been read, before it is verified and
+// before anything else looks at it, so that what is verified, what is
+// searched for this server's fields and what is delivered are the same
+// bytes.
 //
-// It gives the header one reading. A header's lines end in CRLF, but a
-// message can arrive with a bare CR or a bare LF in it, and the programs
-// that read what this server delivers differ on whether those end a line:
-// "Subject: x\rX-MailVault-Action: accept" is one field to some and two to
-// others. A field that only some readers see cannot be dealt with for all
-// of them, so every line ending of the header, and of the blank line after
-// it, is made CRLF. After that a field is a field to everyone. The body is
-// not touched, and a header that was well formed comes out byte for byte.
+// A header's lines end in CRLF, but a message can arrive with a bare CR or
+// a bare LF in it, and programs differ on whether those end a line:
+// "Subject: x\rFrom: a@bank.example" is one field to some and two to
+// others. Verified as it came and read by a program of the other kind, such
+// a message shows its reader a sender that was never checked, under a
+// verdict reached on another. So every line ending of the header, and of
+// the blank line after it, is made CRLF, and after that a field is a field
+// to everyone, this server's verifier included.
 //
-// It renames every X-MailVault-Action field the message arrived with to
-// X-Original-MailVault-Action. That field is how a reader learns that this
-// server quarantined a message, so a message must not be able to say it
-// about itself, in either direction: a field put there by a sender would
-// otherwise sit under the genuine one, or stand where the genuine one is
-// absent, with nothing to tell the two apart but their place. It is the
-// same duty SanitizeAuthResults does for Authentication-Results, without
-// the question of whose it is: no other server writes this field. The name
-// is matched as a lenient reader would match it (see fieldNamed), and a
-// folded field is renamed whole.
-//
-// And it stops the message's first line from being read as part of this
-// server's last field. A line that begins with a space or a tab continues
-// the field above it (RFC 5322 §2.2.3), and above the first line of a
-// message is whatever this server prepends: a message that began with
+// It also stops the message's first line from being read as part of the
+// field above it. A line that begins with a space or a tab continues the
+// field before it (RFC 5322 §2.2.3), and above the first line of a message
+// is whatever this server prepends: a message that began with
 // " ; dkim=pass header.d=bank.example" would finish this server's
 // Authentication-Results for it, and one that began with " x" would turn
 // "X-MailVault-Action: quarantine" into a value no reader is looking for. A
 // message that starts that way has no header of its own to speak of, so it
-// is delivered as what it is, a body: a blank line is put before it.
+// is passed on as what it is, a body: a blank line is put before it.
 //
-// A sender whose DKIM signature covers a field changed here will no longer
-// verify by that signature downstream; this server's own verdict was
-// reached before, on the message as it came.
-func SanitizeReserved(raw []byte) []byte {
+// The body is not touched, and a message whose header was well formed is
+// returned as it is, without a copy.
+func NormalizeHeader(raw []byte) []byte {
 	if len(raw) > 0 && (raw[0] == ' ' || raw[0] == '\t') {
 		out := make([]byte, 0, len(raw)+2)
 		out = append(out, '\r', '\n')
@@ -61,14 +50,8 @@ func SanitizeReserved(raw []byte) []byte {
 	header, rest := raw[:headerEnd], raw[headerEnd:]
 
 	var out bytes.Buffer
-	out.Grow(len(header) + len(renamedActionFieldName))
-	for _, field := range splitHeaderFields(header) {
-		if colon, ok := fieldNamed(field, actionFieldName); ok {
-			out.WriteString(renamedActionFieldName)
-			field = field[colon:]
-		}
-		writeLinesCRLF(&out, field)
-	}
+	out.Grow(len(header) + 2)
+	writeLinesCRLF(&out, header)
 	// rest opens with the blank line, when the message has one.
 	blank, term := cutLine(rest)
 	if term > 0 && len(blank) == term {
@@ -78,6 +61,51 @@ func SanitizeReserved(raw []byte) []byte {
 
 	// Nearly every message: nothing to change, and no second copy of it.
 	if bytes.Equal(out.Bytes(), raw[:len(raw)-len(rest)]) {
+		return raw
+	}
+	return append(out.Bytes(), rest...)
+}
+
+// SanitizeReserved renames every X-MailVault-Action field a message arrived
+// with to X-Original-MailVault-Action, so that the name is safe to put
+// above the message as this server's own. It runs on every message,
+// verified or not, before anything is prepended.
+//
+// That field is how a reader learns that this server quarantined a message,
+// so a message must not be able to say it about itself, in either
+// direction: a field put there by a sender would otherwise sit under the
+// genuine one, or stand where the genuine one is absent, with nothing to
+// tell the two apart but their place. It is the same duty
+// SanitizeAuthResults does for Authentication-Results, without the question
+// of whose it is: no other server writes this field. The name is matched as
+// a lenient reader would match it (see fieldNamed), and a folded field is
+// renamed whole.
+//
+// The header is normalized first (see NormalizeHeader), which changes
+// nothing in a message that already was: a field cannot be renamed for
+// every reader while readers disagree on where it begins.
+//
+// A sender whose DKIM signature covers the field will no longer verify by
+// that signature downstream; this server's own verdict was reached before.
+func SanitizeReserved(raw []byte) []byte {
+	raw = NormalizeHeader(raw)
+
+	headerEnd := findHeaderEnd(raw)
+	header, rest := raw[:headerEnd], raw[headerEnd:]
+
+	var (
+		out     bytes.Buffer
+		renamed bool
+	)
+	for _, field := range splitHeaderFields(header) {
+		if colon, ok := fieldNamed(field, actionFieldName); ok {
+			out.WriteString(renamedActionFieldName)
+			field = field[colon:]
+			renamed = true
+		}
+		out.Write(field)
+	}
+	if !renamed {
 		return raw
 	}
 	return append(out.Bytes(), rest...)
