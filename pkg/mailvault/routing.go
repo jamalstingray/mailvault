@@ -75,6 +75,12 @@ type DomainPage struct {
 // It always asks for a page by size. The request with no limit is answered
 // with the whole list or, once that no longer fits in one response, refused.
 func (c *Client) ListDomainsPage(ctx context.Context, o ListDomainsOptions) (DomainPage, error) {
+	page, _, err := c.listDomainsPage(ctx, o)
+	return page, err
+}
+
+// listDomainsPage is ListDomainsPage with the headers of the answer.
+func (c *Client) listDomainsPage(ctx context.Context, o ListDomainsOptions) (DomainPage, http.Header, error) {
 	q := pageQuery(o.Limit, o.Cursor)
 	if o.Name != "" {
 		q.Set("name", o.Name)
@@ -84,10 +90,10 @@ func (c *Client) ListDomainsPage(ctx context.Context, o ListDomainsOptions) (Dom
 	var header http.Header
 	req := request{method: http.MethodGet, path: "/v1/domains", query: q, respHeader: &header}
 	if err := c.do(ctx, req, &page.Domains); err != nil {
-		return DomainPage{}, err
+		return DomainPage{}, nil, err
 	}
 	page.NextCursor = header.Get(nextCursorHeader)
-	return page, nil
+	return page, header, nil
 }
 
 // ListDomains returns every domain the caller has claimed, oldest first,
@@ -103,27 +109,81 @@ func (c *Client) ListDomains(ctx context.Context) ([]Domain, error) {
 	})
 }
 
+// normalizedNameHeader is where the server says how it writes the name a
+// listing of domains was narrowed to.
+const normalizedNameHeader = "Normalized-Name"
+
 // FindDomain returns the caller's claim on a domain name. found is false
 // when the caller has not claimed it.
+//
+// The name may be written any way AddDomain takes it: in Unicode or as
+// Punycode, in either case, with a root dot. All of them are one domain. A
+// name no domain could have fails with an *Error whose Code is
+// CodeValidation, as it does on AddDomain.
 //
 // It asks the server for that claim alone, so it costs the same on an
 // account of ten domains and of ten thousand.
 func (c *Client) FindDomain(ctx context.Context, name string) (d Domain, found bool, err error) {
-	// As the server stores a name, so the name sent is the name compared
-	// below.
-	want := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "."))
-	page, err := c.ListDomainsPage(ctx, ListDomainsOptions{Name: want})
+	// For a name in ASCII this client knows how the server stores it:
+	// lower case, without the root dot. That is the name sent and the name
+	// compared below, so the check does not rest on the answer it checks.
+	//
+	// For any other name, bücher.test, the stored form is Punycode, which
+	// takes the tables of IDNA to work out. This package imports nothing
+	// outside the standard library and holds no second copy of that rule,
+	// which could disagree with the server's about a name. The name is
+	// sent as written, and the server's word is taken for how it is
+	// stored: the Normalized-Name header of its answer.
+	asked := strings.TrimSpace(name)
+	ascii := isASCII(asked)
+	if ascii {
+		asked = strings.ToLower(strings.TrimSuffix(asked, "."))
+	}
+	if asked == "" {
+		// An empty filter is no filter, and would be answered with every
+		// domain of the account.
+		return Domain{}, false, &Error{
+			StatusCode: http.StatusBadRequest,
+			Code:       CodeValidation,
+			Message:    "domain is not a valid domain name",
+		}
+	}
+
+	page, header, err := c.listDomainsPage(ctx, ListDomainsOptions{Name: asked})
 	if err != nil {
 		return Domain{}, false, err
 	}
+	stored := asked
+	if !ascii {
+		stored = header.Get(normalizedNameHeader)
+		if stored == "" {
+			return Domain{}, false, &Error{
+				StatusCode: http.StatusOK,
+				Code:       CodeInternal,
+				Message:    "the server did not say how it stores the domain name asked for, so its answer cannot be checked",
+			}
+		}
+	}
+
 	// Checked, not assumed: a caller about to verify or remove what this
-	// returns must get that domain or none.
+	// returns must get that domain or none, and a server or a proxy that
+	// dropped the filter answers with some other.
 	for _, d := range page.Domains {
-		if strings.EqualFold(d.Domain, want) {
+		if d.Domain == stored {
 			return d, true, nil
 		}
 	}
 	return Domain{}, false, nil
+}
+
+// isASCII reports whether s holds no byte outside ASCII.
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // AddDomain claims a domain. The returned Domain carries the TXT record that

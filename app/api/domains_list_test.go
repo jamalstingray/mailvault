@@ -163,11 +163,62 @@ func TestListDomains_FindsOneDomainByName(t *testing.T) {
 	assert.JSONEq(t, "[]", string(none.body))
 }
 
+// The answer to ?name= says how the name asked for is stored, which is what
+// lets a client ask in Unicode, or in capitals, without a copy of the rule
+// that turns one into the other: it compares the domain it got with this.
+func TestListDomains_SaysHowTheNameAskedForIsStored(t *testing.T) {
+	ts, key := domainServer(t, 3)
+	normalized := func(query url.Values) (status int, header string, present bool) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/v1/domains?"+query.Encode(), nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+key)
+		resp, err := ts.Client().Do(req)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		_, present = resp.Header["Normalized-Name"]
+		return resp.StatusCode, resp.Header.Get("Normalized-Name"), present
+	}
+
+	for asked, stored := range map[string]string{
+		"s0001.test":          "s0001.test",
+		" S0001.TEST. ":       "s0001.test",
+		"bücher.test":         "xn--bcher-kva.test",
+		"BÜCHER.TEST.":        "xn--bcher-kva.test",
+		"bu\u0308cher.test":   "xn--bcher-kva.test",
+		"XN--BCHER-KVA.TEST":  "xn--bcher-kva.test",
+		"nobody-has.this.one": "nobody-has.this.one",
+	} {
+		t.Run(asked, func(t *testing.T) {
+			status, header, _ := normalized(url.Values{"name": {asked}, "limit": {"1"}})
+
+			require.Equal(t, http.StatusOK, status)
+			assert.Equal(t, stored, header)
+			queries := ts.routing.domainQueries()
+			last := queries[len(queries)-1]
+			require.NotNil(t, last.Name)
+			assert.Equal(t, stored, *last.Name, "the claim is looked up under the name the header gives")
+		})
+	}
+
+	// Nothing was narrowed, so there is no name to give.
+	status, _, present := normalized(url.Values{"limit": {"1"}})
+	require.Equal(t, http.StatusOK, status)
+	assert.False(t, present)
+
+	// A name no domain could have is refused, as adding it is.
+	status, _, present = normalized(url.Values{"name": {"example..com"}})
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.False(t, present)
+}
+
 func TestListDomains_RefusesAQueryItCannotRead(t *testing.T) {
 	ts, key := domainServer(t, 3)
 
 	for name, query := range map[string]string{
 		"an empty name":           "name=",
+		"a name with a space":     "name=exa%20mple.com",
+		"a name with two dots":    "name=example..com",
+		"a name with another dot": "name=example.com%E3%80%82",
 		"a limit of zero":         "limit=0",
 		"a limit not a number":    "limit=ten",
 		"a cursor it never gave":  "cursor=not-one-of-ours",

@@ -85,6 +85,153 @@ func TestFindDomain_DoesNotTakeAnotherDomainForTheOneNamed(t *testing.T) {
 	assert.False(t, found)
 }
 
+// A domain has one id, however its name is written: in Unicode or as the
+// Punycode the server stores, in capitals, with a root dot, with spaces
+// around it, or with a letter made of two code points.
+func TestFindDomain_FindsOneDomainUnderEverySpellingOfItsName(t *testing.T) {
+	ctx := context.Background()
+	c, _ := apiClient(t)
+	added, err := c.AddDomain(ctx, "bücher.test")
+	require.NoError(t, err)
+	require.Equal(t, "xn--bcher-kva.test", added.Domain, "stored as Punycode")
+
+	for _, name := range []string{
+		"bücher.test",
+		"BÜCHER.TEST",
+		"Bücher.Test.",
+		"  bücher.test\t",
+		"bu\u0308cher.test", // u and a combining diaeresis
+		"xn--bcher-kva.test",
+		"XN--BCHER-KVA.TEST.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, found, err := c.FindDomain(ctx, name)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, added.ID, d.ID)
+		})
+	}
+}
+
+// Names that look alike are other domains: each is found under its own
+// spellings only.
+func TestFindDomain_KeepsNamesThatLookAlikeApart(t *testing.T) {
+	ctx := context.Background()
+	c, _ := apiClient(t)
+	umlaut, err := c.AddDomain(ctx, "bücher.test")
+	require.NoError(t, err)
+	plain, err := c.AddDomain(ctx, "bucher.test")
+	require.NoError(t, err)
+	require.NotEqual(t, umlaut.ID, plain.ID)
+
+	d, found, err := c.FindDomain(ctx, "BUCHER.test")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, plain.ID, d.ID)
+
+	for _, name := range []string{
+		"buecher.test",        // the transliteration
+		"bücher.example",      // another parent
+		"www.bücher.test",     // a subdomain
+		"xn--bcher-kva.tes",   // one letter short
+		"bücher.test.invalid", // the name as a prefix
+		"straße.test",         // not "strasse.test", and neither is claimed
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, found, err := c.FindDomain(ctx, name)
+			require.NoError(t, err)
+			assert.False(t, found)
+		})
+	}
+}
+
+// A name no domain could have is refused as AddDomain refuses it: it is not
+// "not found", and it never becomes a listing with no filter.
+func TestFindDomain_RefusesANameNoDomainCouldHave(t *testing.T) {
+	c, _ := apiClient(t)
+	_, err := c.AddDomain(context.Background(), "example.com")
+	require.NoError(t, err)
+
+	for _, name := range []string{"", "  ", ".", "example..com", "exa mple.com", "example.com\u3002", "bücher\x00.test"} {
+		t.Run(name, func(t *testing.T) {
+			_, found, err := c.FindDomain(context.Background(), name)
+			var apiErr *Error
+			require.ErrorAs(t, err, &apiErr)
+			assert.Equal(t, CodeValidation, apiErr.Code)
+			assert.False(t, found)
+		})
+	}
+}
+
+// replayedAnswer is a server, or a cache in front of one, that gives every
+// lookup the answer to one of them: normalized in the Normalized-Name
+// header, when it is not empty, and one domain called stored.
+func replayedAnswer(t *testing.T, normalized, stored string) (c *Client, sentName func() string) {
+	t.Helper()
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Query().Get("name")
+		if normalized != "" {
+			w.Header().Set("Normalized-Name", normalized)
+		}
+		_, _ = fmt.Fprintf(w, `[{"id":"d1","domain":%q}]`, stored)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := New(srv.URL, WithAPIKey("k"), WithHTTPClient(srv.Client()))
+	require.NoError(t, err)
+	return c, func() string { return got }
+}
+
+// A name outside ASCII is sent as it was written, and the answer is taken
+// when the domain in it is the one the server says it looked for.
+func TestFindDomain_TakesTheServersWordForHowAnInternationalNameIsStored(t *testing.T) {
+	c, sentName := replayedAnswer(t, "xn--bcher-kva.test", "xn--bcher-kva.test")
+
+	d, found, err := c.FindDomain(context.Background(), " Bücher.test ")
+
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "d1", d.ID)
+	assert.Equal(t, "Bücher.test", sentName(), "the server is the one that writes it as stored")
+}
+
+// The answer to another lookup is not taken for this one. For a name in
+// ASCII the client needs nobody's word: it knows how that name is stored.
+func TestFindDomain_DoesNotTakeAnotherLookupsAnswerForAnASCIIName(t *testing.T) {
+	c, _ := replayedAnswer(t, "xn--bcher-kva.test", "xn--bcher-kva.test")
+
+	for _, name := range []string{"bucher.test", "xn--bcher.test", "example.com"} {
+		_, found, err := c.FindDomain(context.Background(), name)
+		require.NoError(t, err)
+		assert.False(t, found, name)
+	}
+}
+
+// An international name whose answer does not hold the domain the server
+// says it looked for is not found.
+func TestFindDomain_DoesNotTakeADomainTheServerDidNotLookFor(t *testing.T) {
+	c, _ := replayedAnswer(t, "xn--bcher-kva.test", "other.test")
+
+	_, found, err := c.FindDomain(context.Background(), "bücher.test")
+
+	require.NoError(t, err)
+	assert.False(t, found)
+}
+
+// A server that does not say how it stores an international name gave an
+// answer nothing can be checked against. That is an error: "not found"
+// would be a guess, and so would taking the domain.
+func TestFindDomain_FailsWhenAnInternationalNamesAnswerCannotBeChecked(t *testing.T) {
+	c, _ := replayedAnswer(t, "", "xn--bcher-kva.test")
+
+	_, found, err := c.FindDomain(context.Background(), "bücher.test")
+
+	var apiErr *Error
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, CodeInternal, apiErr.Code)
+	assert.False(t, found)
+}
+
 // A server that says there is another page and never moves on to it would
 // keep this client reading for ever. The reading stops, with an error.
 func TestListDomains_StopsWhenTheListingDoesNotAdvance(t *testing.T) {

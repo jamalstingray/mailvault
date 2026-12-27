@@ -175,9 +175,29 @@ curl "http://localhost:3000/v1/domains?name=example.com&limit=1" \
 # => [ {"id": "...", "domain": "example.com", "status": "verified", ...} ]   or   []
 ```
 
+The name is taken in any spelling `POST /v1/domains` takes: in either case,
+with a root dot, in Unicode or as Punycode. A domain is stored in lower
+case, without the dot and as Punycode, and the answer's `Normalized-Name`
+header is the name asked for, written that way:
+
+```bash
+curl -i "http://localhost:3000/v1/domains?limit=1" --get --data-urlencode "name=Bücher.example" \
+  -H "Authorization: Bearer $API_KEY"
+# Normalized-Name: xn--bcher-kva.example
+# => [ {"id": "...", "domain": "xn--bcher-kva.example", ...} ]   or   []
+```
+
+A client that is about to act on the domain it found compares its `domain`
+with that header, which also shows the filter was applied: something
+between the client and the server that dropped it would answer with other
+domains and no header. A name no domain could have is a `400` with
+`validation`, as it is when adding one.
+
 In `pkg/mailvault`, `ListDomains` reads every page, `ListDomainsPage` one,
-and `FindDomain` looks one domain up by name. The CLI takes a domain by name
-or by id everywhere, and looks a name up this way.
+and `FindDomain` looks one domain up by name and makes that comparison. The
+CLI takes a domain by name or by id everywhere, and looks a name up this
+way, so `bücher.example`, `BÜCHER.EXAMPLE` and `xn--bcher-kva.example` are
+one domain to every command.
 
 ## Listing endpoints and API keys
 

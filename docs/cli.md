@@ -136,6 +136,11 @@ Domains and addresses are named, not addressed by UUID: `example.com` and
 `hi@example.com` work wherever an id does. API keys are the exception — they
 are revoked by id, because key names are not unique.
 
+A domain's name can be written any way it can be added: `Example.COM.` is
+`example.com`, and an international name is the same domain in Unicode and
+in the Punycode the server stores and prints, so `bücher.example` and
+`xn--bcher-kva.example` name one domain in every command.
+
 `keys list` shows when each key was last used, to the minute: a key in
 constant use is recorded once a minute, not once a request, so the time shown
 can be up to a minute behind.

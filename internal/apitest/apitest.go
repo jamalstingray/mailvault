@@ -34,6 +34,7 @@ import (
 	"github.com/mailvault/mailvault/domain/routing"
 	"github.com/mailvault/mailvault/internal/agecrypt"
 	"github.com/mailvault/mailvault/internal/listing"
+	"github.com/mailvault/mailvault/internal/mailaddr"
 )
 
 // The two verification outcomes a test can force, re-exported so a caller
@@ -359,8 +360,11 @@ func (s *Store) AddDomain(_ context.Context, userID, name string) (routing.Domai
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	name = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "."))
-	if name == "" || !strings.Contains(name, ".") || strings.ContainsAny(name, " @/") {
+	// Written the way the real use case writes it, by the same function: a
+	// fake with a rule of its own lets a client pass here and fail against
+	// the server.
+	name, err := mailaddr.NormalizeDomain(name)
+	if err != nil || !strings.Contains(name, ".") {
 		return routing.Domain{}, routing.ErrInvalidDomain
 	}
 	for _, d := range s.domains {
