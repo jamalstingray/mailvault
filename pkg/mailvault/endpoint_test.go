@@ -28,7 +28,7 @@ func TestAddEndpoint_SendsTheDocumentedBody(t *testing.T) {
 	c, err := New(srv.URL, WithAPIKey("key"), WithHTTPClient(srv.Client()))
 	require.NoError(t, err)
 	got, err := c.AddEndpoint(context.Background(), AddEndpointInput{
-		Name: "prod", URL: "https://hooks.test/m", AgeRecipient: "age1abc", Encrypt: true, Format: "json",
+		Name: "prod", URL: "https://hooks.test/m", AgeRecipient: "age1abc", Encrypt: new(true), Format: "json",
 	})
 	require.NoError(t, err)
 
@@ -112,7 +112,7 @@ func TestUpdateEndpoint_EscapesTheID(t *testing.T) {
 	c, err := New(srv.URL, WithAPIKey("key"), WithHTTPClient(srv.Client()))
 	require.NoError(t, err)
 	_, err = c.UpdateEndpoint(context.Background(), "ep/1", AddEndpointInput{
-		Name: "test", URL: "https://example.com", AgeRecipient: "age1", Encrypt: true, Format: "json",
+		Name: "test", URL: "https://example.com", AgeRecipient: "age1", Encrypt: new(true), Format: "json",
 	})
 	require.NoError(t, err)
 
@@ -158,7 +158,7 @@ func updateBody(t *testing.T, in AddEndpointInput) map[string]any {
 
 func TestUpdateEndpoint_SendsTheVersionTheEditWasBasedOn(t *testing.T) {
 	got := updateBody(t, AddEndpointInput{
-		URL: "https://example.com", AgeRecipient: "age1", Encrypt: true, Format: "json", Version: 7,
+		URL: "https://example.com", AgeRecipient: "age1", Encrypt: new(true), Format: "json", Version: 7,
 	})
 	assert.EqualValues(t, 7, got["version"])
 }
@@ -168,7 +168,7 @@ func TestUpdateEndpoint_SendsTheVersionTheEditWasBasedOn(t *testing.T) {
 // field would turn every update into a 400. Unset must mean absent.
 func TestUpdateEndpoint_OmitsAnUnsetVersion(t *testing.T) {
 	got := updateBody(t, AddEndpointInput{
-		URL: "https://example.com", AgeRecipient: "age1", Encrypt: true, Format: "json",
+		URL: "https://example.com", AgeRecipient: "age1", Encrypt: new(true), Format: "json",
 	})
 	assert.NotContains(t, got, "version")
 }
@@ -188,7 +188,7 @@ func TestAddEndpoint_NeverSendsAVersion(t *testing.T) {
 	c, err := New(srv.URL, WithAPIKey("key"), WithHTTPClient(srv.Client()))
 	require.NoError(t, err)
 	_, err = c.AddEndpoint(context.Background(), AddEndpointInput{
-		Name: "prod", URL: "https://example.com", AgeRecipient: "age1", Encrypt: true, Format: "json", Version: 7,
+		Name: "prod", URL: "https://example.com", AgeRecipient: "age1", Encrypt: new(true), Format: "json", Version: 7,
 	})
 	require.NoError(t, err)
 	assert.NotContains(t, got, "version")
@@ -213,4 +213,18 @@ func TestVerifyEndpoint_AFailedHandshakeIsItsOwnCode(t *testing.T) {
 	assert.Equal(t, http.StatusUnprocessableEntity, apiErr.StatusCode)
 	assert.Equal(t, message, apiErr.Message)
 	assert.NotEqual(t, CodeVerificationFailed, apiErr.Code, "a domain's missing TXT record is a different failure")
+}
+
+// TestEndpointInput_AnUnsetEncryptIsNotSent: the zero value of the input
+// must not read as "post in the clear". Left nil the field is absent, which
+// the server refuses; false is sent only when the caller wrote false.
+func TestEndpointInput_AnUnsetEncryptIsNotSent(t *testing.T) {
+	unset := updateBody(t, AddEndpointInput{URL: "https://example.com", AgeRecipient: "age1", Format: "json"})
+	assert.NotContains(t, unset, "encrypt")
+
+	off := updateBody(t, AddEndpointInput{URL: "https://example.com", Encrypt: new(false), Format: "json"})
+	assert.Equal(t, false, off["encrypt"])
+
+	on := updateBody(t, AddEndpointInput{URL: "https://example.com", AgeRecipient: "age1", Encrypt: new(true), Format: "json"})
+	assert.Equal(t, true, on["encrypt"])
 }

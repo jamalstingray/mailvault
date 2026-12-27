@@ -78,6 +78,8 @@ func TestEndpoints_RejectBadInput(t *testing.T) {
 
 	for name, payload := range map[string]string{
 		"no name":          `{"url":"https://h.test/m","encrypt":false}`,
+		"encrypt left out": `{"name":"p","url":"https://h.test/m"}`,
+		"key not to use":   `{"name":"p","url":"https://h.test/m","encrypt":false,"age_recipient":"` + testEndpointRecipient + `"}`,
 		"bad format":       `{"name":"p","url":"https://h.test/m","encrypt":false,"format":"xml"}`,
 		"encrypt, no key":  `{"name":"p","url":"https://h.test/m","encrypt":true}`,
 		"bad age key":      `{"name":"p","url":"https://h.test/m","encrypt":true,"age_recipient":"nope"}`,
@@ -91,52 +93,79 @@ func TestEndpoints_RejectBadInput(t *testing.T) {
 	}
 }
 
-// TestEndpoints_UpdateRequiresEncryptExplicitly pins the field that must
-// never be chosen for a caller. PATCH reads as a partial update to most
-// client authors, while this route replaces the whole configuration: a body
-// that simply does not mention encrypt would decode to false, the use case
-// would clear the stored age recipient ("never store a key we will not
-// use"), and the endpoint would start receiving customer mail in the clear
-// with a 200 in reply. Unencrypted delivery must never be selected
-// implicitly by the absence of a key.
-func TestEndpoints_UpdateRequiresEncryptExplicitly(t *testing.T) {
-	ts := newTestServer(t, Config{})
-	key := ts.registerUser(t, "patch@example.test")
+// TestEndpoints_EncryptionIsAlwaysAnExplicitChoice runs create and update
+// through every way of saying, or not saying, whether the payload is
+// encrypted. Two outcomes are allowed: the request does what it says, or it
+// is refused and nothing changes. Unencrypted delivery is never picked for a
+// caller, by a missing field or by dropping the key it sent.
+func TestEndpoints_EncryptionIsAlwaysAnExplicitChoice(t *testing.T) {
+	cases := []struct {
+		name    string
+		encrypt any // nil leaves the field out
+		key     string
+		ok      bool
+	}{
+		{"encrypt absent, key sent", nil, testEndpointRecipient, false},
+		{"encrypt absent, no key", nil, "", false},
+		{"encrypt true, key sent", true, testEndpointRecipient, true},
+		{"encrypt true, no key", true, "", false},
+		{"encrypt false, key sent", false, testEndpointRecipient, false},
+		{"encrypt false, no key", false, "", true},
+	}
+	body := func(encrypt any, key string) map[string]any {
+		b := map[string]any{"name": "prod", "url": "https://hooks.example.test/mail", "format": "json"}
+		if encrypt != nil {
+			b["encrypt"] = encrypt
+		}
+		if key != "" {
+			b["age_recipient"] = key
+		}
+		return b
+	}
 
-	status, created := ts.do(t, http.MethodPost, "/v1/endpoints", key, map[string]any{
-		"name":          "prod",
-		"url":           "https://hooks.example.test/mail",
-		"age_recipient": testEndpointRecipient,
-		"encrypt":       true,
-		"format":        "json",
-	})
-	require.Equal(t, http.StatusCreated, status)
-	id, _ := created["id"].(string)
-	require.NotEmpty(t, id)
-	require.Equal(t, true, created["encrypt"])
+	for _, tc := range cases {
+		t.Run("create/"+tc.name, func(t *testing.T) {
+			ts := newTestServer(t, Config{})
+			key := ts.registerUser(t, "matrix@example.test")
 
-	// The body a client author writes when they mean "just change the
-	// format". It must be refused, not silently obeyed.
-	status, body := ts.do(t, http.MethodPatch, "/v1/endpoints/"+id, key,
-		`{"name":"prod","url":"https://hooks.example.test/mail","format":"raw"}`)
-	assert.Equal(t, http.StatusBadRequest, status, "body: %v", body)
-	assert.Equal(t, "validation", body["error"])
+			status, got := ts.do(t, http.MethodPost, "/v1/endpoints", key, body(tc.encrypt, tc.key))
+			if !tc.ok {
+				assert.Equal(t, http.StatusBadRequest, status, "body: %v", got)
+				assert.Equal(t, "validation", got["error"])
+				_, list := ts.doList(t, http.MethodGet, "/v1/endpoints", key, nil)
+				assert.Empty(t, list, "a refused create must store nothing")
+				return
+			}
+			require.Equal(t, http.StatusCreated, status, "body: %v", got)
+			assert.Equal(t, tc.encrypt, got["encrypt"])
+			assert.Equal(t, tc.key, got["age_recipient"])
+		})
 
-	// And the stored endpoint is untouched: still encrypting, still holding
-	// its key. This is the assertion that would catch a handler that
-	// answered 400 after already writing.
-	status, after := ts.do(t, http.MethodGet, "/v1/endpoints/"+id, key, nil)
-	require.Equal(t, http.StatusOK, status)
-	assert.Equal(t, true, after["encrypt"], "a PATCH that omitted encrypt must never disable encryption")
-	assert.Equal(t, testEndpointRecipient, after["age_recipient"], "nor discard the key that makes it possible")
+		t.Run("update/"+tc.name, func(t *testing.T) {
+			ts := newTestServer(t, Config{})
+			key := ts.registerUser(t, "matrix@example.test")
+			status, created := ts.do(t, http.MethodPost, "/v1/endpoints", key, body(true, testEndpointRecipient))
+			require.Equal(t, http.StatusCreated, status, "body: %v", created)
+			id, _ := created["id"].(string)
 
-	// The explicit form still works, in both directions — this refuses an
-	// omitted field, not the ability to turn encryption off deliberately.
-	status, updated := ts.do(t, http.MethodPatch, "/v1/endpoints/"+id, key, map[string]any{
-		"name": "prod", "url": "https://hooks.example.test/mail", "encrypt": false, "format": "raw",
-	})
-	require.Equal(t, http.StatusOK, status, "body: %v", updated)
-	assert.Equal(t, false, updated["encrypt"])
+			status, got := ts.do(t, http.MethodPatch, "/v1/endpoints/"+id, key, body(tc.encrypt, tc.key))
+			if tc.ok {
+				require.Equal(t, http.StatusOK, status, "body: %v", got)
+				assert.Equal(t, tc.encrypt, got["encrypt"])
+				assert.Equal(t, tc.key, got["age_recipient"])
+				return
+			}
+			assert.Equal(t, http.StatusBadRequest, status, "body: %v", got)
+			assert.Equal(t, "validation", got["error"])
+
+			// Refused before anything was written: still encrypting, to
+			// the key it had.
+			status, after := ts.do(t, http.MethodGet, "/v1/endpoints/"+id, key, nil)
+			require.Equal(t, http.StatusOK, status)
+			assert.Equal(t, true, after["encrypt"])
+			assert.Equal(t, testEndpointRecipient, after["age_recipient"])
+		})
+	}
 }
 
 // TestEndpoints_AreScopedToTheirOwner proves one account's endpoint is

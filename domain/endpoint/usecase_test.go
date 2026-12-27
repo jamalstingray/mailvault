@@ -351,16 +351,35 @@ func TestAdd_AllowsNoEncryptWithoutAKey(t *testing.T) {
 	assert.Equal(t, "", got.AgeRecipient)
 }
 
-func TestAdd_DropsTheKeyWhenEncryptionIsOff(t *testing.T) {
-	// Storing a key we will not use invites someone to read the row and
-	// believe the payload is encrypted.
-	uc, _, _ := newUseCase(t)
+func TestAdd_RefusesAKeyItWasToldNotToUse(t *testing.T) {
+	// The two say opposite things. Dropping the key would post in the clear
+	// to someone who sent a key; nothing is stored instead.
+	uc, repo, ch := newUseCase(t)
 	in := validInput()
 	in.Encrypt = false
 
-	got, err := uc.Add(context.Background(), "user-1", in)
+	_, err := uc.Add(context.Background(), "user-1", in)
+	require.ErrorIs(t, err, endpoint.ErrKeyUnused)
+
+	items, _ := repo.List(context.Background(), "user-1")
+	assert.Empty(t, items)
+	assert.Zero(t, ch.calls)
+}
+
+func TestUpdate_RefusesAKeyItWasToldNotToUse(t *testing.T) {
+	uc, _, _ := newUseCase(t)
+	created, err := uc.Add(context.Background(), "user-1", validInput())
 	require.NoError(t, err)
-	assert.Equal(t, "", got.AgeRecipient)
+
+	in := validInput()
+	in.Encrypt = false
+	_, err = uc.Update(context.Background(), "user-1", created.ID, in, 0)
+	require.ErrorIs(t, err, endpoint.ErrKeyUnused)
+
+	after, err := uc.Get(context.Background(), "user-1", created.ID)
+	require.NoError(t, err)
+	assert.True(t, after.Encrypt, "the refused edit must not have turned encryption off")
+	assert.Equal(t, created.AgeRecipient, after.AgeRecipient)
 }
 
 func TestUpdate_ChangingTheURLResetsVerification(t *testing.T) {

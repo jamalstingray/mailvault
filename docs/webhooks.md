@@ -497,6 +497,15 @@ It is still signed, but **signed is not private**: anything that can see the
 request can read the mail. The CLI warns every time it shows such an
 endpoint, and it must never be the default.
 
+The API and the Go client hold to the same rule: `encrypt` has to be sent, on
+`POST /v1/endpoints` and on `PATCH /v1/endpoints/{id}` alike. A body without
+it is refused with `400 validation`, and so are the two that contradict
+themselves: `"encrypt": true` with no `age_recipient`, and `"encrypt": false`
+with one. Nothing is stored or changed by a refused request. In Go,
+`AddEndpointInput.Encrypt` is a `*bool` for that reason: `new(true)` with a
+key, `new(false)` to post in the clear, and a field left unset is an error
+from the server, not an unencrypted endpoint.
+
 ---
 
 ## 5. Answering the verification challenge

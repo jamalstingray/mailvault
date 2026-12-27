@@ -261,8 +261,8 @@ func TestEndpointUpdate_NoEncryptAlsoDropsTheKey(t *testing.T) {
 	h.registerAccount(t)
 	addEndpoint(t, h, "prod")
 
-	// What the command sends is what is pinned here: this server would drop
-	// the key of an unencrypted endpoint by itself.
+	// What the command sends is what is pinned here: the server refuses a
+	// key sent with encryption off, so the command has to clear it itself.
 	var sent mailvault.AddEndpointInput
 	apiURL := h.proxy(t, func(_ http.ResponseWriter, r *http.Request) bool {
 		if r.Method == http.MethodPatch {
@@ -278,7 +278,8 @@ func TestEndpointUpdate_NoEncryptAlsoDropsTheKey(t *testing.T) {
 	require.Equal(t, 0, code, stderr)
 
 	assert.Equal(t, "prod", sent.Name, "the update was seen")
-	assert.False(t, sent.Encrypt)
+	require.NotNil(t, sent.Encrypt, "the choice is sent, not left for the server to make")
+	assert.False(t, *sent.Encrypt)
 	assert.Empty(t, sent.AgeRecipient)
 
 	var e mailvault.Endpoint
@@ -324,7 +325,7 @@ func TestEndpointUpdate_ReportsAConflictWhenTheEndpointChangedSinceItWasRead(t *
 		if r.Method == http.MethodPatch {
 			once.Do(func() {
 				_, err := h.client(t).UpdateEndpoint(context.Background(), id, mailvault.AddEndpointInput{
-					URL: "https://hooks.test/elsewhere", AgeRecipient: testAgeRecipient, Encrypt: true, Format: "json",
+					URL: "https://hooks.test/elsewhere", AgeRecipient: testAgeRecipient, Encrypt: new(true), Format: "json",
 				})
 				require.NoError(t, err)
 			})
@@ -556,4 +557,63 @@ func TestAddrSet_WithNeitherToNorEndpointNorEnableIsAUsageError(t *testing.T) {
 	code, _, stderr = h.run(t, "addr", "set", "hi@example.com")
 	assert.Equal(t, 2, code)
 	assert.Contains(t, stderr, "nothing to change")
+}
+
+// TestEndpoint_TheGoClientAndTheServerAgreeOnEncryption runs the Go client
+// against the real API for every way an input can say, or not say, whether
+// to encrypt. The command line already refuses the ambiguous ones before a
+// request is made (--key or --no-encrypt, never both); this is the same
+// rule for a program that builds the input itself.
+func TestEndpoint_TheGoClientAndTheServerAgreeOnEncryption(t *testing.T) {
+	cases := []struct {
+		name    string
+		encrypt *bool
+		key     string
+		ok      bool
+	}{
+		{"unset, with a key", nil, testAgeRecipient, false},
+		{"unset, no key: the zero value", nil, "", false},
+		{"true, with a key", new(true), testAgeRecipient, true},
+		{"true, no key", new(true), "", false},
+		{"false, with a key", new(false), testAgeRecipient, false},
+		{"false, no key", new(false), "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.registerAccount(t)
+			c := h.client(t)
+			in := mailvault.AddEndpointInput{
+				Name: "prod", URL: "https://hooks.test/m", AgeRecipient: tc.key, Encrypt: tc.encrypt, Format: "json",
+			}
+
+			added, err := c.AddEndpoint(context.Background(), in)
+			if !tc.ok {
+				var apiErr *mailvault.Error
+				require.ErrorAs(t, err, &apiErr)
+				assert.Equal(t, mailvault.CodeValidation, apiErr.Code)
+				all, err := c.ListEndpoints(context.Background())
+				require.NoError(t, err)
+				assert.Empty(t, all, "a refused create must store nothing")
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, *tc.encrypt, added.Encrypt)
+				assert.Equal(t, tc.key, added.AgeRecipient)
+			}
+
+			// The same input as an update of an endpoint that encrypts.
+			id := addEndpoint(t, h, "existing")
+			updated, err := c.UpdateEndpoint(context.Background(), id, in)
+			if tc.ok {
+				require.NoError(t, err)
+				assert.Equal(t, *tc.encrypt, updated.Encrypt)
+				return
+			}
+			require.Error(t, err)
+			after, err := c.GetEndpoint(context.Background(), id)
+			require.NoError(t, err)
+			assert.True(t, after.Encrypt, "a refused update must not turn encryption off")
+			assert.Equal(t, testAgeRecipient, after.AgeRecipient)
+		})
+	}
 }

@@ -187,6 +187,8 @@ func mapError(err error) (status int, code, msg string) {
 		return http.StatusBadRequest, codeValidation, "age_recipient is not a valid age public key"
 	case errors.Is(err, endpoint.ErrKeyRequired):
 		return http.StatusBadRequest, codeValidation, "an age_recipient is required unless encrypt is false"
+	case errors.Is(err, endpoint.ErrKeyUnused):
+		return http.StatusBadRequest, codeValidation, "age_recipient and encrypt false contradict each other: send encrypt true to encrypt to that key, or leave age_recipient out to post in the clear"
 	case errors.Is(err, endpoint.ErrNotVerified):
 		// Unlike every message above, this one is NOT a fixed string.
 		// endpoint.UseCase.Verify wraps the challenge's transport failure so

@@ -44,11 +44,23 @@ type SigningKey struct {
 
 // AddEndpointInput is the mutable configuration of an endpoint.
 type AddEndpointInput struct {
-	Name         string `json:"name"`
-	URL          string `json:"url"`
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	// AgeRecipient is the age public key (age1...) the payload is encrypted
+	// to. Empty when Encrypt is false.
 	AgeRecipient string `json:"age_recipient"`
-	Encrypt      bool   `json:"encrypt"`
-	Format       string `json:"format"`
+	// Encrypt says whether the payload is encrypted to AgeRecipient before
+	// it leaves the server, and it has to be said: new(true) with a key, or
+	// new(false) to have mail posted in the clear, signed but readable by
+	// anything that can see the request.
+	//
+	// It is a pointer because the zero value of a bool is false. Left nil,
+	// the field is not sent and the server refuses the request, so that a
+	// forgotten field never turns encryption off. The server also refuses
+	// the two combinations that contradict themselves: true with no key,
+	// and false with one.
+	Encrypt *bool  `json:"encrypt,omitempty"`
+	Format  string `json:"format"`
 
 	// Version applies to UpdateEndpoint only: the Endpoint.Version the edit
 	// was based on. If the endpoint has been edited since, the update fails

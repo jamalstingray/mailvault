@@ -59,16 +59,15 @@ func toEndpointJSON(e endpoint.Endpoint) endpointJSON {
 	}
 }
 
-// endpointRequest is the wire shape of a create request. A plain bool is
-// right here: POST /v1/endpoints creates something that did not exist, so an
-// omitted encrypt cannot turn encryption off — it declines to turn it on,
-// and the use case then refuses the request outright unless a key was
-// supplied (endpoint.ErrKeyRequired).
+// endpointRequest is the wire shape of a create request.
+//
+// Encrypt is a pointer so that leaving it out can be told from false, and
+// leaving it out is refused: see requireEncrypt.
 type endpointRequest struct {
 	Name         string `json:"name"`
 	URL          string `json:"url"`
 	AgeRecipient string `json:"age_recipient"`
-	Encrypt      bool   `json:"encrypt"`
+	Encrypt      *bool  `json:"encrypt"`
 	Format       string `json:"format"`
 }
 
@@ -77,32 +76,21 @@ func (req endpointRequest) input() endpoint.Input {
 		Name:         req.Name,
 		URL:          req.URL,
 		AgeRecipient: req.AgeRecipient,
-		Encrypt:      req.Encrypt,
+		Encrypt:      req.Encrypt != nil && *req.Encrypt,
 		Format:       req.Format,
 	}
 }
 
 // updateEndpointRequest is the full replacement body for
 // PATCH /v1/endpoints/{id}. The use case preserves the existing name itself
-// (renaming is not supported), so name is accepted and ignored rather than
-// rejected — the SDK sends the whole object back.
+// (renaming is not supported), so name is accepted and ignored: the SDK
+// sends the whole object back.
 //
-// Encrypt is a pointer for the same reason updateAddressRequest.Enabled is,
-// and for a worse consequence. PATCH reads as a partial update to most
-// client authors, while this endpoint replaces the whole configuration: a
-// body of {"url":…,"format":…} would decode encrypt to false, the use case
-// would clear the stored age recipient, and the endpoint would start
-// receiving mail in the clear with a 200 in reply. Unencrypted delivery
-// must never be the default and must never be selected implicitly by the
-// absence of a key; an omitted field selecting it is exactly that, so an
-// omitted field is refused instead.
-//
-// Version is the other consequence of replacing everything: a client that
-// read the endpoint, changed one field and sends the rest back as it read
-// it undoes whatever was edited in between. Sending the version it read
-// makes that a 409 instead. It is optional, and omitted or zero means
-// "replace whatever is there", which is what this route did before the
-// field existed.
+// Version is a consequence of replacing everything: a client that read the
+// endpoint, changed one field and sends the rest back as it read it undoes
+// whatever was edited in between. Sending the version it read makes that a
+// 409 instead. It is optional, and omitted or zero means "replace whatever
+// is there".
 type updateEndpointRequest struct {
 	Name         string `json:"name"`
 	URL          string `json:"url"`
@@ -122,13 +110,32 @@ func (req updateEndpointRequest) input() endpoint.Input {
 	}
 }
 
+// requireEncrypt refuses a create or an update that does not say whether
+// the payload is to be encrypted, and reports whether it did.
+//
+// Whether mail leaves this server readable is never chosen for a caller.
+// Reading an absent field as false posts in the clear to someone who sent
+// only a key, or who sent a PATCH meaning "just change the format": this
+// route replaces the whole configuration. Reading it as true would demand a
+// key the caller never mentioned. The two contradictory answers a caller can
+// still give (true with no key, false with one) are the use case's to
+// refuse: endpoint.ErrKeyRequired and endpoint.ErrKeyUnused.
+func requireEncrypt(w http.ResponseWriter, encrypt *bool) bool {
+	if encrypt == nil {
+		writeError(w, http.StatusBadRequest, codeValidation,
+			"encrypt is required: true with an age_recipient, or false to post the payload in the clear")
+		return false
+	}
+	return true
+}
+
 func (h *handler) createEndpoint(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.user(w, r)
 	if !ok {
 		return
 	}
 	var req endpointRequest
-	if !h.decode(w, r, &req) {
+	if !h.decode(w, r, &req) || !requireEncrypt(w, req.Encrypt) {
 		return
 	}
 	e, err := h.endpoints.Add(r.Context(), user.ID, req.input())
@@ -178,11 +185,7 @@ func (h *handler) updateEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &req) {
 		return
 	}
-	// Required — see updateEndpointRequest. Never defaulted either way:
-	// defaulting to false disables encryption silently, and defaulting to
-	// true would demand a key the caller never mentioned.
-	if req.Encrypt == nil {
-		writeError(w, http.StatusBadRequest, codeValidation, "encrypt is required")
+	if !requireEncrypt(w, req.Encrypt) {
 		return
 	}
 	if req.Version < 0 {

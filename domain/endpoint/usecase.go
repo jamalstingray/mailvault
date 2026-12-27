@@ -102,10 +102,11 @@ func (uc *UseCase) normalize(ctx context.Context, in Input) (Input, error) {
 	}
 
 	if !in.Encrypt {
-		// Never store a key we will not use: a row carrying a recipient
-		// while posting plaintext reads, to anyone auditing it, as if the
-		// payload were encrypted.
-		in.AgeRecipient = ""
+		// A key that would not be used is refused, not dropped: whoever
+		// sent one expects the payload to be encrypted to it.
+		if in.AgeRecipient != "" {
+			return Input{}, ErrKeyUnused
+		}
 		return in, nil
 	}
 	if in.AgeRecipient == "" {

@@ -10,6 +10,11 @@ var (
 	// ErrKeyRequired: encryption is on and no recipient was given. The
 	// schema refuses this too; this is the readable half of the same rule.
 	ErrKeyRequired = errors.New("endpoint: an age recipient is required unless encryption is disabled")
+	// ErrKeyUnused: a recipient was given with encryption off. The two say
+	// opposite things about what the caller wants, and guessing either way
+	// is wrong: dropping the key posts in the clear to someone who sent a
+	// key, and using it overrides an explicit "do not encrypt".
+	ErrKeyUnused = errors.New("endpoint: an age recipient was given with encryption disabled")
 	// ErrNotVerified: an explicit verification attempt did not succeed.
 	ErrNotVerified = errors.New("endpoint: endpoint did not complete verification")
 	// ErrVerificationStale: a handshake succeeded, but the endpoint's URL

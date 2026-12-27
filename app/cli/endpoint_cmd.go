@@ -192,7 +192,7 @@ func runEndpointAdd(ctx context.Context, g *globals, name string, f endpointAddF
 		Name:         name,
 		URL:          f.url,
 		AgeRecipient: ageRecipient,
-		Encrypt:      encrypt,
+		Encrypt:      &encrypt,
 		Format:       f.format,
 	})
 	if err != nil {
@@ -346,7 +346,7 @@ func (f endpointUpdateFlags) change(e mailvault.Endpoint) mailvault.AddEndpointI
 		Name:         e.Name,
 		URL:          e.URL,
 		AgeRecipient: e.AgeRecipient,
-		Encrypt:      e.Encrypt,
+		Encrypt:      new(e.Encrypt),
 		Format:       e.Format,
 		Version:      e.Version,
 	}
@@ -358,9 +358,9 @@ func (f endpointUpdateFlags) change(e mailvault.Endpoint) mailvault.AddEndpointI
 	}
 	switch {
 	case f.noEncrypt:
-		in.Encrypt, in.AgeRecipient = false, ""
+		in.Encrypt, in.AgeRecipient = new(false), ""
 	case f.key != "":
-		in.Encrypt, in.AgeRecipient = true, f.key
+		in.Encrypt, in.AgeRecipient = new(true), f.key
 	}
 	return in
 }
