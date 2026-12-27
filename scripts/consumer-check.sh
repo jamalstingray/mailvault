@@ -62,9 +62,10 @@ if [ "$mode" = candidate ]; then
 	git -C "$root" show "$tree:go.mod" >"$served/$version.mod"
 	git -C "$root" archive --format=zip --prefix="$module@$version/" -o "$served/$version.zip" "$tree"
 
-	# The dependencies are not what is being checked, and they are already
-	# on this machine, verified against go.sum when they were fetched.
-	(cd "$root" && go mod download)
+	# The dependencies are not what is being checked. They are read from
+	# this machine's module cache, verified against go.sum when they were
+	# fetched, and this fetches only the ones it does not have yet.
+	(cd "$root" && GOMODCACHE="$host_cache" go mod download)
 	export GOPROXY="file://$work/proxy,file://$host_cache/cache/download" GOSUMDB=off
 else
 	version="$2"

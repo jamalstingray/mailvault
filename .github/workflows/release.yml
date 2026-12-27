@@ -45,6 +45,11 @@ jobs:
       # sums, what each archive holds, what each executable was built for,
       # and govulncheck on all eight executables as they are in the archives.
       - run: make release-build
+        env:
+          # The tag that was pushed, and not whichever of the commit's tags
+          # goreleaser would pick: a candidate's commit can also be the
+          # release's.
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release
@@ -74,9 +79,10 @@ jobs:
           sha256sum --check --strict checksums.txt
           test "$(ls | grep -c '\.tar\.gz$')" = "$(grep -c . checksums.txt)"
           test "$(grep -c . checksums.txt)" = 8
-      # It fails if a release for this tag exists, draft or not: a release
-      # is never overwritten. A draft left by an earlier run is deleted by
-      # hand before this one is run again.
+      # It stops if a release for this tag exists, draft or not: a release
+      # is never overwritten, and a second draft for one tag is not made. A
+      # draft left by an earlier run is deleted by hand before this one is
+      # run again.
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,6 +90,10 @@ jobs:
         run: |
           # A candidate (v0.2.0-rc.1) is marked as a pre-release.
           case "$TAG" in *-*) prerelease=true ;; *) prerelease=false ;; esac
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "a release for $TAG already exists: delete the draft, or cut the next version" >&2
+            exit 1
+          fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --prerelease="$prerelease" --title "$TAG" --notes-file dist/CHANGELOG.md \
             dist/*.tar.gz dist/checksums.txt

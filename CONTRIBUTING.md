@@ -237,8 +237,14 @@ make check                              # what CI runs
 make release-snapshot                   # the release, built and checked; try dist/*/mailvault
 make release-tag-check TAG=vX.Y.Z       # the tag may be pushed
 git tag -s vX.Y.Z -m vX.Y.Z
+make release-build                      # what the workflow will build; read dist/CHANGELOG.md
 git push origin vX.Y.Z                  # cannot be taken back: see below
 ```
+
+`make release-build` is the one step that writes the release notes, so it is
+where they are read before they are public. It needs the tag and a tree
+with nothing uncommitted. A tag that is wrong at this point is still only
+on this machine: `git tag -d vX.Y.Z`.
 
 Before the tag of a release that is not a candidate, move what is under
 "Unreleased" in [CHANGELOG.md](CHANGELOG.md) to a section for the version,
@@ -287,7 +293,11 @@ migration does and how to go back.
 
 The repository is public and has no release of this implementation yet.
 Three things in it wait for one, because each would be wrong or broken until
-then, and they change together:
+then. The second and third are in files that go into the archives, so they
+change in the last commit before `v0.2.0` is tagged, with the changelog's
+section: `make release-tag-check` refuses the tag while the README still
+says "Status: pre-release". The badge follows once the release is published.
+A candidate changes none of them.
 
 1. **The release badge.** With the others under the title of the README:
 

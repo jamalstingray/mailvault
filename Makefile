@@ -158,9 +158,11 @@ release-verify: $(GOVULNCHECK)
 release-tag-check:
 	scripts/release-tag-check.sh "$$TAG"
 
+# A goreleaser from its releases, as the workflow installs, says 2.13.3, and
+# one built by "go install" says v2.13.3: the two are compared without the v.
 goreleaser-version:
 	@found="$$(goreleaser --version 2>/dev/null | awk '/^GitVersion:/ {print $$2}')"; \
-	if [ "$$found" != "$(GORELEASER_VERSION)" ]; then \
+	if [ "$${found#v}" != "$(GORELEASER_VERSION:v%=%)" ]; then \
 		echo "goreleaser $(GORELEASER_VERSION) is required, found '$$found'" >&2; \
 		exit 1; \
 	fi

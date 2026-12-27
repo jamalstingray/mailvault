@@ -51,6 +51,11 @@ case "$tag" in
 *)
 	git -C "$root" show "$commit:CHANGELOG.md" | grep -Eq "^## $(echo "$tag" | sed 's/\./\\./g') - [0-9]{4}-[0-9]{2}-[0-9]{2}\$" ||
 		fail "CHANGELOG.md at $commit has no \"## $tag - YYYY-MM-DD\" section: move what is under Unreleased first"
+	# The README goes into every archive, so it has to be true of the
+	# release it is in.
+	if git -C "$root" show "$commit:README.md" | grep -Fq 'Status: pre-release'; then
+		fail "README.md at $commit still says \"Status: pre-release\": see \"The first release\" in CONTRIBUTING.md"
+	fi
 	;;
 esac
 
