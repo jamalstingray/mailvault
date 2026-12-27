@@ -85,9 +85,11 @@ up to 10), HTTP endpoints (`endpoint_ids`, up to 3, see
 [inbox.md](inbox.md)). It needs at least one of them. A catch-all
 takes endpoints and an inbox only.
 
-`PUT /v1/addresses/{id}` replaces the whole alias: `destinations` and
-`enabled` are both required, and a body that omits either is rejected with
-400. There is no partial update, so send everything the address should keep:
+`PUT /v1/addresses/{id}` replaces the whole alias. `enabled` is required,
+and a body without it is rejected with 400. `destinations`, `endpoint_ids`
+and `inbox_id` say what the address delivers to from now on, and one that is
+left out is taken away, not kept. There is no partial update, so send
+everything the address should keep:
 
 ```bash
 curl -X PUT http://localhost:3000/v1/addresses/{id} \

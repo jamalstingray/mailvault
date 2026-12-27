@@ -542,6 +542,18 @@ migration is one transaction: it is applied whole or not at all.
 `api` role migrates. While the `api` role is down the `smtp` role answers
 `451` to every recipient and senders retry, so mail is delayed and not lost.
 
+**Stopping a server.** On `SIGTERM` or `SIGINT` the server stops accepting
+connections and waits for the SMTP sessions that are open, for up to
+`SHUTDOWN_TIMEOUT` (15 seconds unless set), and then exits. A delivery that
+is still under way at that moment is cut off before its reply, so the sender
+keeps the message and sends it again, and what had already been delivered
+is delivered twice: [delivery.md](delivery.md#duplicates) says what a
+duplicate is for each destination. A delivery may take as long as
+`SMTP_DELIVER_TIMEOUT` (90 seconds unless set). To stop without cutting one
+off, set `SHUTDOWN_TIMEOUT` above it, and give the process that long to
+exit: the HTTP server gets the same time again after the SMTP one, so allow
+twice `SHUTDOWN_TIMEOUT` in `docker stop -t` or systemd's `TimeoutStopSec`.
+
 **Two versions at once.** A process that is already running is not stopped
 by a migration, and does not look at the version of the schema again.
 Whether an older build keeps working against a newer schema depends on what
