@@ -192,10 +192,11 @@ that keeps one of them; it may not stop keeping it.
 
 ## Releases
 
-A release is a tag `vMAJOR.MINOR.PATCH` on `main`. `.goreleaser.yaml` says
-what it is made of: `mailvaultd` and `mailvault` for Linux and macOS, on
-amd64 and arm64, one archive each, with `checksums.txt` and notes listing the
-commits since the previous tag.
+A release is a tag on `main`: `vMAJOR.MINOR.PATCH`, or
+`vMAJOR.MINOR.PATCH-rc.N` for a candidate. `.goreleaser.yaml` says what it
+is made of: `mailvaultd` and `mailvault` for Linux and macOS, on amd64 and
+arm64, one archive each, with `checksums.txt` and notes listing the commits
+since the previous tag.
 
 To see all of it before there is a tag, with
 [goreleaser v2.13.3](https://goreleaser.com/getting-started/install/)
@@ -205,21 +206,78 @@ installed:
 make release-snapshot     # builds into dist/, publishes nothing
 ```
 
-It ends by scanning every executable it built, for every platform, with
-`govulncheck` (`make vuln-dist` does only that, on what is already in
-`dist/`). The release workflow runs the same target before it publishes
-anything, so a release is not drafted from executables that scan with
-findings.
+It builds once and then checks the files it built, which is
+`make release-verify` on what is in `dist/`: there are eight archives and
+`checksums.txt` names exactly those, every sum holds, every archive has its
+executable and the documents with no link leading out of it, every
+executable was built for the system its archive names, the ones for your
+machine run and say their version, and `govulncheck` finds nothing in any of
+the eight. `scripts/release-verify.sh` is the list.
 
-Both binaries say which build they are, `mailvault version` and
-`mailvaultd --version`, so check one from `dist/` before tagging.
+The release workflow does the same for a pushed tag, in three jobs:
 
-Pushing the tag runs the release workflow, which builds the same thing and
-leaves it as a **draft** release. Nothing is public until a maintainer reads
-the draft and publishes it. Only maintainers push tags.
+1. **ci** runs everything a pull request has to pass, on the tag's commit.
+2. **build** runs `make release-tag-check` and `make release-build`: the
+   same build, for the tag, checked the same way. It can read the
+   repository and nothing more.
+3. **draft** takes the files the build job checked, sees that they arrived
+   whole, and uploads them to a **draft** release. It is the only job that
+   can write, and it runs no code from the repository.
 
-Before tagging, move what is under "Unreleased" in
-[CHANGELOG.md](CHANGELOG.md) to a section for the version, with its date.
+Nothing is built after the check, so what was checked is what is uploaded.
+Nothing is public until a maintainer reads the draft and publishes it. Only
+maintainers push tags.
+
+### Cutting one
+
+```bash
+git switch main && git pull --ff-only
+make check                              # what CI runs
+make release-snapshot                   # the release, built and checked; try dist/*/mailvault
+make release-tag-check TAG=vX.Y.Z       # the tag may be pushed
+git tag -s vX.Y.Z -m vX.Y.Z
+git push origin vX.Y.Z                  # cannot be taken back: see below
+```
+
+Before the tag of a release that is not a candidate, move what is under
+"Unreleased" in [CHANGELOG.md](CHANGELOG.md) to a section for the version,
+with its date, in a change of its own. A candidate leaves it where it is.
+
+When the workflow has finished, read the draft: the notes, eight archives
+and `checksums.txt`. Download one archive, check it against `checksums.txt`
+as the notes say, and run it. Then publish the draft, and check what a user
+now gets:
+
+```bash
+make consumer-published VERSION=vX.Y.Z   # go get and go install, from the public proxy
+make consumer-published VERSION=latest   # after a release that is not a candidate
+```
+
+### What cannot be taken back
+
+**Pushing the tag publishes the Go module.** The first `go get` of the
+version, by anyone, makes the module proxy keep that commit under that
+version for good. Deleting the tag, moving it or deleting the release does
+not change what `go get` gives. So a version is used once: when something is
+wrong with it, the next one is cut (`-rc.2` after `-rc.1`, `vX.Y.Z+1` after
+`vX.Y.Z`), and the tag stays where it is. `make release-tag-check` refuses a
+version the proxy already serves from another commit. That is also why
+`v0.1.0`, the implementation this one replaced, is never tagged here.
+
+The archives are different: they are public only when the draft is
+published.
+
+| What happened | What to do |
+|---|---|
+| The workflow failed for a reason outside the code: a runner, the network, the vulnerability database unreachable. | Run the failed jobs again. On one machine, two builds of a tag give the same checksums. |
+| It failed in **ci** or **build** because of the code, or `govulncheck` found something. | There is no draft and no archive is public. Fix it on `main` and tag the next version. Leave the tag. |
+| The draft exists and is wrong. | Delete the draft: `gh release delete vX.Y.Z` (the tag stays). Then the same: fix, and tag the next version. The **draft** job refuses to write over a release that exists. |
+| A published release is bad. | Do not replace its files: people have checked them against its `checksums.txt`. Say so at the top of its notes, cut the next version with the fix, and add `retract vX.Y.Z` with the reason to `go.mod` in that version, so that `go get` skips the bad one and tells whoever has it. |
+
+Someone who installed a bad release goes back by running the executable of
+the release before it. A server that has already started on the bad one may
+have migrated its database: [docs/running.md](docs/running.md) says what a
+migration does and how to go back.
 
 ### The first release
 

@@ -2,6 +2,8 @@ name: CI
 on:
   push: { branches: [main] }
   pull_request:
+  # The release workflow runs all of this on a tag's commit before it builds.
+  workflow_call:
 
 # Every job reads the repository and nothing else.
 permissions:

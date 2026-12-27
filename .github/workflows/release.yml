@@ -6,14 +6,25 @@ on:
 permissions:
   contents: read
 
-# A pushed tag builds the release and leaves it as a draft: nothing is public
-# until a maintainer reads it and publishes it. What is built is what
-# `make release-snapshot` builds locally, from .goreleaser.yaml.
+# One run for a tag at a time, and none is cancelled half way through.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+# A pushed tag builds the release once, checks the files that build left,
+# and uploads those same files to a draft: nothing is rebuilt between the
+# check and the upload, and nothing is public until a maintainer reads the
+# draft and publishes it. CONTRIBUTING.md, "Releases", has the procedure and
+# what to do when a step fails.
 jobs:
-  release:
+  # Everything a pull request has to pass, run on the tag's own commit: a
+  # tag can be put on a commit that CI never saw.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: ci
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # creates the draft release and uploads its files
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -21,18 +32,58 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with: { go-version-file: go.mod }
-      - run: make modules
-      - run: make vuln
+      - name: The tag is a version, on main, that the module proxy does not serve from another commit
+        run: make release-tag-check TAG="$GITHUB_REF_NAME"
       - id: tools
         run: echo "goreleaser=$(make -s print-goreleaser-version)" >> "$GITHUB_OUTPUT"
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: ${{ steps.tools.outputs.goreleaser }}
           install-only: true
-      # Everything the release is made of, built from .goreleaser.yaml without
-      # publishing, and every executable in it scanned: what is scanned is
-      # what ships, for every platform, not a build like it.
-      - run: make release-snapshot
-      - run: goreleaser release --clean
+      # Builds the archives, checksums.txt and the release notes into dist/
+      # and publishes nothing, then checks those files: their names and
+      # sums, what each archive holds, what each executable was built for,
+      # and govulncheck on all eight executables as they are in the archives.
+      - run: make release-build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release
+          path: |
+            dist/*.tar.gz
+            dist/checksums.txt
+            dist/CHANGELOG.md
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job that can write to the repository, and it runs no code from
+  # it: it takes the files the build job checked, sees that they arrived
+  # whole, and makes the draft from them.
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # creates the draft release and uploads its files
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release
+          path: dist
+      - name: The files are the ones that were checked
+        working-directory: dist
+        run: |
+          sha256sum --check --strict checksums.txt
+          test "$(ls | grep -c '\.tar\.gz$')" = "$(grep -c . checksums.txt)"
+          test "$(grep -c . checksums.txt)" = 8
+      # It fails if a release for this tag exists, draft or not: a release
+      # is never overwritten. A draft left by an earlier run is deleted by
+      # hand before this one is run again.
+      - name: Create the draft release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # A candidate (v0.2.0-rc.1) is marked as a pre-release.
+          case "$TAG" in *-*) prerelease=true ;; *) prerelease=false ;; esac
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --prerelease="$prerelease" --title "$TAG" --notes-file dist/CHANGELOG.md \
+            dist/*.tar.gz dist/checksums.txt

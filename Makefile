@@ -1,5 +1,6 @@
-.PHONY: build test test-full bench-load lint modules vuln vuln-source vuln-dist check release-snapshot \
-	consumer consumer-published print-golangci-lint-version print-goreleaser-version migration/create
+.PHONY: build test test-full bench-load lint modules vuln vuln-source check consumer consumer-published \
+	release-snapshot release-build release-verify release-tag-check goreleaser-version \
+	print-golangci-lint-version print-goreleaser-version migration/create
 
 # The versions of the tools the targets below run. The CI workflow calls
 # these targets and reads these versions, so what passes here passes there.
@@ -116,29 +117,42 @@ consumer-published:
 # Everything CI checks, in one command.
 check: modules lint test-full vuln vuln-source consumer
 
-# Everything a release is made of, built into dist/ from the working tree:
-# both binaries for every platform, the archives, checksums.txt. It publishes
-# nothing and needs no tag. goreleaser is installed from its releases, so,
-# as with the linter, this checks it is the version the release workflow runs.
-release-snapshot:
-	@found="$$(goreleaser --version 2>/dev/null | awk '/^GitVersion:/ {print $$2}')"; \
-	if [ "$$found" != "$(GORELEASER_VERSION)" ]; then \
-		echo "release-snapshot: goreleaser $(GORELEASER_VERSION) is required, found '$$found'" >&2; \
-		exit 1; \
-	fi
+# Everything a release is made of, built into dist/ from the working tree,
+# and then checked: both binaries for every platform, the archives,
+# checksums.txt. It publishes nothing and needs no tag. goreleaser is
+# installed from its releases, so, as with the linter, the recipe checks it
+# is the version the release workflow runs.
+release-snapshot: goreleaser-version
 	goreleaser check
 	goreleaser release --snapshot --clean
-	$(MAKE) vuln-dist
+	$(MAKE) release-verify
 
-# Scans every executable goreleaser left in dist/, for every platform: the
-# files a release is made of, not a build like them.
-vuln-dist: $(GOVULNCHECK)
-	@found=$$(find dist -type f \( -name mailvaultd -o -name mailvault \) | sort); \
-	if [ -z "$$found" ]; then echo "vuln-dist: no executables in dist/; run make release-snapshot" >&2; exit 1; fi; \
-	for bin in $$found; do \
-		echo "govulncheck $$bin"; \
-		$(GOVULNCHECK) -mode=binary "$$bin" || exit $$?; \
-	done
+# The same for the tag HEAD is at, as the release workflow runs it: the
+# files of that version and its release notes (dist/CHANGELOG.md), built
+# once and then checked. It publishes nothing either. The workflow uploads
+# the files this leaves in dist/, and builds nothing after it.
+release-build: goreleaser-version
+	goreleaser check
+	goreleaser release --clean --skip=publish --release-footer-tmpl=.github/release-footer.md
+	$(MAKE) release-verify
+
+# Checks the archives and checksums.txt that are in dist/, the files that
+# get uploaded: scripts/release-verify.sh says what it looks for.
+release-verify: $(GOVULNCHECK)
+	scripts/release-verify.sh dist $(GOVULNCHECK)
+
+# Says whether TAG may be pushed, or was rightly pushed: it is a version, it
+# is on main, and the module proxy does not already serve that version from
+# another commit. Run it before pushing a tag, which cannot be taken back.
+release-tag-check:
+	scripts/release-tag-check.sh $(TAG)
+
+goreleaser-version:
+	@found="$$(goreleaser --version 2>/dev/null | awk '/^GitVersion:/ {print $$2}')"; \
+	if [ "$$found" != "$(GORELEASER_VERSION)" ]; then \
+		echo "goreleaser $(GORELEASER_VERSION) is required, found '$$found'" >&2; \
+		exit 1; \
+	fi
 
 print-goreleaser-version:
 	@echo $(GORELEASER_VERSION)
