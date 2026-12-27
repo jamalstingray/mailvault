@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -332,4 +333,28 @@ func TestBuildSkipsMigrationsWhenDisabled(t *testing.T) {
 
 	assert.False(t, addressesTableExists(t, dsn),
 		"with DATABASE_MIGRATE=false the daemon must leave the schema alone")
+}
+
+// DATABASE_URL is where the size of the pool is set: pool_max_conns is
+// pgxpool's own parameter, and there is no setting beside it. The schema is
+// applied over a second connection opened from the same URL, and that one
+// took every parameter it did not know for a PostgreSQL setting, so a URL
+// that sized the pool stopped the daemon at startup, with "unrecognized
+// configuration parameter", unless migrations were turned off.
+func TestBuildStore_TakesThePoolsSizeFromTheURLAndStillMigrates(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	pool, dsn := testpg.Start(t)
+	pool.Close()
+
+	cfg := migrationConfig(dsn + "&pool_max_conns=3&pool_max_conn_idle_time=1m")
+	require.True(t, cfg.DatabaseMigrate)
+
+	st, err := buildStore(context.Background(), cfg, func(string) error { return nil }, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	defer st.pool.Close()
+
+	assert.EqualValues(t, 3, st.pool.Config().MaxConns)
+	assert.Equal(t, time.Minute, st.pool.Config().MaxConnIdleTime)
 }

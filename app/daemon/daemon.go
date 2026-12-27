@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/guilhermebr/gox/logger"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/mailvault/mailvault/app/api"
 	"github.com/mailvault/mailvault/app/smtpd"
 	"github.com/mailvault/mailvault/domain/account"
@@ -29,12 +29,6 @@ import (
 	"github.com/mailvault/mailvault/internal/agecrypt"
 	"github.com/mailvault/mailvault/internal/egress"
 	"github.com/mailvault/mailvault/internal/websign"
-
-	// Registers the "pgx" database/sql driver that migrate (below) opens its
-	// dedicated migration connection through. pgxpool does not register it,
-	// and without this the daemon's first startup migration fails with
-	// "unknown driver" instead of applying the schema.
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // unconfiguredRelay refuses every send. It exists so a development daemon
@@ -688,11 +682,18 @@ func buildMail(cfg Config, resolver forward.Repository, delivery forward.Poster,
 // comment, and the rolling-deploy connection exhaustion it records). So this
 // opens its own, caps it at one connection since migrations are serial
 // anyway, and closes it before returning.
+//
+// The URL is read as the pool reads it, and the connection opened from the
+// part of it that describes a connection. DATABASE_URL is where the pool is
+// sized (pool_max_conns), and a connection opened from the URL itself hands
+// every parameter it does not know to PostgreSQL as a setting, which
+// refuses pool_max_conns and stops startup.
 func migrate(dsn string) error {
-	db, err := sql.Open("pgx", dsn)
+	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return fmt.Errorf("opening migration connection: %w", err)
 	}
+	db := stdlib.OpenDB(*cfg.ConnConfig)
 	db.SetMaxOpenConns(1)
 	defer func() { _ = db.Close() }()
 
