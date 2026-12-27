@@ -80,4 +80,5 @@ December 2026:
   is not revoked unless forced, and whoever runs the server can issue a key
   to an account that has none (`mailvaultd issue-key`).
 - **Release archives** of `mailvaultd` and `mailvault` for Linux and macOS,
-  on amd64 and arm64, and a container image built from the `Dockerfile`.
+  on amd64 and arm64, with `checksums.txt`, and a `Dockerfile` to build a
+  container image from. No image is published.

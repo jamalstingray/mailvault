@@ -174,7 +174,7 @@ MTA-STS and recovering an account that lost its keys.
 
 | Guide | For |
 | ----- | --- |
-| [docs/running.md](docs/running.md) | Running a server that receives real mail: required settings, Docker, the `api` and `smtp` roles, TLS and MTA-STS, memory under load, recovering an account. |
+| [docs/running.md](docs/running.md) | Running a server that receives real mail: required settings, Docker, the `api` and `smtp` roles, the database, DNS, TLS and MTA-STS, memory under load, backups, upgrading, reading the log, recovering an account. |
 | [docs/cli.md](docs/cli.md) | The `mailvault` command: first run, every command, exit codes for scripts, settings. |
 | [docs/api.md](docs/api.md) | The REST API with `curl`, replacing and listing addresses, and the Go client. |
 | [docs/domains.md](docs/domains.md) | Who holds a domain: why the TXT record stays published, what happens when it goes missing, and how a domain passes to another account. |
@@ -184,6 +184,23 @@ MTA-STS and recovering an account that lost its keys.
 | [docs/delivery.md](docs/delivery.md) | One message for several recipients: what each one gets when a delivery fails, where duplicates come from, and what `SMTP_MAX_RECIPIENTS=1` costs. |
 | [docs/smtp.md](docs/smtp.md) | Every SMTP reply the server gives and what it means to the sender, and what a forwarded message looks like. |
 | [examples/local](examples/local/README.md) | Trying all of it on one machine, with no public DNS. |
+
+## Versions and platforms
+
+Releases are `vMAJOR.MINOR.PATCH`, and until `v1.0.0` they keep these rules:
+
+- A **minor** version (`v0.3.0`) may change the API, the CLI, the Go client
+  or the settings in a way that breaks what worked, and
+  [CHANGELOG.md](CHANGELOG.md) says so under that version. A **patch**
+  version (`v0.2.1`) does not.
+- The server, the CLI and the Go client are one repository and are tested
+  together: use the CLI and the client of the version of the server you run.
+- The database is upgraded when a newer server starts, and there is no way
+  back but a backup: [docs/running.md](docs/running.md#upgrading).
+
+Release archives are built for Linux and macOS, on amd64 and arm64. The
+tests run on Linux, against PostgreSQL 16. Building from source needs the Go
+version in `go.mod`.
 
 ## Roadmap
 

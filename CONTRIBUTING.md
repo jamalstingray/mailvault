@@ -242,10 +242,13 @@ git push origin vX.Y.Z                  # cannot be taken back: see below
 
 Before the tag of a release that is not a candidate, move what is under
 "Unreleased" in [CHANGELOG.md](CHANGELOG.md) to a section for the version,
-with its date, in a change of its own. A candidate leaves it where it is.
+headed `## vX.Y.Z - YYYY-MM-DD`, in a change of its own. `make
+release-tag-check` refuses the tag until that heading is there. A candidate
+leaves the changelog as it is.
 
 When the workflow has finished, read the draft: the notes, eight archives
-and `checksums.txt`. Download one archive, check it against `checksums.txt`
+and `checksums.txt`. The notes are the commits since the previous tag and
+how to install: put the changelog's section for the version above them. Download one archive, check it against `checksums.txt`
 as the notes say, and run it. Then publish the draft, and check what a user
 now gets:
 

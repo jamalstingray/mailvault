@@ -11,6 +11,8 @@
 #
 #   - a tag that is not vX.Y.Z or vX.Y.Z-rc.N;
 #   - a commit that is not on origin/main;
+#   - a release, other than a candidate, whose commit has no section for it
+#     in CHANGELOG.md: the tag fixes what that file says about the version;
 #   - a version the proxy already serves from another commit, which is how
 #     v0.1.0, the earlier implementation, would be refused. A published
 #     version is never used again: the next one is cut instead.
@@ -43,6 +45,14 @@ git -C "$root" rev-parse --verify --quiet refs/remotes/origin/main >/dev/null ||
 	fail "there is no origin/main here to compare with: fetch it"
 git -C "$root" merge-base --is-ancestor "$commit" refs/remotes/origin/main ||
 	fail "$commit is not on origin/main: a release is cut from main"
+
+case "$tag" in
+*-rc.*) ;;
+*)
+	git -C "$root" show "$commit:CHANGELOG.md" | grep -Eq "^## $(echo "$tag" | sed 's/\./\\./g') - [0-9]{4}-[0-9]{2}-[0-9]{2}\$" ||
+		fail "CHANGELOG.md at $commit has no \"## $tag - YYYY-MM-DD\" section: move what is under Unreleased first"
+	;;
+esac
 
 versions="$(curl -fsS --max-time 30 "$proxy/$module/@v/list")" ||
 	fail "could not ask $proxy which versions it serves"
