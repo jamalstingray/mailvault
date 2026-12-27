@@ -44,7 +44,7 @@ import (
 // development, so this can never be what production runs on.
 type unconfiguredRelay struct{}
 
-func (unconfiguredRelay) Send(context.Context, string, []string, []byte) ([]forward.Outcome, error) {
+func (unconfiguredRelay) Send(context.Context, string, []string, string, []byte) ([]forward.Outcome, error) {
 	return nil, errors.New("relay not configured")
 }
 

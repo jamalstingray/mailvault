@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 
 	"filippo.io/age"
 )
@@ -48,21 +49,43 @@ func Encrypt(plaintext []byte, recipient string) ([]byte, error) {
 	// All of the ciphertext's room at once. A buffer left to grow as it is
 	// written to allocates about three times the ciphertext on the way.
 	var buf bytes.Buffer
-	buf.Grow(ciphertextSize(len(plaintext)))
-	w, err := age.Encrypt(&buf, r)
-	if err != nil {
-		return nil, fmt.Errorf("agecrypt: opening writer: %w", err)
-	}
-	if _, err := w.Write(plaintext); err != nil {
-		return nil, fmt.Errorf("agecrypt: writing plaintext: %w", err)
-	}
-	// Close is what writes the final authentication tag. An unclosed age
-	// writer produces a file that fails to decrypt, so this error is not
-	// cosmetic.
-	if err := w.Close(); err != nil {
-		return nil, fmt.Errorf("agecrypt: closing writer: %w", err)
+	buf.Grow(CiphertextSize(len(plaintext)))
+	if err := encryptTo(&buf, r, plaintext); err != nil {
+		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// EncryptTo writes to dst the ciphertext of parts, one after the other as a
+// single plaintext, for a single age X25519 recipient.
+//
+// It is Encrypt for a caller that has the plaintext in pieces and somewhere
+// of its own to put the ciphertext: nothing is joined into one piece first,
+// so a message is not copied to be encrypted. CiphertextSize says how much
+// room dst needs. What was written to dst when an error is returned is not
+// a ciphertext.
+func EncryptTo(dst io.Writer, recipient string, parts ...[]byte) error {
+	r, err := ParseRecipient(recipient)
+	if err != nil {
+		return err
+	}
+	return encryptTo(dst, r, parts...)
+}
+
+func encryptTo(dst io.Writer, r age.Recipient, parts ...[]byte) error {
+	w, err := age.Encrypt(dst, r)
+	if err != nil {
+		return fmt.Errorf("agecrypt: opening writer: %w", err)
+	}
+	for _, part := range parts {
+		if _, err := w.Write(part); err != nil {
+			return fmt.Errorf("agecrypt: writing plaintext: %w", err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		return fmt.Errorf("agecrypt: closing writer: %w", err)
+	}
+	return nil
 }
 
 const (
@@ -78,8 +101,8 @@ const (
 	tagSize   = 16
 )
 
-// ciphertextSize is room enough for the encryption of n bytes to one
+// CiphertextSize is room enough for the encryption of n bytes to one
 // recipient. It is a few bytes over, never under.
-func ciphertextSize(n int) int {
+func CiphertextSize(n int) int {
 	return headerRoom + nonceSize + n + (n/chunkSize+1)*tagSize
 }

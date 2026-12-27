@@ -198,14 +198,13 @@ type Config struct {
 	// reaches DATA at once with a message of SMTP_MAX_MESSAGE_BYTES (25 MiB
 	// by default), and one message in flight is held more than once:
 	//
-	//   - as read from the connection;
-	//   - again by verify.SanitizeAuthResults in app/smtpd/session.go, which
-	//     returns a copy, when a verifier is configured;
-	//   - again by forward.Deliver, as the relay's copy with the trace
-	//     headers in front, when the message has a destination to relay to.
-	//     A message that goes only to inboxes or endpoints is not copied;
-	//   - as a payload for each endpoint it is posted to, which for the JSON
-	//     format carries the message in base64, a third longer;
+	//   - as read from the connection, and that is all for a message that
+	//     is only relayed: the relay is sent this server's fields and then
+	//     the message, which are never joined;
+	//   - as the body posted to an endpoint, one endpoint at a time. For the
+	//     raw format that is the message once more, encrypted or not. For
+	//     the JSON format it is a payload that carries the message in
+	//     base64, a third longer, and its ciphertext beside it;
 	//   - as a payload and its ciphertext for each inbox, but only for a
 	//     message within INBOX_MAX_MESSAGE_BYTES (5 MiB by default): a longer
 	//     one is refused on its length and costs nothing here.
@@ -213,15 +212,16 @@ type Config struct {
 	// The rspamd check reads the message where it is and adds no copy.
 	//
 	// Measured (BenchmarkSessions in this package, read in docs/running.md),
-	// a message of about the maximum size that is only relayed holds about
-	// two and a half times its size while its connection is in DATA, about
-	// 60 MiB, and one that is posted to an encrypting endpoint between six
-	// and seven times, about 160 MiB. Ten connections come to about 0.6 GiB
-	// of relayed mail, which fits a small (2 GB) host with headroom for the
-	// OS, and to about 1.6 GiB with endpoints, which does not. Neither leaves room for
-	// Postgres, if it is on the same host; budget that separately and lower
-	// this if need be. If SMTP_MAX_MESSAGE_BYTES changes, this is the number
-	// to reconsider with it: the bound is the product of the two.
+	// a message of about the maximum size that is only relayed holds a
+	// little over twice its size while its connection is in DATA, about
+	// 55 MiB, and one that is posted to an encrypting endpoint between four
+	// and five times, about 110 MiB: what is held, and as much again that
+	// the collector has not yet given back. Ten connections come to about
+	// 0.55 GiB of relayed mail and to about 1.1 GiB with endpoints, and
+	// both fit a small (2 GB) host with headroom for the OS. Neither leaves
+	// room for Postgres, if it is on the same host; budget that separately
+	// and lower this if need be. If SMTP_MAX_MESSAGE_BYTES changes, this is
+	// the number to reconsider with it: the bound is the product of the two.
 	//
 	// What Deliver and an inbox deposit allocate on their own is measured by
 	// BenchmarkDeliver in domain/forward and BenchmarkDeposit in

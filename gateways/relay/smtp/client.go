@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"time"
@@ -68,8 +69,10 @@ func New(cfg Config, log *slog.Logger) (*Client, error) {
 	return &Client{cfg: cfg, log: log}, nil
 }
 
-// Send delivers raw to every address in to in a single SMTP transaction,
-// returning one Outcome per recipient in the same order. A non-nil error
+// Send delivers one message, header and then raw, to every address in to in
+// a single SMTP transaction, returning one Outcome per recipient in the same
+// order. The two are written to the relay one after the other and are never
+// joined here: see forward.Relay. A non-nil error
 // means the transaction itself failed (dial, auth, MAIL, or a transport
 // error) before per-recipient outcomes could be determined; per-recipient
 // SMTP rejections are instead carried in the returned Outcomes.
@@ -80,7 +83,7 @@ func New(cfg Config, log *slog.Logger) (*Client, error) {
 // below), so the error the client actually reports is "use of closed network
 // connection" — a caller reading that would go hunting for a network fault
 // instead of the deadline it set itself.
-func (c *Client) Send(ctx context.Context, from string, to []string, raw []byte) ([]forward.Outcome, error) {
+func (c *Client) Send(ctx context.Context, from string, to []string, header string, raw []byte) ([]forward.Outcome, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
 
@@ -180,13 +183,19 @@ func (c *Client) Send(ctx context.Context, from string, to []string, raw []byte)
 
 	if len(accepted) == 0 {
 		_ = client.Quit()
-		c.logSend(len(to), len(raw))
+		c.logSend(len(to), len(header)+len(raw))
 		return outcomes, nil
 	}
 
 	w, err := client.Data()
 	if err == nil {
-		_, werr := w.Write(raw)
+		// One after the other into the same DATA. The writer keeps track of
+		// where a line starts across the two, and header ends at the end of
+		// a line.
+		_, werr := io.WriteString(w, header)
+		if werr == nil {
+			_, werr = w.Write(raw)
+		}
 		cerr := w.Close()
 		if werr != nil {
 			err = werr
@@ -202,7 +211,7 @@ func (c *Client) Send(ctx context.Context, from string, to []string, raw []byte)
 				outcomes[i].Err = relayErr
 			}
 			_ = client.Quit()
-			c.logSend(len(to), len(raw))
+			c.logSend(len(to), len(header)+len(raw))
 			return outcomes, nil
 		}
 		if abort := ctxAbort(ctx); abort != nil {
@@ -212,7 +221,7 @@ func (c *Client) Send(ctx context.Context, from string, to []string, raw []byte)
 	}
 
 	_ = client.Quit()
-	c.logSend(len(to), len(raw))
+	c.logSend(len(to), len(header)+len(raw))
 	return outcomes, nil
 }
 

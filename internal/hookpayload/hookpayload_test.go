@@ -1,6 +1,7 @@
 package hookpayload_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -282,4 +283,63 @@ func TestBuild_JSONKeepsTheFirstTextPartOutsideAnAlternative(t *testing.T) {
 	text := textBodyOf(t, mixedTwoTextPartsMessage)
 	assert.Contains(t, text, "the original body")
 	assert.NotContains(t, text, "a quoted forward")
+}
+
+// Parts is the body Build returns, not yet joined, in every format and with
+// every field this server may put above a message.
+func TestParts_JoinedAreWhatBuildReturns(t *testing.T) {
+	quarantined := testInput(simpleMessage)
+	quarantined.Auth.Action = hookpayload.ActionQuarantine
+	unverified := testInput(simpleMessage)
+	unverified.AuthResultsHeader = ""
+	unverified.Auth = hookpayload.Authentication{}
+
+	for name, in := range map[string]hookpayload.Input{
+		"accepted":    testInput(simpleMessage),
+		"quarantined": quarantined,
+		"unverified":  unverified,
+	} {
+		for _, format := range []string{hookpayload.FormatRaw, hookpayload.FormatJSON} {
+			t.Run(name+", "+format, func(t *testing.T) {
+				body, wantType, err := hookpayload.Build(format, in)
+				require.NoError(t, err)
+
+				parts, gotType, err := hookpayload.Parts(format, in)
+				require.NoError(t, err)
+				assert.Equal(t, wantType, gotType)
+				assert.Equal(t, string(body), string(bytes.Join(parts, nil)))
+			})
+		}
+	}
+}
+
+// What Parts is for: the message in a raw body is the message it was given,
+// not a copy of it. Build's body is a copy every time, since it is the
+// caller's to change.
+func TestParts_RawDoesNotCopyTheMessageAndBuildAlwaysDoes(t *testing.T) {
+	unverified := testInput(simpleMessage)
+	unverified.AuthResultsHeader = ""
+	unverified.Auth = hookpayload.Authentication{}
+
+	for name, in := range map[string]hookpayload.Input{
+		"under a header":  testInput(simpleMessage),
+		"with none above": unverified,
+	} {
+		t.Run(name, func(t *testing.T) {
+			parts, _, err := hookpayload.Parts(hookpayload.FormatRaw, in)
+			require.NoError(t, err)
+			last := parts[len(parts)-1]
+			assert.Same(t, &in.Raw[0], &last[0], "the message was copied into its part")
+
+			body, _, err := hookpayload.Build(hookpayload.FormatRaw, in)
+			require.NoError(t, err)
+			message := body[len(body)-len(in.Raw):]
+			assert.NotSame(t, &in.Raw[0], &message[0], "Build returned the message it was given, not a copy")
+		})
+	}
+}
+
+func TestParts_RejectsAnUnknownFormat(t *testing.T) {
+	_, _, err := hookpayload.Parts("xml", testInput(simpleMessage))
+	assert.Error(t, err)
 }

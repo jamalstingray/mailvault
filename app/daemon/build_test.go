@@ -212,7 +212,7 @@ func TestBuildWithoutARelayAddressFallsBackToTheUnconfiguredRelay(t *testing.T) 
 
 	assert.IsType(t, unconfiguredRelay{}, d.relay)
 
-	_, sendErr := d.relay.Send(ctx, "mailer-daemon@mx.test", []string{"x@dest.test"}, []byte("hi"))
+	_, sendErr := d.relay.Send(ctx, "mailer-daemon@mx.test", []string{"x@dest.test"}, "", []byte("hi"))
 	assert.Error(t, sendErr, "the unconfigured relay must refuse, so inbound mail 451s visibly")
 }
 

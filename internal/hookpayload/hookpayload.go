@@ -10,6 +10,7 @@
 package hookpayload
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -141,6 +142,28 @@ type (
 // decision belongs to the poster, which is what knows whether encryption is
 // on, not here.
 func Build(format string, in Input) ([]byte, string, error) {
+	parts, contentType, err := Parts(format, in)
+	if err != nil {
+		return nil, "", err
+	}
+	if format == FormatJSON {
+		// One part, marshalled for this call: already the caller's own.
+		return parts[0], contentType, nil
+	}
+	// Always a copy, even of one part: that part is in.Raw, and the body
+	// returned here is the caller's to do with as it likes.
+	return bytes.Join(parts, nil), contentType, nil
+}
+
+// Parts is Build without the last step: the body as the pieces it is made
+// of, to be written one after the other.
+//
+// It exists for the `raw` format, whose body is the message under a few
+// header fields. Joined, that is a second copy of the message; in parts, the
+// message is in.Raw itself, and a caller that encrypts the body or writes it
+// into a buffer of its own has no use for the joined one. The parts must not
+// be written to.
+func Parts(format string, in Input) ([][]byte, string, error) {
 	switch format {
 	case FormatRaw:
 		// The message, under the header fields this server adds: its
@@ -151,18 +174,14 @@ func Build(format string, in Input) ([]byte, string, error) {
 		// checks and not what was made of them. It goes in the body, where
 		// it is signed and encrypted with the rest, and not in an HTTP
 		// header, which is neither.
-		quarantined := in.Auth.Action == ActionQuarantine
-		size := len(in.AuthResultsHeader) + len(in.Raw)
-		if quarantined {
-			size += len(QuarantineHeader)
+		above := in.AuthResultsHeader
+		if in.Auth.Action == ActionQuarantine {
+			above += QuarantineHeader
 		}
-		out := make([]byte, 0, size)
-		out = append(out, in.AuthResultsHeader...)
-		if quarantined {
-			out = append(out, QuarantineHeader...)
+		if above == "" {
+			return [][]byte{in.Raw}, "message/rfc822", nil
 		}
-		out = append(out, in.Raw...)
-		return out, "message/rfc822", nil
+		return [][]byte{[]byte(above), in.Raw}, "message/rfc822", nil
 
 	case FormatJSON:
 		p := payloadJSON{
@@ -190,7 +209,7 @@ func Build(format string, in Input) ([]byte, string, error) {
 		if err != nil {
 			return nil, "", fmt.Errorf("hookpayload: marshalling json payload: %w", err)
 		}
-		return body, "application/json", nil
+		return [][]byte{body}, "application/json", nil
 
 	default:
 		return nil, "", fmt.Errorf("hookpayload: unknown format %q", format)

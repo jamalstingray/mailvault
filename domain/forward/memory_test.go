@@ -20,8 +20,8 @@ import (
 
 type discardRelay struct{ bytes int }
 
-func (d *discardRelay) Send(_ context.Context, _ string, to []string, raw []byte) ([]Outcome, error) {
-	d.bytes += len(raw)
+func (d *discardRelay) Send(_ context.Context, _ string, to []string, header string, raw []byte) ([]Outcome, error) {
+	d.bytes += len(header) + len(raw)
 	return make([]Outcome, len(to)), nil
 }
 
@@ -106,34 +106,37 @@ func allocatedPerDelivery(deliver func()) uint64 {
 	return (after.TotalAlloc - before.TotalAlloc) / runs
 }
 
-// A message that goes only to an inbox or an endpoint is handed to them as
-// it arrived. The copy with the trace headers in front is the relay's, and
-// a delivery that relays nothing must not pay for it: at the largest message
-// the server accepts that is 25 MB per connection in DATA.
-func TestDeliver_WithoutARelayDestinationTheMessageIsNotCopied(t *testing.T) {
+// A message is handed to every sink as it arrived, the relay included: the
+// trace headers go to the relay beside the message, not in a copy of it with
+// them in front. At the largest message the server accepts a copy is 25 MB
+// for each connection in DATA, held until the slowest sink has answered.
+func TestDeliver_TheMessageIsNotCopied(t *testing.T) {
 	const size = 1 << 20
 	raw := message(size)
-	routes := measuredRoutes()
 
-	for _, name := range []string{"inbox only", "endpoint only"} {
+	for name, routes := range measuredRoutes() {
 		t.Run(name, func(t *testing.T) {
 			relay := &discardRelay{}
 			uc := measuredUC(relay)
 
 			got := allocatedPerDelivery(func() {
-				require.NoError(t, uc.Deliver(context.Background(), routes[name], raw, measuredEnvelope()))
+				require.NoError(t, uc.Deliver(context.Background(), routes, raw, measuredEnvelope()))
 			})
 
-			assert.Zero(t, relay.bytes, "nothing was relayed")
+			if len(routes[0].Destinations) == 0 {
+				assert.Zero(t, relay.bytes, "nothing was relayed")
+			} else {
+				assert.Greater(t, relay.bytes, size, "the relay was sent the message")
+			}
 			assert.Less(t, got, uint64(size/4),
-				"a %d byte message with no relay destination allocated %d bytes per delivery", len(raw), got)
+				"a %d byte message allocated %d bytes per delivery", len(raw), got)
 		})
 	}
 }
 
-// The relay still gets the whole message behind its trace headers: the copy
-// that was moved is the one it is sent.
-func TestDeliver_TheRelayCopyIsThePrefixThenTheMessage(t *testing.T) {
+// The relay still gets the whole message behind its trace headers: what it
+// is sent, put together, is the prefix and then the message.
+func TestDeliver_TheRelayIsSentThePrefixThenTheMessage(t *testing.T) {
 	raw := message(64 << 10)
 	relay := newFakeRelay()
 	uc := newUC(relay, nil)
@@ -154,9 +157,10 @@ func TestDeliver_TheRelayCopyIsThePrefixThenTheMessage(t *testing.T) {
 //
 //	go test ./domain/forward/ -run '^$' -bench Deliver -benchmem
 //
-// The sinks discard what they are given, so B/op is Deliver's own share: the
-// relay's copy of the message, or nothing. What a real inbox or endpoint adds
-// on top is measured where it is built, in gateways/depositor.
+// The sinks discard what they are given, so B/op is Deliver's own share,
+// which is the trace headers and no copy of the message, whatever the route.
+// What a real inbox adds on top is measured where it is built, in
+// gateways/depositor, and the whole path in BenchmarkSessions in app/daemon.
 func BenchmarkDeliver(b *testing.B) {
 	sizes := []struct {
 		name  string
@@ -215,6 +219,6 @@ func BenchmarkDeliverConcurrent(b *testing.B) {
 // nopRelay is discardRelay without the counter, so goroutines share nothing.
 type nopRelay struct{}
 
-func (nopRelay) Send(_ context.Context, _ string, to []string, _ []byte) ([]Outcome, error) {
+func (nopRelay) Send(_ context.Context, _ string, to []string, _ string, _ []byte) ([]Outcome, error) {
 	return make([]Outcome, len(to)), nil
 }

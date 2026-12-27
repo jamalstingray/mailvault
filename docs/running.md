@@ -199,8 +199,8 @@ whenever the policy changes, or senders keep the old one.
 ## Memory under load
 
 MailVault does not stream a message. From `DATA` to the reply it holds the
-whole message in memory, and more than once: as it arrived, and again in the
-form each destination takes. How much memory the
+whole message in memory, and for an endpoint or an inbox a second time, in
+the form that is posted or stored. How much memory the
 server needs is therefore the product of three things: how many connections
 are in `DATA` at once (`SMTP_MAX_CONCURRENT_CONNECTIONS`, 10 unless set),
 how large a message may be (`SMTP_MAX_MESSAGE_BYTES`, 25 MiB unless set),
@@ -211,22 +211,22 @@ the recipient delivers and how large the message is:
 
 | Goes to | Message | Messages/s | p50 | p99 | Peak memory |
 |---|---|---:|---:|---:|---:|
-| a relay | 64 KiB | 3,030 | 3.2 ms | 4.8 ms | 30 MiB |
-| a relay | 1 MiB | 556 | 17 ms | 27 ms | 60 MiB |
-| a relay | 3 MiB | 208 | 47 ms | 71 ms | 111 MiB |
-| a relay | 24 MiB | 26 | 352 ms | 545 ms | 605 MiB |
-| an endpoint | 64 KiB | 2,787 | 3.5 ms | 5.0 ms | 33 MiB |
-| an endpoint | 1 MiB | 448 | 21 ms | 39 ms | 94 MiB |
-| an endpoint | 3 MiB | 184 | 52 ms | 92 ms | 242 MiB |
-| an endpoint | 24 MiB | 24 | 361 ms | 634 ms | 1,593 MiB |
-| an inbox | 64 KiB | 3,403 | 2.9 ms | 4.3 ms | 41 MiB |
-| an inbox | 1 MiB | 726 | 13 ms | 21 ms | 120 MiB |
-| an inbox | 3 MiB | 266 | 36 ms | 83 ms | 263 MiB |
-| an inbox | 24 MiB (refused) | 63 | 152 ms | 273 ms | 585 MiB |
-| all three | 64 KiB | 1,675 | 5.9 ms | 8.2 ms | 40 MiB |
-| all three | 1 MiB | 267 | 37 ms | 53 ms | 126 MiB |
-| all three | 3 MiB | 97 | 100 ms | 146 ms | 297 MiB |
-| all three | 24 MiB (refused) | 24 | 380 ms | 568 ms | 1,451 MiB |
+| a relay | 64 KiB | 3,132 | 3.1 ms | 4.8 ms | 29 MiB |
+| a relay | 1 MiB | 566 | 17 ms | 28 ms | 53 MiB |
+| a relay | 3 MiB | 211 | 45 ms | 71 ms | 102 MiB |
+| a relay | 24 MiB | 26 | 355 ms | 560 ms | 558 MiB |
+| an endpoint | 64 KiB | 2,912 | 3.4 ms | 4.7 ms | 32 MiB |
+| an endpoint | 1 MiB | 530 | 18 ms | 33 ms | 77 MiB |
+| an endpoint | 3 MiB | 211 | 46 ms | 78 ms | 170 MiB |
+| an endpoint | 24 MiB | 27 | 344 ms | 547 ms | 1,089 MiB |
+| an inbox | 64 KiB | 3,318 | 3.0 ms | 4.5 ms | 39 MiB |
+| an inbox | 1 MiB | 708 | 14 ms | 23 ms | 111 MiB |
+| an inbox | 3 MiB | 265 | 36 ms | 87 ms | 262 MiB |
+| an inbox | 24 MiB (refused) | 61 | 150 ms | 356 ms | 606 MiB |
+| all three | 64 KiB | 1,721 | 5.7 ms | 8.1 ms | 38 MiB |
+| all three | 1 MiB | 289 | 34 ms | 49 ms | 113 MiB |
+| all three | 3 MiB | 102 | 95 ms | 127 ms | 272 MiB |
+| all three | 24 MiB (refused) | 27 | 327 ms | 556 ms | 1,090 MiB |
 
 Peak memory is the resident memory of the whole process at its highest. The
 endpoint and the inbox encrypt, the endpoint takes the `raw` format, and the
@@ -235,16 +235,17 @@ mail do.
 
 What it says about sizing:
 
-- **Mail that is only relayed costs about two and a half times its size for
-  each connection**, about 60 MiB for a 24 MiB message. Ten connections of
-  the largest messages come to about 0.6 GiB.
-- **Mail posted to an endpoint costs between six and seven times its size**,
-  about 160 MiB for a 24 MiB message: the payload, its ciphertext and the
-  bytes that are signed are all held beside the message until the endpoint
-  answers. Ten connections of the largest messages come to about 1.6 GiB, so
-  a host with 2 GB that serves endpoints is not left with headroom by the
-  defaults. Lower `SMTP_MAX_CONCURRENT_CONNECTIONS` or
-  `SMTP_MAX_MESSAGE_BYTES` there: the bound is their product.
+- **Mail that is only relayed costs a little over twice its size for each
+  connection**, about 55 MiB for a 24 MiB message. The message is held once.
+  The rest is the memory of messages already answered, which Go's collector
+  gives back only as it gets to it. Ten connections of the largest messages
+  come to about 0.55 GiB.
+- **Mail posted to an endpoint costs between four and five times its size**,
+  about 110 MiB for a 24 MiB message: the body that is posted is held beside
+  the message until the endpoint answers. Ten connections of the largest
+  messages come to about 1.1 GiB. A host with 2 GB has room for that and a
+  host with 1 GB does not: lower `SMTP_MAX_CONCURRENT_CONNECTIONS` or
+  `SMTP_MAX_MESSAGE_BYTES` there, since the bound is their product.
 - **Most mail is small, and small mail is cheap.** At 64 KiB every row stays
   under 50 MiB with ten senders. The large rows are the worst case the
   limits allow, which is what a server has to survive, not what it sees.
@@ -255,7 +256,7 @@ What it says about sizing:
   the message, as [delivery.md](delivery.md) describes.
 - **Destinations are delivered to one after another**, so a message takes
   the sum of their times. When each of them took 200 ms to answer, a 1 MiB
-  message took about 230 ms for one destination and about 670 ms for all
+  message took about 225 ms for one destination and about 660 ms for all
   three, and the connection, and the message in memory, were held for that
   long. A destination that does not answer holds them until its timeout
   (`WEBHOOK_TIMEOUT`, `RELAY_TIMEOUT`).

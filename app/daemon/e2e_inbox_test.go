@@ -777,6 +777,6 @@ func (s relaySink) Deliver(ctx context.Context, routes []forward.Route, raw []by
 	for i, r := range routes {
 		to[i] = r.Recipient
 	}
-	_, err := s.relay.Send(ctx, env.MailFrom, to, raw)
+	_, err := s.relay.Send(ctx, env.MailFrom, to, "", raw)
 	return err
 }

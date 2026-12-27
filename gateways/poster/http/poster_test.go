@@ -588,3 +588,94 @@ func (r *recordingRecorder) RecordOutcome(_ context.Context, endpointID string, 
 	r.calls = append(r.calls, recordedOutcome{endpointID, ok, reason})
 	return nil
 }
+
+// The body is signed in the buffer it was written into, a different way for
+// each of the four kinds of endpoint. Whichever it was, the receiver's check
+// is the same: the header verifies against the body as posted, and the body
+// is the payload and nothing else.
+func TestPost_TheSignatureVerifiesForEveryFormatAndEncryption(t *testing.T) {
+	id, err := age.GenerateX25519Identity()
+	require.NoError(t, err)
+
+	for _, format := range []string{hookpayload.FormatRaw, hookpayload.FormatJSON} {
+		for _, encrypt := range []bool{false, true} {
+			name := format + ", plain"
+			if encrypt {
+				name = format + ", encrypted"
+			}
+			t.Run(name, func(t *testing.T) {
+				c := &capture{}
+				srv := httptest.NewServer(c.handler(stdhttp.StatusOK))
+				defer srv.Close()
+
+				p, signer := newPoster(t)
+				ep := forward.Endpoint{ID: "ep-1", URL: srv.URL, Encrypt: encrypt, Format: format}
+				if encrypt {
+					ep.AgeRecipient = id.Recipient().String()
+				}
+				out, err := p.Post(context.Background(), []forward.PostTarget{{
+					Endpoint: ep, Recipient: "hi@example.com",
+				}}, []byte(rawMessage), testEnvelope())
+				require.NoError(t, err)
+				require.NoError(t, out[0].Err)
+
+				assert.NoError(t, websign.Verify(c.headers.Get("X-MailVault-Signature"), c.body,
+					signer.PublicKeyBase64(), time.Now(), 5*time.Minute))
+
+				plain := c.body
+				if encrypt {
+					r, err := age.Decrypt(bytes.NewReader(c.body), id)
+					require.NoError(t, err, "the body is not an age file from its first byte")
+					plain, err = io.ReadAll(r)
+					require.NoError(t, err)
+				}
+				if format == hookpayload.FormatRaw {
+					assert.Equal(t, testEnvelope().AuthResultsHeader+rawMessage, string(plain))
+				} else {
+					assert.True(t, json.Valid(plain), "the body is not the JSON payload: %q", plain)
+				}
+			})
+		}
+	}
+}
+
+// The limit is on the body as posted. A payload that fits before it is
+// encrypted and not after is refused as one that never fitted is.
+func TestPost_APayloadThatOnlyEncryptionPutsOverTheLimitIsPermanent(t *testing.T) {
+	id, err := age.GenerateX25519Identity()
+	require.NoError(t, err)
+	c := &capture{}
+	srv := httptest.NewServer(c.handler(stdhttp.StatusOK))
+	defer srv.Close()
+
+	g, err := egress.New(egress.Config{AllowInsecure: true, AllowPrivate: true, Timeout: 3 * time.Second})
+	require.NoError(t, err)
+	s, err := websign.NewSigner("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "test-key")
+	require.NoError(t, err)
+	plain := len(testEnvelope().AuthResultsHeader) + len(rawMessage)
+	p, err := poster.New(poster.Config{
+		Guard: g, Signer: s, MaxBytes: int64(plain) + 10,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	require.NoError(t, err)
+
+	post := func(encrypt bool) error {
+		out, err := p.Post(context.Background(), []forward.PostTarget{{
+			Endpoint: forward.Endpoint{
+				ID: "ep-1", URL: srv.URL, Format: hookpayload.FormatRaw,
+				Encrypt: encrypt, AgeRecipient: id.Recipient().String(),
+			},
+			Recipient: "hi@example.com",
+		}}, []byte(rawMessage), testEnvelope())
+		require.NoError(t, err)
+		return out[0].Err
+	}
+
+	require.NoError(t, post(false), "the plaintext is within the limit")
+	require.Equal(t, 1, c.calls)
+
+	var pe *forward.PostError
+	require.ErrorAs(t, post(true), &pe)
+	assert.True(t, pe.Permanent)
+	assert.Equal(t, 1, c.calls, "nothing is posted when the body is refused")
+}

@@ -183,8 +183,13 @@ func (e *RelayError) Error() string {
 }
 
 // Relay is the outbound transport this use case needs.
+//
+// The message sent is header and then raw: the fields this server puts above
+// a message, as whole lines, and the message as it arrived. They are handed
+// over apart so that nothing has to join them: joined, they are a second
+// copy of the message, held for as long as the relay takes to answer.
 type Relay interface {
-	Send(ctx context.Context, from string, to []string, raw []byte) ([]Outcome, error)
+	Send(ctx context.Context, from string, to []string, header string, raw []byte) ([]Outcome, error)
 }
 
 // Config is the forwarding use case's static configuration.
@@ -372,9 +377,8 @@ func (uc *UseCase) Deliver(ctx context.Context, routes []Route, raw []byte, env 
 		return nil
 	}
 
-	// The relay's copy: the trace headers, then the message. It is built
-	// only here, past the return above, because it is a second copy of the
-	// whole message and a delivery with nothing to relay has no use for it.
+	// What the relay is sent above the message: the trace headers. The
+	// message itself goes as it is, not as a copy with these in front.
 	var prefix strings.Builder
 	prefix.WriteString(receivedHeader(uc.cfg.Hostname, env, routes, uc.now()))
 	if env.AuthResultsHeader != "" {
@@ -383,10 +387,7 @@ func (uc *UseCase) Deliver(ctx context.Context, routes []Route, raw []byte, env 
 	if env.Action == verify.ActionQuarantine {
 		prefix.WriteString(hookpayload.QuarantineHeader)
 	}
-
-	msg := make([]byte, 0, prefix.Len()+len(raw))
-	msg = append(msg, prefix.String()...)
-	msg = append(msg, raw...)
+	header := prefix.String()
 
 	// RFC 5321 §4.5.5: a null reverse-path marks a message that must never
 	// itself generate a bounce — a delivery-status notification, most often.
@@ -399,7 +400,7 @@ func (uc *UseCase) Deliver(ctx context.Context, routes []Route, raw []byte, env 
 		from = ""
 	}
 
-	outcomes, err := uc.relay.Send(ctx, from, dests, msg)
+	outcomes, err := uc.relay.Send(ctx, from, dests, header, raw)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrRelayTemporary, err)
 	}
@@ -431,7 +432,7 @@ func (uc *UseCase) Deliver(ctx context.Context, routes []Route, raw []byte, env 
 	uc.log.Info("message forwarded",
 		slog.String("address_ids", strings.Join(addressIDs, ",")),
 		slog.Int("destinations", len(dests)),
-		slog.Int("bytes", len(msg)),
+		slog.Int("bytes", len(header)+len(raw)),
 		slog.String("action", string(env.Action)),
 	)
 	return nil

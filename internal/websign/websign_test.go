@@ -117,3 +117,34 @@ func TestNewSigner_RejectsABadSeed(t *testing.T) {
 		assert.Error(t, err, "seed %q", seed)
 	}
 }
+
+// A Body is signed where it was written, and what a receiver gets must not
+// depend on which way the server signed: the header is the one Sign gives
+// for the same bytes at the same time, and the body has no timestamp in it.
+func TestSignBody_IsSignOfTheSameBytes(t *testing.T) {
+	s := newTestSigner(t)
+	now := time.Unix(1_800_000_000, 0)
+
+	for name, parts := range map[string][]string{
+		"nothing":                {},
+		"one write":              {"ciphertext bytes"},
+		"several":                {"Authentication-Results: mx.test; spf=pass\r\n", "Subject: hi\r\n\r\n", "body\r\n"},
+		"more than was reserved": {string(make([]byte, 4096)), "and the rest"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := websign.NewBody(now, 16)
+			want := ""
+			for _, part := range parts {
+				n, err := body.Write([]byte(part))
+				require.NoError(t, err)
+				require.Equal(t, len(part), n)
+				want += part
+			}
+
+			assert.Equal(t, want, string(body.Bytes()))
+			header := s.SignBody(body)
+			assert.Equal(t, s.Sign(now, []byte(want)), header)
+			assert.NoError(t, websign.Verify(header, body.Bytes(), s.PublicKeyBase64(), now, 5*time.Minute))
+		})
+	}
+}

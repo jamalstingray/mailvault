@@ -76,7 +76,7 @@ func (tr *transports) recover(sink string) {
 	delete(tr.failing, sink)
 }
 
-func (tr *transports) Send(_ context.Context, _ string, to []string, _ []byte) ([]forward.Outcome, error) {
+func (tr *transports) Send(_ context.Context, _ string, to []string, _ string, _ []byte) ([]forward.Outcome, error) {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	tr.relayed = append(tr.relayed, append([]string(nil), to...))

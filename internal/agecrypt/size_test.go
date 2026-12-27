@@ -21,7 +21,7 @@ func TestCiphertextSize_IsEnoughAndNotMuchMore(t *testing.T) {
 		ct, err := Encrypt(make([]byte, n), recipient)
 		require.NoError(t, err)
 
-		room := ciphertextSize(n)
+		room := CiphertextSize(n)
 		assert.LessOrEqual(t, len(ct), room, "a plaintext of %d bytes", n)
 		assert.Less(t, room-len(ct), 128, "a plaintext of %d bytes", n)
 		// The allocator may round the room up. A buffer that had to grow

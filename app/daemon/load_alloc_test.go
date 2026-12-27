@@ -25,16 +25,17 @@ func TestAMessageIsAllocatedWithinItsBudget(t *testing.T) {
 		size     = 1 << 20
 		messages = 8
 	)
-	// Measured: 2.1, 4.3 and 8.4. The relay's two are the message as it was
-	// read and the copy with this server's fields above it; an endpoint has
-	// its payload, the ciphertext and the bytes that are signed besides the
-	// first; an inbox builds the JSON form, which quotes the message.
+	// Measured: 1.1, 2.3 and between 7 and 9. A relayed message is allocated
+	// once, to be read. An endpoint has that and the body it is posted,
+	// which is written once where it is both encrypted and signed. An inbox
+	// builds the JSON form, which quotes the message and varies with how
+	// the collector falls.
 	budgets := []struct {
 		route string
 		times float64
 	}{
-		{"relay", 2.5},
-		{"webhook", 4.75},
+		{"relay", 1.5},
+		{"webhook", 2.75},
 		{"inbox", 9.5},
 	}
 

@@ -106,7 +106,7 @@ var raw = []byte("Subject: t\r\n\r\nhello\r\n")
 func TestSend_HappyPathRelaysEnvelopeAndBytes(t *testing.T) {
 	b := &recordingBackend{}
 	c := newClient(t, startServer(t, b), TLSOff, "", "")
-	out, err := c.Send(context.Background(), "bounce@mx.test", []string{"a@dest.test", "b@dest.test"}, raw)
+	out, err := c.Send(context.Background(), "bounce@mx.test", []string{"a@dest.test", "b@dest.test"}, "", raw)
 	require.NoError(t, err)
 	require.Len(t, out, 2)
 	assert.NoError(t, out[0].Err)
@@ -121,7 +121,7 @@ func TestSend_PerRecipientRejectionIsRecordedAndOthersProceed(t *testing.T) {
 		"bad@dest.test": {Code: 550, EnhancedCode: gosmtp.EnhancedCode{5, 1, 1}, Message: "no such user"},
 	}}
 	c := newClient(t, startServer(t, b), TLSOff, "", "")
-	out, err := c.Send(context.Background(), "bounce@mx.test", []string{"bad@dest.test", "ok@dest.test"}, raw)
+	out, err := c.Send(context.Background(), "bounce@mx.test", []string{"bad@dest.test", "ok@dest.test"}, "", raw)
 	require.NoError(t, err)
 	var re *forward.RelayError
 	require.ErrorAs(t, out[0].Err, &re)
@@ -136,7 +136,7 @@ func TestSend_4xxRecipientIsTemporary(t *testing.T) {
 		"slow@dest.test": {Code: 451, EnhancedCode: gosmtp.EnhancedCode{4, 7, 1}, Message: "greylisted"},
 	}}
 	c := newClient(t, startServer(t, b), TLSOff, "", "")
-	out, err := c.Send(context.Background(), "bounce@mx.test", []string{"slow@dest.test"}, raw)
+	out, err := c.Send(context.Background(), "bounce@mx.test", []string{"slow@dest.test"}, "", raw)
 	require.NoError(t, err)
 	var re *forward.RelayError
 	require.ErrorAs(t, out[0].Err, &re)
@@ -148,7 +148,7 @@ func TestSend_AllRecipientsRejectedSkipsData(t *testing.T) {
 		"x@dest.test": {Code: 550, Message: "no"},
 	}}
 	c := newClient(t, startServer(t, b), TLSOff, "", "")
-	out, err := c.Send(context.Background(), "bounce@mx.test", []string{"x@dest.test"}, raw)
+	out, err := c.Send(context.Background(), "bounce@mx.test", []string{"x@dest.test"}, "", raw)
 	require.NoError(t, err)
 	assert.Error(t, out[0].Err)
 	assert.False(t, b.dataCalled)
@@ -157,7 +157,7 @@ func TestSend_AllRecipientsRejectedSkipsData(t *testing.T) {
 func TestSend_DataRejectionAppliesToEveryAcceptedRecipient(t *testing.T) {
 	b := &recordingBackend{rejectData: &gosmtp.SMTPError{Code: 552, Message: "too big"}}
 	c := newClient(t, startServer(t, b), TLSOff, "", "")
-	out, err := c.Send(context.Background(), "bounce@mx.test", []string{"a@dest.test", "b@dest.test"}, raw)
+	out, err := c.Send(context.Background(), "bounce@mx.test", []string{"a@dest.test", "b@dest.test"}, "", raw)
 	require.NoError(t, err)
 	for _, o := range out {
 		var re *forward.RelayError
@@ -170,7 +170,7 @@ func TestSend_DataRejectionAppliesToEveryAcceptedRecipient(t *testing.T) {
 func TestSend_StartTLSNotAdvertisedFailsClosed(t *testing.T) {
 	b := &recordingBackend{}
 	c := newClient(t, startServer(t, b), TLSStartTLS, "", "")
-	_, err := c.Send(context.Background(), "bounce@mx.test", []string{"a@dest.test"}, raw)
+	_, err := c.Send(context.Background(), "bounce@mx.test", []string{"a@dest.test"}, "", raw)
 	require.Error(t, err)
 	assert.Empty(t, b.rcpts, "no RCPT may be sent over plaintext when STARTTLS was required")
 }
@@ -178,7 +178,7 @@ func TestSend_StartTLSNotAdvertisedFailsClosed(t *testing.T) {
 func TestSend_AuthPlainIsSentWhenConfigured(t *testing.T) {
 	b := &recordingBackend{allowAuth: true}
 	c := newClient(t, startServer(t, b), TLSOff, "relayuser", "secret")
-	_, err := c.Send(context.Background(), "bounce@mx.test", []string{"a@dest.test"}, raw)
+	_, err := c.Send(context.Background(), "bounce@mx.test", []string{"a@dest.test"}, "", raw)
 	require.NoError(t, err)
 	assert.Equal(t, "relayuser", b.authed)
 }
@@ -189,7 +189,7 @@ func TestSend_ConnectionRefusedIsAnError(t *testing.T) {
 	addr := ln.Addr().String()
 	require.NoError(t, ln.Close())
 	c := newClient(t, addr, TLSOff, "", "")
-	_, err = c.Send(context.Background(), "bounce@mx.test", []string{"a@dest.test"}, raw)
+	_, err = c.Send(context.Background(), "bounce@mx.test", []string{"a@dest.test"}, "", raw)
 	assert.Error(t, err)
 }
 
@@ -212,7 +212,7 @@ func TestSend_CancelledContextAborts(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err = c.Send(ctx, "bounce@mx.test", []string{"a@dest.test"}, raw)
+	_, err = c.Send(ctx, "bounce@mx.test", []string{"a@dest.test"}, "", raw)
 	require.Error(t, err)
 	assert.Less(t, time.Since(start), 3*time.Second)
 	// The error must name the deadline, not whatever the closed socket
@@ -248,7 +248,7 @@ func TestSend_DotStuffedBodyRoundTripsByteIdentical(t *testing.T) {
 
 	b := &recordingBackend{}
 	c := newClient(t, startServer(t, b), TLSOff, "", "")
-	out, err := c.Send(context.Background(), "bounce@mx.test", []string{"a@dest.test"}, body)
+	out, err := c.Send(context.Background(), "bounce@mx.test", []string{"a@dest.test"}, "", body)
 	require.NoError(t, err)
 	require.Len(t, out, 1)
 	assert.NoError(t, out[0].Err)
@@ -278,7 +278,7 @@ func TestSend_BareLFAndMissingFinalCRLFAreNormalised(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			b := &recordingBackend{}
 			c := newClient(t, startServer(t, b), TLSOff, "", "")
-			_, err := c.Send(context.Background(), "bounce@mx.test", []string{"a@dest.test"}, []byte(tc.body))
+			_, err := c.Send(context.Background(), "bounce@mx.test", []string{"a@dest.test"}, "", []byte(tc.body))
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, string(b.data))
 		})
@@ -305,11 +305,38 @@ func TestNew_ValidatesConfig(t *testing.T) {
 func TestSend_NullSenderIsRelayedAsNullReversePath(t *testing.T) {
 	b := &recordingBackend{}
 	c := newClient(t, startServer(t, b), TLSOff, "", "")
-	out, err := c.Send(context.Background(), "", []string{"a@dest.test"}, raw)
+	out, err := c.Send(context.Background(), "", []string{"a@dest.test"}, "", raw)
 	require.NoError(t, err)
 	require.Len(t, out, 1)
 	assert.NoError(t, out[0].Err)
 	assert.Equal(t, "", b.from, "MAIL FROM:<> must arrive as an empty reverse-path")
 	assert.Equal(t, []string{"a@dest.test"}, b.rcpts)
 	assert.Equal(t, raw, b.data)
+}
+
+// The message a relay gets is the header and then the message, as if they
+// had been joined first: every byte, in order, with a line that begins with
+// a dot arriving as it was sent, wherever it falls.
+func TestSend_TheHeaderAndTheMessageArriveAsOneMessage(t *testing.T) {
+	const header = "Received: from a by b; Fri, 04 Sep 2026 12:00:00 +0000\r\n" +
+		"Authentication-Results: mx.test; spf=pass\r\n"
+
+	for name, message := range map[string]string{
+		"an ordinary message":              "Subject: t\r\n\r\nhello\r\n",
+		"a message that begins with a dot": ".hidden: x\r\nSubject: t\r\n\r\n.\r\n..\r\nend\r\n",
+		"a message with no header":         "\r\njust a body\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &recordingBackend{}
+			c := newClient(t, startServer(t, b), TLSOff, "", "")
+
+			out, err := c.Send(context.Background(), "bounce@mx.test", []string{"a@dest.test"}, header, []byte(message))
+			require.NoError(t, err)
+			require.NoError(t, out[0].Err)
+
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			assert.Equal(t, header+message, string(b.data))
+		})
+	}
 }

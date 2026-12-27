@@ -240,7 +240,7 @@ func (zeroSinkRepo) ResolveRecipient(_ context.Context, domain, localPart string
 // must never reach it at all.
 type norelay struct{ calls int }
 
-func (r *norelay) Send(context.Context, string, []string, []byte) ([]forward.Outcome, error) {
+func (r *norelay) Send(context.Context, string, []string, string, []byte) ([]forward.Outcome, error) {
 	r.calls++
 	return nil, nil
 }

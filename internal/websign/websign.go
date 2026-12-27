@@ -14,6 +14,7 @@
 package websign
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
@@ -86,8 +87,52 @@ func signedBytes(unix int64, body []byte) []byte {
 // private key.
 func (s *Signer) Sign(ts time.Time, body []byte) string {
 	unix := ts.Unix()
-	sig := ed25519.Sign(s.priv, signedBytes(unix, body))
+	return s.header(unix, signedBytes(unix, body))
+}
+
+// header signs preimage and puts the signature in the header's form.
+func (s *Signer) header(unix int64, preimage []byte) string {
+	sig := ed25519.Sign(s.priv, preimage)
 	return fmt.Sprintf("t=%d,k=%s,v1=%s", unix, s.keyID, base64.StdEncoding.EncodeToString(sig))
+}
+
+// Body is a body to post, written where it can be signed without being
+// copied.
+//
+// What is signed is the timestamp, a ".", then the body, and Ed25519 signs
+// one piece of memory. Sign makes that piece from a body it is handed, which
+// is a second copy of it: nothing for a challenge, and 25 MiB for a message
+// of the largest size. A Body starts with the timestamp and has the body
+// written after it, so the two are one piece from the start.
+type Body struct {
+	unix   int64
+	prefix int
+	buf    bytes.Buffer
+}
+
+// NewBody starts a body that will be signed as posted at ts. size is how
+// long the body is expected to be: the room is set aside at once, and a
+// longer body is taken all the same.
+func NewBody(ts time.Time, size int) *Body {
+	b := &Body{unix: ts.Unix()}
+	prefix := strconv.FormatInt(b.unix, 10) + "."
+	b.prefix = len(prefix)
+	b.buf.Grow(len(prefix) + size)
+	b.buf.WriteString(prefix)
+	return b
+}
+
+// Write adds p to the end of the body. It never fails.
+func (b *Body) Write(p []byte) (int, error) { return b.buf.Write(p) }
+
+// Bytes is the body as written so far, which is what to post. It is valid
+// until the next Write.
+func (b *Body) Bytes() []byte { return b.buf.Bytes()[b.prefix:] }
+
+// SignBody returns the X-MailVault-Signature header value for b: the one
+// Sign returns for b.Bytes() at the time b was started with.
+func (s *Signer) SignBody(b *Body) string {
+	return s.header(b.unix, b.buf.Bytes())
 }
 
 // Verify checks a header against body and a base64 Ed25519 public key. It is

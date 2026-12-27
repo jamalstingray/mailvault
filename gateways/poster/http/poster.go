@@ -114,7 +114,7 @@ func (p *Poster) postOne(ctx context.Context, t forward.PostTarget, raw []byte, 
 	}
 
 	deliveryID := hookpayload.NewDeliveryID()
-	body, contentType, buildErr := hookpayload.Build(t.Endpoint.Format, hookpayload.Input{
+	parts, contentType, buildErr := hookpayload.Parts(t.Endpoint.Format, hookpayload.Input{
 		DeliveryID:        deliveryID,
 		Recipient:         t.Recipient,
 		ViaCatchAll:       t.ViaCatchAll,
@@ -133,24 +133,50 @@ func (p *Poster) postOne(ctx context.Context, t forward.PostTarget, raw []byte, 
 		return err
 	}
 
-	encryption := "none"
-	if t.Endpoint.Encrypt {
-		ct, encErr := agecrypt.Encrypt(body, t.Endpoint.AgeRecipient)
-		if encErr != nil {
-			err = &forward.PostError{Permanent: true, Reason: "payload could not be encrypted"}
-			return err
-		}
-		body, contentType, encryption = ct, "application/octet-stream", "age"
+	// Permanent on purpose: the sender gets a bounce it can see, rather
+	// than days of silent 451s for a message that will never fit.
+	tooLarge := &forward.PostError{Permanent: true, Reason: "payload exceeds the configured maximum"}
+	plain := 0
+	for _, part := range parts {
+		plain += len(part)
 	}
-
-	if int64(len(body)) > p.cfg.MaxBytes {
-		// Permanent on purpose: the sender gets a bounce it can see, rather
-		// than days of silent 451s for a message that will never fit.
-		err = &forward.PostError{Permanent: true, Reason: "payload exceeds the configured maximum"}
+	// Checked here on the plaintext, before there is room set aside for a
+	// body that will not be posted, and below on the body itself, which
+	// encryption makes a little longer.
+	if int64(plain) > p.cfg.MaxBytes {
+		err = tooLarge
 		return err
 	}
 
-	req, reqErr := stdhttp.NewRequestWithContext(ctx, stdhttp.MethodPost, t.Endpoint.URL, bytes.NewReader(body))
+	// The body is written once, into the one piece of memory it is signed
+	// in and posted from. For a `raw` endpoint that is the only copy of the
+	// message this makes: the plaintext is never joined, it goes into the
+	// encryption part by part, and what comes out lands after the timestamp
+	// it is signed with. A message of the largest size is held by every
+	// connection that carries one, for as long as the endpoint takes to
+	// answer, so each copy not made here is one fewer for all of that time.
+	encryption := "none"
+	var body *websign.Body
+	if t.Endpoint.Encrypt {
+		body = websign.NewBody(p.now(), agecrypt.CiphertextSize(plain))
+		if encErr := agecrypt.EncryptTo(body, t.Endpoint.AgeRecipient, parts...); encErr != nil {
+			err = &forward.PostError{Permanent: true, Reason: "payload could not be encrypted"}
+			return err
+		}
+		contentType, encryption = "application/octet-stream", "age"
+	} else {
+		body = websign.NewBody(p.now(), plain)
+		for _, part := range parts {
+			_, _ = body.Write(part)
+		}
+	}
+
+	if int64(len(body.Bytes())) > p.cfg.MaxBytes {
+		err = tooLarge
+		return err
+	}
+
+	req, reqErr := stdhttp.NewRequestWithContext(ctx, stdhttp.MethodPost, t.Endpoint.URL, bytes.NewReader(body.Bytes()))
 	if reqErr != nil {
 		err = &forward.PostError{Permanent: true, Reason: "endpoint url is not usable"}
 		return err
@@ -161,7 +187,7 @@ func (p *Poster) postOne(ctx context.Context, t forward.PostTarget, raw []byte, 
 	req.Header.Set("X-MailVault-Encryption", encryption)
 	req.Header.Set("X-MailVault-Delivery", deliveryID)
 	req.Header.Set("X-MailVault-Idempotency-Key", hookpayload.IdempotencyKey(t.Recipient, raw))
-	req.Header.Set("X-MailVault-Signature", p.cfg.Signer.Sign(p.now(), body))
+	req.Header.Set("X-MailVault-Signature", p.cfg.Signer.SignBody(body))
 
 	resp, doErr := p.cfg.Guard.Client().Do(req)
 	if doErr != nil {

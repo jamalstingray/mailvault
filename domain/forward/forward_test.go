@@ -48,12 +48,13 @@ type fakeRelay struct {
 	onSend func()
 }
 
-func (f *fakeRelay) Send(_ context.Context, from string, to []string, raw []byte) ([]Outcome, error) {
+func (f *fakeRelay) Send(_ context.Context, from string, to []string, header string, raw []byte) ([]Outcome, error) {
 	f.calls++
 	if f.onSend != nil {
 		f.onSend()
 	}
-	f.sends = append(f.sends, sent{from, append([]string(nil), to...), append([]byte(nil), raw...)})
+	// What a relay is sent is one message: the two as they go on the wire.
+	f.sends = append(f.sends, sent{from, append([]string(nil), to...), append([]byte(header), raw...)})
 	if f.err != nil {
 		return nil, f.err
 	}

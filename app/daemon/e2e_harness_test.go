@@ -125,14 +125,15 @@ type fakeRelay struct {
 
 var _ forward.Relay = (*fakeRelay)(nil)
 
-func (f *fakeRelay) Send(_ context.Context, from string, to []string, raw []byte) ([]forward.Outcome, error) {
+func (f *fakeRelay) Send(_ context.Context, from string, to []string, header string, raw []byte) ([]forward.Outcome, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	f.sends = append(f.sends, relayedMessage{
 		from: from,
 		to:   append([]string(nil), to...),
-		raw:  append([]byte(nil), raw...),
+		// One message, as it goes on the wire.
+		raw: append([]byte(header), raw...),
 	})
 
 	if f.outcomes != nil {
