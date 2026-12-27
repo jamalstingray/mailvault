@@ -98,10 +98,9 @@ never runs migrations.
 
 ## Roles
 
-`ROLE` selects which halves of the daemon one process runs
-([`app/daemon/config.go`](../app/daemon/config.go)). It defaults to `all`, the single-process behaviour
-that predates this split, so an existing deployment that sets nothing keeps
-both halves.
+`ROLE` selects which halves of the daemon one process runs. It defaults to
+`all`, the single-process behaviour that predates this split, so an existing
+deployment that sets nothing keeps both halves.
 
 | Role   | HTTP listener | SMTP listener | Database pool | Migrations | Recipient resolver |
 | ------ | ------------- | -------------- | -------------- | ----------- | ------------------- |

@@ -13,6 +13,11 @@ send it a message and watch the message arrive without touching public DNS:
 You need Docker with Compose, Go, and `curl`. Run every command from the
 repository root.
 
+From the release archives instead of the source, unpack both into one
+directory and run the commands there. Skip `make build`, which needs Go and
+the source, and use `./mailvaultd` and `./mailvault` wherever a command says
+`./build/mailvaultd` and `./build/mailvault`.
+
 ## 1. Start the containers and the server
 
 ```bash

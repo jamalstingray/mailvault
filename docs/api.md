@@ -237,7 +237,7 @@ Give `New` an `https` URL. It refuses plain `http` to any host but this
 machine, because the API key goes out with every request;
 `mailvault.WithInsecureHTTP()` lifts that for a connection something else
 already protects. The package documentation has runnable examples
-([`example_test.go`](../pkg/mailvault/example_test.go)) and every method.
+(`example_test.go`, beside the package's source) and every method.
 
 | Client | Paths it calls | With this server |
 |---|---|---|

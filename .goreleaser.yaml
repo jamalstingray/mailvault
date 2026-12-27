@@ -37,27 +37,33 @@ builds:
 
 # The server and the CLI are separate downloads: whoever manages addresses
 # from a laptop has no use for the daemon.
+#
+# Both carry the same documents, and all of them: the README is a front
+# page, the guides lean on one another, and a link from any of them has to
+# lead to a file that is in the archive it was unpacked from. A test
+# (app/daemon/docs_test.go) follows every such link through each list below,
+# so a file a document starts linking to has to be added to both.
 archives:
   - id: mailvaultd
     ids: [mailvaultd]
     formats: [tar.gz]
     name_template: "mailvaultd_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    files:
+    files: &documents
       - LICENSE
       - README.md
+      - CHANGELOG.md
+      - CONTRIBUTING.md
+      - SECURITY.md
       - .env.example
       - docs/*.md
+      - examples/local/*
+      - examples/local/dns/*
 
   - id: mailvault
     ids: [mailvault]
     formats: [tar.gz]
     name_template: "mailvault_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    files:
-      - LICENSE
-      - README.md
-      # The README is a front page: the CLI's own guide is docs/cli.md, and
-      # it leans on the others.
-      - docs/*.md
+    files: *documents
 
 checksum:
   name_template: checksums.txt
