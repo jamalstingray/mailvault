@@ -37,14 +37,15 @@ outage cannot turn into a wrong rejection.
 | Outcome | SMTP reply | What happens to the message |
 | ------- | ---------- | --------------------------- |
 | accept | `250` | Delivered. |
-| quarantine | `250` | Delivered, and tagged. A forwarded copy carries `X-MailVault-Action: quarantine`; an endpoint or inbox payload carries `"action": "quarantine"` in its `authentication` block. |
+| quarantine | `250` | Delivered, and tagged. A forwarded copy and a `raw` endpoint payload carry the header field `X-MailVault-Action: quarantine`; a `json` endpoint payload and an inbox message carry `"action": "quarantine"` in their `authentication` block. |
 | reject | `550 5.7.1 Message rejected` | Not delivered. |
 | tempfail | `451 4.3.0 Temporary failure, try again later` | Not delivered; the sending server retries. |
 
 There is no quarantine folder. A quarantined message reaches its destination
 like any other, with the tag on it, so that a wrong call costs a label and
 not a lost message. What to do with the tag is the reader's choice: a mail
-filter on the header, or a check of `authentication.action` in a receiver
+filter on the header, or a check in a receiver of `authentication.action` or,
+for the `raw` format, of the same header field
 (see [webhooks.md](webhooks.md#2-what-arrives)).
 
 The rejection text is fixed. It never says which check failed, because that

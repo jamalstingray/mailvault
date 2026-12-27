@@ -207,8 +207,9 @@ func (s *session) Data(r io.Reader) error {
 	action := verify.ActionAccept
 	var header string
 	// auth is the same verdict as header, in the structured form an endpoint
-	// payload carries. A `raw` endpoint gets the header prepended and never
-	// reads this; a `json` endpoint has only this. Left at its zero value
+	// payload carries. A `raw` endpoint gets the header prepended and takes
+	// from this only whether the message was quarantined; a `json` endpoint
+	// has only this. Left at its zero value
 	// when no verifier ran, which is the honest report of "nothing was
 	// checked" — the same thing an absent header says.
 	var auth hookpayload.Authentication

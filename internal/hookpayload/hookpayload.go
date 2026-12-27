@@ -1,8 +1,9 @@
 // Package hookpayload turns a received message into the body MailVault posts
 // to an endpoint, in one of two formats.
 //
-// raw preserves the message byte for byte so a receiver can re-verify the
-// sender's DKIM signature itself. json is the parsed form most receivers
+// raw preserves the message byte for byte, under the header fields this
+// server adds, so a receiver can re-verify the sender's DKIM signature
+// itself. json is the parsed form most receivers
 // actually want. Both are built here, in plaintext, and handed straight to
 // the encrypter — nothing in this package writes to disk, logs, or retains
 // anything between calls.
@@ -22,6 +23,17 @@ const (
 	FormatRaw  = "raw"
 	FormatJSON = "json"
 )
+
+// ActionQuarantine is Authentication.Action for a message the verification
+// pipeline accepted and marked: delivered like any other, with the mark on
+// it for the receiver to act on.
+const ActionQuarantine = "quarantine"
+
+// QuarantineHeader is the header field that carries that mark wherever the
+// message travels as RFC 822 bytes: on the copy relayed to a mailbox, and
+// at the top of a raw payload. A json payload says the same in
+// authentication.action.
+const QuarantineHeader = "X-MailVault-Action: " + ActionQuarantine + "\r\n"
 
 // SPF, DKIM and DMARC results, flattened from domain/verify for the wire.
 type (
@@ -55,7 +67,9 @@ type Input struct {
 	// AuthResultsHeader is MailVault's own Authentication-Results field,
 	// ending in CRLF, or "" when no verifier ran. Prepended for FormatRaw.
 	AuthResultsHeader string
-	Auth              Authentication
+	// Auth is the same verdict in fields. FormatJSON carries all of it;
+	// FormatRaw reads only whether the message was quarantined.
+	Auth Authentication
 
 	// Raw is the message exactly as received, before anything was prepended.
 	Raw []byte
@@ -129,8 +143,24 @@ type (
 func Build(format string, in Input) ([]byte, string, error) {
 	switch format {
 	case FormatRaw:
-		out := make([]byte, 0, len(in.AuthResultsHeader)+len(in.Raw))
+		// The message, under the header fields this server adds: its
+		// Authentication-Results, and the quarantine mark when the message
+		// has one. Without the mark a raw receiver could not tell a
+		// quarantined message from an accepted one: the pipeline's
+		// conclusion is not in Authentication-Results, which reports the
+		// checks and not what was made of them. It goes in the body, where
+		// it is signed and encrypted with the rest, and not in an HTTP
+		// header, which is neither.
+		quarantined := in.Auth.Action == ActionQuarantine
+		size := len(in.AuthResultsHeader) + len(in.Raw)
+		if quarantined {
+			size += len(QuarantineHeader)
+		}
+		out := make([]byte, 0, size)
 		out = append(out, in.AuthResultsHeader...)
+		if quarantined {
+			out = append(out, QuarantineHeader...)
+		}
 		out = append(out, in.Raw...)
 		return out, "message/rfc822", nil
 

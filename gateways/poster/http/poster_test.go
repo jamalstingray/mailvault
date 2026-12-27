@@ -158,6 +158,53 @@ func TestPost_UnencryptedModeSendsPlaintextWithTheRightHeaders(t *testing.T) {
 	assert.True(t, json.Valid(c.body))
 }
 
+// A message the pipeline quarantined is posted like any other, and the
+// receiver is told, in whichever format it asked for: json in
+// authentication.action, raw in a header field at the top of the message.
+// Never in an HTTP header, which is neither signed nor encrypted.
+func TestPost_TellsTheReceiverOfAQuarantineInEitherFormat(t *testing.T) {
+	post := func(t *testing.T, format, action string) *capture {
+		t.Helper()
+		c := &capture{}
+		srv := httptest.NewServer(c.handler(stdhttp.StatusOK))
+		t.Cleanup(srv.Close)
+		env := testEnvelope()
+		env.Auth.Action = action
+
+		p, _ := newPoster(t)
+		_, err := p.Post(context.Background(), []forward.PostTarget{{
+			Endpoint:  forward.Endpoint{ID: "ep-1", URL: srv.URL, Encrypt: false, Format: format},
+			Recipient: "hi@example.com",
+		}}, []byte(rawMessage), env)
+		require.NoError(t, err)
+		return c
+	}
+
+	t.Run("json", func(t *testing.T) {
+		c := post(t, hookpayload.FormatJSON, hookpayload.ActionQuarantine)
+
+		var got struct {
+			Authentication struct{ Action string }
+		}
+		require.NoError(t, json.Unmarshal(c.body, &got))
+		assert.Equal(t, "quarantine", got.Authentication.Action)
+		assert.Empty(t, c.headers.Get("X-MailVault-Action"))
+	})
+
+	t.Run("raw", func(t *testing.T) {
+		c := post(t, hookpayload.FormatRaw, hookpayload.ActionQuarantine)
+
+		assert.Equal(t, testEnvelope().AuthResultsHeader+"X-MailVault-Action: quarantine\r\n"+rawMessage, string(c.body))
+		assert.Empty(t, c.headers.Get("X-MailVault-Action"), "the mark is in the signed body, not beside it")
+	})
+
+	t.Run("raw, accepted", func(t *testing.T) {
+		c := post(t, hookpayload.FormatRaw, "accept")
+
+		assert.Equal(t, testEnvelope().AuthResultsHeader+rawMessage, string(c.body))
+	})
+}
+
 func TestPost_MapsStatusesToPermanentAndTemporary(t *testing.T) {
 	tests := []struct {
 		status    int

@@ -381,7 +381,7 @@ func (uc *UseCase) Deliver(ctx context.Context, routes []Route, raw []byte, env 
 		prefix.WriteString(env.AuthResultsHeader)
 	}
 	if env.Action == verify.ActionQuarantine {
-		prefix.WriteString("X-MailVault-Action: quarantine\r\n")
+		prefix.WriteString(hookpayload.QuarantineHeader)
 	}
 
 	msg := make([]byte, 0, prefix.Len()+len(raw))

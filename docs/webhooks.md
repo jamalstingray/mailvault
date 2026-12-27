@@ -126,14 +126,33 @@ code against them:
 
 ### Format `raw`
 
-The RFC822 bytes exactly as they arrived, with one `Authentication-Results`
-header field prepended and **nothing else**. No `Received:` line is added —
-we are not relaying to another MTA, and a `Received:` field recording a hop
-to an HTTP endpoint would be a lie in a header that exists to be trusted.
+The RFC822 bytes exactly as they arrived, under the header fields this
+server adds and **nothing else**:
 
-Prepending a header does not disturb the sender's DKIM signature, so you can
-independently re-verify DKIM over what you receive. That is the reason this
-format exists.
+```
+Authentication-Results: mx.example.com; spf=pass ...     always, when the message was checked
+X-MailVault-Action: quarantine                           only on a quarantined message
+<the message, byte for byte>
+```
+
+`X-MailVault-Action: quarantine` is how this format says what
+`authentication.action` says in `json`: the message was delivered and
+[marked](verification.md#2-the-four-outcomes), and what to do about that is
+yours to decide. It is there only for a quarantine. A message that was
+accepted has no such field from us, and one that was rejected is never
+posted. Ours is the field directly under our `Authentication-Results`, before
+the message begins. A field of that name anywhere further down came with the
+message, from its sender, and says nothing. It is part of the body, so it is
+covered by the signature and encrypted with the rest; it is never an HTTP
+header.
+
+No `Received:` line is added — we are not relaying to another MTA, and a
+`Received:` field recording a hop to an HTTP endpoint would be a lie in a
+header that exists to be trusted.
+
+Prepending header fields does not disturb the sender's DKIM signature, so
+you can independently re-verify DKIM over what you receive. That is the
+reason this format exists.
 
 ---
 
@@ -675,7 +694,7 @@ The anti-spam pipeline is the only thing in between. **Turn
 `VERIFY_REJECT_ON_POLICY` on wherever endpoints are used.** It is worth more
 than its name suggests: it gates both reject rules, so with it off, a
 published DMARC `p=reject` is only quarantined — and for endpoint delivery,
-quarantine means "posted anyway, with an action header". Configuring DNSBL
+quarantine means "posted anyway, marked as quarantined in the payload". Configuring DNSBL
 zones (`VERIFY_DNSBL_ZONES`) is the other lever.
 
 ---

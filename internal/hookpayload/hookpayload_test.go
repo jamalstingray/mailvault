@@ -77,6 +77,40 @@ func TestBuild_RawIsTheMessagePlusExactlyOneHeader(t *testing.T) {
 	assert.NotContains(t, string(body), "Received:")
 }
 
+// A quarantined message is delivered like any other, with a mark for the
+// receiver to act on. In the raw format that mark is a header field of its
+// own, the one a relayed copy carries, placed under Authentication-Results
+// and above the message. The message's own bytes are untouched, so the
+// sender's DKIM signature still verifies over them.
+func TestBuild_RawMarksAQuarantinedMessage(t *testing.T) {
+	in := testInput(simpleMessage)
+	in.Auth.Action = hookpayload.ActionQuarantine
+
+	body, ct, err := hookpayload.Build(hookpayload.FormatRaw, in)
+	require.NoError(t, err)
+	assert.Equal(t, "message/rfc822", ct)
+	assert.Equal(t, in.AuthResultsHeader+"X-MailVault-Action: quarantine\r\n"+simpleMessage, string(body))
+
+	// With no verifier's header to go under, the mark is the first line.
+	in.AuthResultsHeader = ""
+	body, _, err = hookpayload.Build(hookpayload.FormatRaw, in)
+	require.NoError(t, err)
+	assert.Equal(t, "X-MailVault-Action: quarantine\r\n"+simpleMessage, string(body))
+}
+
+// Only a quarantine is marked. Every other conclusion leaves the raw
+// payload as the message under its one header, as it has always been.
+func TestBuild_RawAddsNoMarkToAMessageThatWasNotQuarantined(t *testing.T) {
+	for _, action := range []string{"accept", "", "reject", "tempfail"} {
+		in := testInput(simpleMessage)
+		in.Auth.Action = action
+
+		body, _, err := hookpayload.Build(hookpayload.FormatRaw, in)
+		require.NoError(t, err)
+		assert.Equal(t, in.AuthResultsHeader+simpleMessage, string(body), "action %q", action)
+	}
+}
+
 func TestBuild_RawWithNoAuthHeaderIsByteIdentical(t *testing.T) {
 	in := testInput(simpleMessage)
 	in.AuthResultsHeader = ""
