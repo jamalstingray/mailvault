@@ -9,7 +9,7 @@ require (
 	github.com/emersion/go-msgauth v0.7.0
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
 	github.com/emersion/go-smtp v0.25.1
-	github.com/go-chi/chi/v5 v5.3.1
+	github.com/go-chi/chi/v5 v5.5.0
 	github.com/golang-migrate/migrate/v4 v4.19.1
 	github.com/guilhermebr/gox/logger v0.0.0-20260601202258-007f49b1a0ff
 	github.com/jackc/pgx/v5 v5.10.0

@@ -44,9 +44,24 @@ CI runs these same targets, so a change that passes them here passes there.
 | `make test-full` | Everything, with the race detector, against throwaway PostgreSQL 16 containers the tests start and remove themselves. Writes `coverage.out` and prints the total. | yes |
 | `make lint` | `golangci-lint run ./...` with `.golangci.yml`. | no |
 | `make modules` | `go mod verify`, and that `go.mod` and `go.sum` are what `go mod tidy` would write. | no |
-| `make vuln` | Builds both executables and scans them with `govulncheck`. Any finding fails. | no |
+| `make vuln` | Builds both executables, as `make build` does and as a release does, and scans all four with `govulncheck`. Any finding fails. | no |
 | `make vuln-source` | Scans the source, tests included. Findings are printed and do not fail; a scan that cannot run does. | no |
 | `make check` | All of the above. | yes |
+
+The three scans answer different questions, and can disagree about the same
+dependency:
+
+- **An executable from `make build`** has its symbol table. `govulncheck`
+  reports a vulnerability only when the function that has it was linked in,
+  so a finding is code that runs.
+- **An executable built as a release is** (`-s -w`) has none. `govulncheck`
+  then reports every known vulnerability of every module in the binary,
+  whether anything calls it or not. This is what anybody sees who scans a
+  downloaded release, so it is part of the gate: a dependency with a known
+  vulnerability is upgraded even when the first scan says the fault is out
+  of reach.
+- **The source scan** follows calls from the code, tests included, and so
+  also covers modules that only tests import and no executable carries.
 
 One test, while you work on it:
 
@@ -143,6 +158,12 @@ installed:
 ```bash
 make release-snapshot     # builds into dist/, publishes nothing
 ```
+
+It ends by scanning every executable it built, for every platform, with
+`govulncheck` (`make vuln-dist` does only that, on what is already in
+`dist/`). The release workflow runs the same target before it publishes
+anything, so a release is not drafted from executables that scan with
+findings.
 
 Both binaries say which build they are, `mailvault version` and
 `mailvaultd --version`, so check one from `dist/` before tagging.

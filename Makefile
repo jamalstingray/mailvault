@@ -1,4 +1,4 @@
-.PHONY: build test test-full lint modules vuln vuln-source check release-snapshot \
+.PHONY: build test test-full lint modules vuln vuln-source vuln-dist check release-snapshot \
 	print-golangci-lint-version print-goreleaser-version migration/create
 
 # The versions of the tools the targets below run. The CI workflow calls
@@ -49,11 +49,28 @@ $(GOVULNCHECK):
 	GOBIN=$(TOOLS) go install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 	mv $(TOOLS)/govulncheck $@
 
-# The gate: both executables that ship, scanned as built. A binary scan
-# reports only what was linked in, so a finding here is in production.
+# How .goreleaser.yaml builds the executables of a release: without the
+# symbol table. Keep the two in step.
+RELEASE_BUILD := CGO_ENABLED=0 go build -trimpath -ldflags '-s -w'
+
+# The gate: both executables that ship, scanned twice. Any finding fails.
+#
+# As `make build` builds them, govulncheck reads the symbol table and
+# reports a vulnerability only when the function that has it was linked in:
+# a finding there is code that runs.
+#
+# As a release builds them there is no symbol table, and govulncheck
+# reports every known vulnerability of every module in the binary, called
+# or not. That is the result anybody gets who scans a downloaded release,
+# so it has to be clean too: a module is upgraded even when the first scan
+# says its fault is out of reach.
 vuln: build $(GOVULNCHECK)
 	$(GOVULNCHECK) -mode=binary build/mailvaultd
 	$(GOVULNCHECK) -mode=binary build/mailvault
+	$(RELEASE_BUILD) -o build/release/mailvaultd ./cmd/mailvaultd
+	$(RELEASE_BUILD) -o build/release/mailvault ./cmd/mailvault
+	$(GOVULNCHECK) -mode=binary build/release/mailvaultd
+	$(GOVULNCHECK) -mode=binary build/release/mailvault
 
 # The source scan also covers what only the tests import, which no binary
 # carries. Its findings are reported and do not fail the target; anything
@@ -82,6 +99,17 @@ release-snapshot:
 	fi
 	goreleaser check
 	goreleaser release --snapshot --clean
+	$(MAKE) vuln-dist
+
+# Scans every executable goreleaser left in dist/, for every platform: the
+# files a release is made of, not a build like them.
+vuln-dist: $(GOVULNCHECK)
+	@found=$$(find dist -type f \( -name mailvaultd -o -name mailvault \) | sort); \
+	if [ -z "$$found" ]; then echo "vuln-dist: no executables in dist/; run make release-snapshot" >&2; exit 1; fi; \
+	for bin in $$found; do \
+		echo "govulncheck $$bin"; \
+		$(GOVULNCHECK) -mode=binary "$$bin" || exit $$?; \
+	done
 
 print-goreleaser-version:
 	@echo $(GORELEASER_VERSION)
