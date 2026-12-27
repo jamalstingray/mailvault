@@ -65,6 +65,11 @@ type Backend struct {
 	// reads it from at Mail. See Config.RequireTLS for what it refuses and
 	// why.
 	requireTLS bool
+
+	// maxMessageBytes mirrors Config.MaxMessageBytes, which go-smtp
+	// enforces. A session reads it only to bound the buffer it sets aside
+	// for a message whose size the sender declared.
+	maxMessageBytes int64
 }
 
 // NewSession is called by go-smtp once the client has greeted (EHLO/HELO).

@@ -75,8 +75,8 @@ type Config struct {
 	// admitted, not how long an admitted one may stay open — a peer that never
 	// sends a byte (or one permitted 60 sessions/minute that each live
 	// indefinitely) would otherwise accumulate unbounded concurrent
-	// connections, each holding a goroutine plus, during DATA, an
-	// io.ReadAll buffer of up to MaxMessageBytes. Its worst-case memory bound
+	// connections, each holding a goroutine plus, during DATA, a
+	// buffer of up to MaxMessageBytes. Its worst-case memory bound
 	// is MaxConcurrentConnections * MaxMessageBytes, if that many connections
 	// all reach DATA at once — that product is what to check against the
 	// smallest host this is deployed on before changing either value.

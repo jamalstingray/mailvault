@@ -213,12 +213,12 @@ type Config struct {
 	// The rspamd check reads the message where it is and adds no copy.
 	//
 	// Measured (BenchmarkSessions in this package, read in docs/running.md),
-	// a message of about the maximum size that is only relayed holds under
-	// four times its size while its connection is in DATA, about 90 MiB, and
-	// one that is posted to an encrypting endpoint about seven times, about
-	// 175 MiB. Ten connections come to about 0.9 GiB of relayed mail, which
-	// fits a small (2 GB) host with headroom for the OS, and to about
-	// 1.8 GiB with endpoints, which does not. Neither leaves room for
+	// a message of about the maximum size that is only relayed holds about
+	// two and a half times its size while its connection is in DATA, about
+	// 60 MiB, and one that is posted to an encrypting endpoint between six
+	// and seven times, about 160 MiB. Ten connections come to about 0.6 GiB
+	// of relayed mail, which fits a small (2 GB) host with headroom for the
+	// OS, and to about 1.6 GiB with endpoints, which does not. Neither leaves room for
 	// Postgres, if it is on the same host; budget that separately and lower
 	// this if need be. If SMTP_MAX_MESSAGE_BYTES changes, this is the number
 	// to reconsider with it: the bound is the product of the two.

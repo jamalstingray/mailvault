@@ -119,6 +119,11 @@ func SanitizeAuthResults(raw []byte, identity string) []byte {
 		out.Write(renameIfOwnAuthResults(field, identity))
 	}
 
+	// Nearly every message: no field claims this server's name, and the
+	// message is returned as it is instead of as a second copy of it.
+	if bytes.Equal(out.Bytes(), header) {
+		return raw
+	}
 	return append(out.Bytes(), rest...)
 }
 

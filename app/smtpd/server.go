@@ -75,6 +75,8 @@ func New(cfg Config, d Deliverer, log *slog.Logger) (*Server, error) {
 		opTimeout:      cfg.OpTimeout,
 		deliverTimeout: deliverTimeout,
 		requireTLS:     cfg.RequireTLS,
+
+		maxMessageBytes: cfg.MaxMessageBytes,
 	}
 
 	srv := smtp.NewServer(backend)

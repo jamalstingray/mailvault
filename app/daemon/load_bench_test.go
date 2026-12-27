@@ -65,6 +65,14 @@ import (
 // memory columns include them. They are written to cost the same for a small
 // message and a large one: the sender writes a message it built once, and
 // the far ends read into a fixed buffer.
+//
+// The sender declares the size of each message (SIZE on MAIL FROM), as the
+// servers that send large mail do. The server reads a message whose size it
+// was not told into a buffer that grows, which allocates about 1.2 times
+// the message more.
+//
+// TestAMessageIsAllocatedWithinItsBudget is the part of this that runs with
+// the tests: it fails when a message starts to be copied more often.
 func BenchmarkSessions(b *testing.B) {
 	sizes := []struct {
 		name  string
@@ -131,7 +139,7 @@ var loadRouteNames = []string{"relay", "webhook", "inbox", "all"}
 //     defence against one peer.
 //   - The far ends are on loopback and speak plain HTTP and SMTP, which the
 //     webhook screen and the relay refuse outside development.
-func loadSettings(b *testing.B, relayAddr, dnsAddr string) Config {
+func loadSettings(b testing.TB, relayAddr, dnsAddr string) Config {
 	b.Helper()
 
 	var cfg Config
@@ -159,7 +167,7 @@ func loadSettings(b *testing.B, relayAddr, dnsAddr string) Config {
 // startLoadTarget starts the SMTP half of a daemon and the far ends it
 // delivers to, each of which takes delay to answer, and returns the address
 // to send mail to.
-func startLoadTarget(b *testing.B, delay time.Duration) string {
+func startLoadTarget(b testing.TB, delay time.Duration) string {
 	b.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 
@@ -205,7 +213,7 @@ func startLoadTarget(b *testing.B, delay time.Duration) string {
 // loadRoutes is where each recipient of loadDomain delivers: the local part
 // names the destinations. The endpoint and the inbox encrypt, as the CLI
 // sets both up unless told otherwise.
-func loadRoutes(b *testing.B, hookURL string) staticRoutes {
+func loadRoutes(b testing.TB, hookURL string) staticRoutes {
 	b.Helper()
 	identity, err := age.GenerateX25519Identity()
 	if err != nil {
@@ -250,7 +258,7 @@ func (s discardingInbox) Deposit(context.Context, inbox.Deposit) (bool, error) {
 
 // startSmartHost starts an SMTP server that accepts every message, reads it
 // into a fixed buffer and keeps none of it, and returns its address.
-func startSmartHost(b *testing.B, delay time.Duration) string {
+func startSmartHost(b testing.TB, delay time.Duration) string {
 	b.Helper()
 	srv := smtp.NewServer(smartHost{delay: delay})
 	srv.Domain = "smarthost.bench.test"
@@ -284,7 +292,7 @@ func (h smartHost) Data(r io.Reader) error {
 // such name", and returns its address. Verification then finds a sender that
 // publishes nothing, which costs it every lookup it makes and none of the
 // network.
-func startEmptyDNS(b *testing.B) string {
+func startEmptyDNS(b testing.TB) string {
 	b.Helper()
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -456,7 +464,8 @@ func sendOnce(addr, rcpt string, message []byte) (code int, err error) {
 		want    int
 	}{
 		{"EHLO client.remote.test", 250},
-		{"MAIL FROM:<sender@remote.test>", 250},
+		// With the size, as a server that sends large mail does (RFC 1870).
+		{"MAIL FROM:<sender@remote.test> SIZE=" + strconv.Itoa(len(message)), 250},
 		{"RCPT TO:<" + rcpt + ">", 250},
 		{"DATA", 354},
 	}

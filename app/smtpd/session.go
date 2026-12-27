@@ -1,6 +1,7 @@
 package smtpd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -50,8 +51,13 @@ type session struct {
 	// reads it.
 	tlsActive bool
 
-	from  string
-	rcpts []resolved
+	from string
+	// declared is how large the sender said the message is (SIZE, RFC 1870),
+	// or zero when it did not say. It only sizes the buffer the message is
+	// read into: go-smtp has already refused a size over the limit, and the
+	// limit is enforced again on what actually arrives.
+	declared int64
+	rcpts    []resolved
 	// seenAddrIDs dedupes rcpts on forward.Route.AddressID, not on the
 	// recipient string. On a catch-all domain many distinct, unregistered
 	// local parts all resolve to the same AddressID, so string-based dedupe
@@ -75,7 +81,7 @@ type session struct {
 // of the transaction touches the network or the database: MAIL FROM is the
 // first command a transaction can be refused on, so it is the earliest point
 // Config.RequireTLS can actually be enforced.
-func (s *session) Mail(from string, _ *smtp.MailOptions) error {
+func (s *session) Mail(from string, opts *smtp.MailOptions) error {
 	if s.backend.requireTLS && !s.tlsActive {
 		// Debug, not Warn: an ordinary scanner or a misconfigured client
 		// hitting a TLS-required listener is the expected shape of most
@@ -93,6 +99,10 @@ func (s *session) Mail(from string, _ *smtp.MailOptions) error {
 	}
 
 	s.from = from
+	s.declared = 0
+	if opts != nil {
+		s.declared = opts.Size
+	}
 	return nil
 }
 
@@ -170,7 +180,7 @@ func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 // requires. The bytes are passed on unparsed: nothing about the message is
 // inspected, and nothing derived from it is logged.
 func (s *session) Data(r io.Reader) error {
-	raw, err := io.ReadAll(r)
+	raw, err := readMessage(r, s.declared, s.backend.maxMessageBytes)
 	if err != nil {
 		s.log.Error("reading message failed", slog.String("error", err.Error()))
 		// go-smtp signals size and reset failures with *smtp.SMTPError values
@@ -370,6 +380,7 @@ func (s *session) Data(r io.Reader) error {
 // the rate-limit token already spent, survives.
 func (s *session) Reset() {
 	s.from = ""
+	s.declared = 0
 	s.rcpts = nil
 	s.seenAddrIDs = nil
 }
@@ -605,4 +616,36 @@ func messageRejected() error {
 		EnhancedCode: smtp.EnhancedCode{5, 7, 1},
 		Message:      "Message rejected",
 	}
+}
+
+// unlimitedPrealloc is the most room readMessage sets aside on a sender's
+// word when the server has no message size limit to hold it to.
+const unlimitedPrealloc = 32 << 20
+
+// readMessage reads the whole of the message from r.
+//
+// A sender that declared the size has room for all of it set aside at once.
+// Reading into a buffer that grows as it fills allocates more than twice the
+// message on the way, and every buffer it outgrew is garbage the process
+// still holds while the message is delivered; a message of the largest size
+// is where that matters, and the senders of large mail declare it.
+//
+// The declaration is a hint and nothing more. A message longer than declared
+// is read to its end all the same, r is what refuses one over the limit, and
+// a sender that declares a large size and sends nothing holds no more than
+// one that sends it: at most limit for each connection, which is what
+// Config.MaxConcurrentConnections is sized against.
+func readMessage(r io.Reader, declared, limit int64) ([]byte, error) {
+	if declared <= 0 {
+		return io.ReadAll(r)
+	}
+	if limit <= 0 {
+		limit = unlimitedPrealloc
+	}
+	// bytes.MinRead more, because ReadFrom wants that much free before each
+	// read, the one that finds the end included.
+	var buf bytes.Buffer
+	buf.Grow(int(min(declared, limit)) + bytes.MinRead)
+	_, err := buf.ReadFrom(r)
+	return buf.Bytes(), err
 }

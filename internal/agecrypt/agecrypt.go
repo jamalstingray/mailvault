@@ -45,7 +45,10 @@ func Encrypt(plaintext []byte, recipient string) ([]byte, error) {
 		return nil, err
 	}
 
+	// All of the ciphertext's room at once. A buffer left to grow as it is
+	// written to allocates about three times the ciphertext on the way.
 	var buf bytes.Buffer
+	buf.Grow(ciphertextSize(len(plaintext)))
 	w, err := age.Encrypt(&buf, r)
 	if err != nil {
 		return nil, fmt.Errorf("agecrypt: opening writer: %w", err)
@@ -60,4 +63,23 @@ func Encrypt(plaintext []byte, recipient string) ([]byte, error) {
 		return nil, fmt.Errorf("agecrypt: closing writer: %w", err)
 	}
 	return buf.Bytes(), nil
+}
+
+const (
+	// headerRoom is more than the header of a file for one X25519
+	// recipient takes: the version line, the recipient stanza and the MAC
+	// line come to 200 bytes.
+	headerRoom = 256
+	// The payload: a 16-byte nonce, then the plaintext in chunks of 64 KiB,
+	// each sealed with a 16-byte tag. There is always a last chunk, which
+	// may be empty.
+	nonceSize = 16
+	chunkSize = 64 << 10
+	tagSize   = 16
+)
+
+// ciphertextSize is room enough for the encryption of n bytes to one
+// recipient. It is a few bytes over, never under.
+func ciphertextSize(n int) int {
+	return headerRoom + nonceSize + n + (n/chunkSize+1)*tagSize
 }

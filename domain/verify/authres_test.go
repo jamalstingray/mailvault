@@ -369,3 +369,24 @@ func mustParseHeader(t *testing.T, header string) (identity string, results []au
 	}
 	return identity, results
 }
+
+// A message this server has nothing to rename in is most of its mail, and a
+// message can be 25 MiB: it comes back as the bytes it was, not as a copy.
+func TestSanitizeAuthResults_AMessageWithNothingToRenameIsNotCopied(t *testing.T) {
+	for name, raw := range map[string][]byte{
+		"no such field":                  []byte("From: a@b.test\r\nSubject: hi\r\n\r\nbody\r\n"),
+		"another server's verdict":       []byte("Authentication-Results: other.example; spf=pass\r\nFrom: a@b.test\r\n\r\nbody\r\n"),
+		"a header and no body":           []byte("From: a@b.test\r\n"),
+		"this server's name in the body": []byte("From: a@b.test\r\n\r\nAuthentication-Results: mailvault; spf=pass\r\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := SanitizeAuthResults(raw, "mailvault")
+			if string(got) != string(raw) {
+				t.Fatalf("SanitizeAuthResults = %q, want it unchanged", got)
+			}
+			if &got[0] != &raw[0] {
+				t.Fatal("the message came back as a copy of itself")
+			}
+		})
+	}
+}
