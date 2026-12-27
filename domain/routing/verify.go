@@ -93,9 +93,10 @@ func isToken(s string) bool {
 //     vouches for both, and the holder keeps what it has;
 //   - published, and the holder's is gone: a contest. The claim waits as
 //     StatusPending and the answer is a *ContestedError naming when the
-//     contest can be settled. Verifying again from then on, with the two
-//     records as they were, makes this claim the holder and the other one
-//     StatusSuperseded.
+//     contest can be settled. Verifying again from then on, with the
+//     holder's record still gone, settles it: see settle for who the
+//     domain goes to. It is this claim unless an older one has its record
+//     published as well, in which case this one is refused as above.
 //
 // For the claim that holds the domain, the call only records whether its
 // record is still there. A missing record takes nothing away: people remove
@@ -198,15 +199,70 @@ func (uc *UseCase) verifyDomain(ctx context.Context, userID, id string) (Domain,
 		return Domain{}, &ContestedError{Until: until}
 	}
 
-	if err := uc.repo.SupersedeDomain(ctx, holder.ID, id, now); err != nil {
-		if errors.Is(err, ErrDomainTaken) {
-			return Domain{}, uc.refuseTaken(ctx, d)
-		}
+	// The window has run out. Whose the domain is now is decided by the
+	// one rule the recheck job also goes by, and it need not be this claim:
+	// an older one whose record is published too comes first.
+	winner, err := uc.settle(ctx, holder, recs, now)
+	if err != nil {
 		return Domain{}, err
 	}
-	uc.log.WarnContext(ctx, "domain changed hands: the contest ended with the holder's record still gone",
-		"domain_id", id, "superseded_domain_id", holder.ID)
+	if winner != id {
+		// Another claim took it, or it was settled while this request was
+		// under way. refuseTaken finds out which: if what was settled made
+		// this claim the holder, VerifyDomain answers with the domain.
+		return Domain{}, uc.refuseTaken(ctx, d)
+	}
 	return uc.repo.GetDomain(ctx, userID, id)
+}
+
+// settle ends a contest whose window has run out, on an answer asked for at
+// asked that did not hold the holder's record: recs. It is the one place
+// that decides who a contested domain goes to. A request to verify and the
+// recheck job both come here, so the two cannot come to differ.
+//
+// The window is the holder's time to answer and nothing else. It is not a
+// wait each claim has to serve, and whoever opened the contest has no
+// standing for having opened it. Once the window has passed with the
+// holder's record still gone, the domain goes to the claim DNS vouches for
+// now: the oldest claim on the name whose record is in recs. That may be a
+// claim made after the contest opened. Only someone who controls the
+// domain's DNS can put a record there, and the holder has had the whole
+// window to say the domain is still theirs.
+//
+// With no such claim the contest closes and the holder keeps the domain.
+//
+// settle returns the id of the claim it made the holder, or "" when it
+// moved nothing: the contest closed, or what holder was read as is no
+// longer how things stand, and somebody with a later answer has decided.
+func (uc *UseCase) settle(ctx context.Context, holder Domain, recs []string, asked time.Time) (winner string, err error) {
+	claimant, err := uc.repo.ClaimantWithRecord(ctx, holder.Name, publishedTokens(recs))
+	switch {
+	case errors.Is(err, ErrNotFound):
+		err := uc.repo.CloseContest(ctx, holder.ID, *holder.ContestedUntil)
+		switch {
+		case errors.Is(err, ErrOutdated):
+			return "", nil
+		case err != nil:
+			return "", err
+		}
+		uc.log.InfoContext(ctx, "domain contest closed: no claim's record is published, the holder keeps the domain",
+			"domain_id", holder.ID)
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+
+	err = uc.repo.SupersedeDomain(ctx, holder.ID, claimant.ID, asked)
+	switch {
+	case errors.Is(err, ErrDomainTaken):
+		// Settled first by someone else, or the holder's record came back.
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+	uc.log.WarnContext(ctx, "domain changed hands: the contest ended with the holder's record still gone",
+		"domain_id", claimant.ID, "superseded_domain_id", holder.ID)
+	return claimant.ID, nil
 }
 
 // takeFreeDomain verifies a claim on a domain nobody holds.

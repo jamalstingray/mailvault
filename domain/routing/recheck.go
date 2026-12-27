@@ -25,9 +25,8 @@ const recheckLookupTimeout = 10 * time.Second
 //
 // For a contest whose window has ended it settles it, so that the mail held
 // while it was open is not held for want of a request: the holder keeps the
-// domain if its record is back; otherwise the oldest waiting claim whose
-// record is published becomes the holder; and if there is none, the contest
-// closes and the holder keeps the domain.
+// domain if its record is back, and otherwise settle decides, as it does
+// for a request to verify.
 //
 // A claim whose lookup fails is left as it was and comes up again on the
 // next run. So is one the repository fails on: a run goes through the
@@ -94,34 +93,8 @@ func (uc *UseCase) recheck(ctx context.Context, holder Domain) error {
 		return nil
 	}
 
-	claimant, err := uc.repo.ClaimantWithRecord(ctx, holder.Name, publishedTokens(recs))
-	switch {
-	case errors.Is(err, ErrNotFound):
-		err := uc.repo.CloseContest(ctx, holder.ID, *holder.ContestedUntil)
-		switch {
-		case errors.Is(err, ErrOutdated):
-			return nil
-		case err != nil:
-			return err
-		}
-		uc.log.InfoContext(ctx, "domain contest closed: no claim's record is published, the holder keeps the domain",
-			"domain_id", holder.ID)
-		return nil
-	case err != nil:
-		return err
-	}
-
-	err = uc.repo.SupersedeDomain(ctx, holder.ID, claimant.ID, asked)
-	switch {
-	case errors.Is(err, ErrDomainTaken):
-		// A request settled it first, or the holder's record came back.
-		return nil
-	case err != nil:
-		return err
-	}
-	uc.log.WarnContext(ctx, "domain changed hands: the contest ended with the holder's record still gone",
-		"domain_id", claimant.ID, "superseded_domain_id", holder.ID)
-	return nil
+	_, err = uc.settle(ctx, holder, recs, asked)
+	return err
 }
 
 // RunRecheck calls RecheckDomains at once and then every every, until ctx is

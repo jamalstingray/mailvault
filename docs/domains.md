@@ -51,16 +51,23 @@ record. It changes nothing, in either direction.
 
 ## 3. A contest
 
-A domain changes hands only when all of this is true:
+A contest opens when both of these are true:
 
 1. another account has claimed the same name **and its record is published**,
    so DNS says the domain is theirs to use;
-2. the holder's record **is not** published;
-3. that stays so for the whole contest window: 72 hours, unless the operator
-   set `DOMAIN_CONTEST_WINDOW`.
+2. the holder's record **is not** published.
 
-The contest opens when the other account verifies with conditions 1 and 2
-true. From that moment until it is settled:
+It opens when the other account verifies and the server sees both. The
+domain changes hands only if the holder's record is still missing when the
+contest window ends: 72 hours, unless the operator set
+`DOMAIN_CONTEST_WINDOW`.
+
+**The window is the holder's time to answer, and that is all it is.** It
+gives the holder three days to notice and put the record back, and a change
+in DNS three days to reach every resolver. It is not a waiting period that
+each claim has to serve: see [who the domain goes to](#who-the-domain-goes-to).
+
+From the moment a contest opens until it is settled:
 
 | | |
 |---|---|
@@ -81,15 +88,42 @@ hand it over before the holder has had time to answer.
   This works at any time before the domain has actually changed hands, even
   after the window.
 - **The window passes and the holder's record is still missing.** The domain
-  passes to the other account: its claim becomes `verified` and the holder's
-  becomes `superseded`. The server does this by itself, about ten minutes
-  after the window ends at the latest; the other account does not have to
-  ask again.
+  passes to another account: its claim becomes `verified` and the holder's
+  becomes `superseded`. The server does this by itself, when its recheck
+  job next runs after the window ends; nobody has to ask again.
 - **The window passes and nobody's record is published.** The contest closes
   and the holder keeps the domain. Verifying again later would open a new
   contest, with a full window.
 
 Asking again during a contest does not move its end, in either direction.
+
+### Who the domain goes to
+
+When the window ends with the holder's record still missing, the domain goes
+to **the claim whose record is published at that moment**. If several
+accounts have theirs published, it goes to the one that claimed the name
+first.
+
+That need not be the account that opened the contest:
+
+- An account that opened a contest and then took its record down gets
+  nothing. Opening a contest earns no standing.
+- An account that claims the name and publishes its record while a contest
+  is already open joins that contest. It does not wait a window of its own,
+  and it does not restart the one that is running.
+
+This is deliberate. A record can only be published by whoever controls the
+domain's DNS, and that is the one thing the server can know about who a
+domain belongs to. The holder is protected by the window: it has had all of
+it to say the domain is still theirs, whichever account ends up asking. An
+account whose record is in the zone when the window ends is vouched for by
+DNS as much as one whose record was there three days earlier.
+
+The same rule is applied whether the contest is settled by the recheck job
+or by an account running `domain verify` after the window. An account that
+verifies then, with its record published, is given the domain unless an
+earlier claim has its record published too; in that case the earlier claim
+gets it and this one is answered `409 conflict`.
 
 If both records are published, the holder always keeps the domain. To take
 over a domain you bought, publish your record and make sure the previous
