@@ -231,6 +231,28 @@ func (r *RoutingRepository) DomainsToRecheck(ctx context.Context, checkedBefore,
 	return due, nil
 }
 
+const overdueContestsSQL = `
+SELECT count(*), min(contested_until)
+FROM domains
+WHERE verification_status = 'verified'
+  AND contested_until IS NOT NULL AND contested_until <= $1`
+
+// OverdueContests counts the contests still open past the end of their
+// window: see routing.Repository.
+func (r *RoutingRepository) OverdueContests(ctx context.Context, now time.Time) (int, time.Time, error) {
+	var (
+		n      int
+		oldest *time.Time
+	)
+	if err := r.pool.QueryRow(ctx, overdueContestsSQL, now).Scan(&n, &oldest); err != nil {
+		return 0, time.Time{}, fmt.Errorf("counting overdue contests: %w", err)
+	}
+	if oldest == nil {
+		return 0, time.Time{}, nil
+	}
+	return n, *oldest, nil
+}
+
 func boolRank(b bool) int {
 	if b {
 		return 1

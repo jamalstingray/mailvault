@@ -222,6 +222,10 @@ type Repository interface {
 	// contests nor a pile of claims whose lookups keep failing (which stay
 	// due) can keep the rest from being looked at.
 	DomainsToRecheck(ctx context.Context, checkedBefore, now time.Time, limit int) ([]Domain, error)
+	// OverdueContests counts the contests whose window had ended by now and
+	// that are still open, and returns when the first of them ended. With
+	// none, oldest is the zero time.
+	OverdueContests(ctx context.Context, now time.Time) (n int, oldest time.Time, err error)
 	// ClaimantWithRecord returns the oldest claim on name that does not
 	// hold it and whose verification token is one of tokens: ErrNotFound
 	// when there is none. It is asked by token, and not by listing the

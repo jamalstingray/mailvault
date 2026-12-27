@@ -116,6 +116,23 @@ func (m *memRepo) DomainsToRecheck(_ context.Context, checkedBefore, now time.Ti
 	return out, nil
 }
 
+func (m *memRepo) OverdueContests(_ context.Context, now time.Time) (int, time.Time, error) {
+	var (
+		n      int
+		oldest time.Time
+	)
+	for _, d := range m.domains {
+		if d.Status != StatusVerified || d.ContestedUntil == nil || now.Before(*d.ContestedUntil) {
+			continue
+		}
+		n++
+		if oldest.IsZero() || d.ContestedUntil.Before(oldest) {
+			oldest = *d.ContestedUntil
+		}
+	}
+	return n, oldest, nil
+}
+
 func (m *memRepo) ClaimantWithRecord(_ context.Context, name string, tokens []string) (Domain, error) {
 	m.askedTokens = append(m.askedTokens, tokens)
 	var found []Domain

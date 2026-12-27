@@ -90,7 +90,9 @@ hand it over before the holder has had time to answer.
 - **The window passes and the holder's record is still missing.** The domain
   passes to another account: its claim becomes `verified` and the holder's
   becomes `superseded`. The server does this by itself, when its recheck
-  job next runs after the window ends; nobody has to ask again.
+  job next looks at the domain after the window ends, normally within ten
+  minutes ([§6](#when-the-job-runs-and-how-much-it-does) says what can make
+  it longer); nobody has to ask again.
 - **The window passes and nobody's record is published.** The contest closes
   and the holder keeps the domain. Verifying again later would open a new
   contest, with a full window.
@@ -173,8 +175,39 @@ repeated, the outcome is not.
 
 The lookups use `VERIFY_DNS_RESOLVER` when it is set.
 
-The server logs a contest opening and a domain changing hands at `WARN`, by
-domain id. Domain names are not logged.
+### When the job runs, and how much it does
+
+The job runs when the server starts and then every ten minutes, or more
+often when either setting above is shorter than that. One run looks at up to
+100 domains: up to 50 contests whose window has ended, and up to 50 domains
+due their ordinary recheck. Neither kind can use the other's share. It asks
+one DNS question at a time and gives each up to ten seconds.
+
+So a contest is normally settled within ten minutes of its window ending.
+That is how often the job looks, not a limit on how long settling takes:
+
+- When more than 50 contests end together, the rest wait for the following
+  runs, drawn at random.
+- A domain whose DNS does not answer is left as it is and asked about again
+  on a later run. Nothing is decided without an answer.
+- A run in which many lookups are slow takes longer than ten minutes, and
+  the next one starts when it ends.
+
+Mail for a contested domain is deferred until its contest is settled, so
+this is a delay worth watching. The job reports it in the log:
+
+| Level | Message | When | Fields |
+|---|---|---|---|
+| `WARN` | `domain contests are past their window and not settled` | a run ended and left a contest open that was already past its window when the run began | `contests`, how many; `oldest_overdue_for`, how long ago the first of them ended |
+| `WARN` | `domain recheck took longer than the time between runs` | a run outlasted the job's interval | `took`, `every` |
+| `ERROR` | `domain recheck failed` | lookups or writes failed for some domains of a run | the error says how many of how many, and names the first by id |
+
+One overdue contest on one run is usually a slow name server. A count that
+grows from run to run means the job is not keeping up, or that DNS is not
+answering from where the server runs.
+
+The server also logs a contest opening and a domain changing hands at
+`WARN`, by domain id. Domain names are not logged.
 
 A contest can only be opened by someone who can publish a TXT record under
 the domain, which is to say by someone who controls its DNS. A holder who

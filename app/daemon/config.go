@@ -1278,8 +1278,10 @@ func splitCommaList(s string) []string {
 
 // maxDomainRecheckEvery is the longest the recheck job waits between runs.
 // A run is one query when nothing is due, and this is how long past
-// the end of its window a contest can go unsettled, with the domain's mail
-// deferred all the while.
+// the end of its window a contest ordinarily goes unsettled, with the
+// domain's mail deferred all the while. It is not a bound: a run takes a
+// limited number of contests and waits on DNS for each (see
+// routing.RecheckDomains), and reports the contests it leaves overdue.
 const maxDomainRecheckEvery = 10 * time.Minute
 
 // domainRecheckEvery is how often the recheck job runs: often enough that

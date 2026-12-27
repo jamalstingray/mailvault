@@ -1,11 +1,15 @@
 package routing
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -295,4 +299,144 @@ func TestRecheckDomains_ALateAnswerDoesNotEndAContestOpenedAfterItWasAsked(t *te
 	require.NotNil(t, holder.ContestedUntil)
 	assert.Equal(t, until, *holder.ContestedUntil)
 	assert.NotNil(t, holder.TXTMissingSince)
+}
+
+// --- a contest the job could not settle -------------------------------------
+
+// logged runs RecheckDomains with a logger the test can read, and returns
+// what was logged at WARN.
+func (c *contest) recheckLogged(t *testing.T) []map[string]any {
+	t.Helper()
+	var buf bytes.Buffer
+	u := New(c.m, c.dns, slog.New(slog.NewJSONHandler(&buf, nil)),
+		WithClock(func() time.Time { return c.now }), WithContestWindow(window), WithRecheckInterval(24*time.Hour))
+	require.NoError(t, u.RecheckDomains(context.Background()))
+
+	var warnings []map[string]any
+	for _, line := range bytes.Split(bytes.TrimSpace(buf.Bytes()), []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal(line, &entry))
+		if entry["level"] == "WARN" {
+			warnings = append(warnings, entry)
+		}
+	}
+	return warnings
+}
+
+// Mail for a contested domain is deferred until the contest is settled, and
+// the job is what settles it. When a run leaves a contest open past its
+// window, because DNS gave no answer, the operator is told how many and for
+// how long: it is the one delay of the job that costs somebody their mail.
+func TestRecheckDomains_SaysWhenAContestIsLeftOpenPastItsWindow(t *testing.T) {
+	c := newContest(t)
+	until := c.open(t)
+	c.now = until.Add(3 * time.Hour)
+	c.dns.err = &net.DNSError{Err: "timeout", IsTimeout: true, IsTemporary: true}
+
+	var overdue []map[string]any
+	for _, w := range c.recheckLogged(t) {
+		if _, ok := w["contests"]; ok {
+			overdue = append(overdue, w)
+		}
+	}
+
+	require.Len(t, overdue, 1)
+	assert.EqualValues(t, 1, overdue[0]["contests"])
+	assert.EqualValues(t, 3*time.Hour, overdue[0]["oldest_overdue_for"])
+	require.NotNil(t, c.get(t, c.holder).ContestedUntil, "nothing was decided without an answer")
+}
+
+// A run that settles what was due says nothing of the kind, and neither
+// does one with a contest whose window is still running.
+func TestRecheckDomains_SaysNothingWhenNoContestIsOverdue(t *testing.T) {
+	c := newContest(t)
+	until := c.open(t)
+
+	c.now = until.Add(-time.Hour)
+	for _, w := range c.recheckLogged(t) {
+		assert.NotContains(t, w, "contests", "the window is still running")
+	}
+
+	c.now = until
+	c.publish()
+	for _, w := range c.recheckLogged(t) {
+		assert.NotContains(t, w, "contests", "the contest was closed by this run")
+	}
+	assert.Nil(t, c.get(t, c.holder).ContestedUntil)
+}
+
+// The job's lookups are made one after another. When they are slow enough
+// that a run outlasts the time between runs, the job is behind its schedule,
+// and says so.
+func TestRunRecheck_SaysWhenARunOutlastsTheTimeBetweenRuns(t *testing.T) {
+	c := newContest(t)
+	c.now = c.now.Add(48 * time.Hour) // the holder is due a look
+
+	var buf syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	slow := &slowResolver{delay: 20 * time.Millisecond, asked: cancel}
+	u := New(c.m, slow, slog.New(slog.NewJSONHandler(&buf, nil)),
+		WithClock(func() time.Time { return c.now }), WithContestWindow(window), WithRecheckInterval(24*time.Hour))
+
+	// The run is cancelled once its one lookup has been asked, which ends
+	// the loop after the run.
+	u.RunRecheck(ctx, time.Millisecond)
+
+	assert.NotContains(t, buf.String(), "took longer", "a run ended by shutdown is not reported")
+
+	// The same run, left to finish.
+	buf.Reset()
+	c.now = c.now.Add(48 * time.Hour)
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	slow.asked = func() {}
+	done := make(chan struct{})
+	go func() { defer close(done); u.RunRecheck(ctx, time.Millisecond) }()
+	require.Eventually(t, func() bool { return strings.Contains(buf.String(), "took longer than the time between runs") },
+		5*time.Second, 5*time.Millisecond)
+	cancel()
+	<-done
+}
+
+// slowResolver answers every question after delay, with no records.
+type slowResolver struct {
+	delay time.Duration
+	asked func()
+}
+
+func (r *slowResolver) LookupTXT(ctx context.Context, _ string) ([]string, error) {
+	r.asked()
+	select {
+	case <-time.After(r.delay):
+		return nil, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// syncBuffer is a bytes.Buffer a logger may write to while a test reads it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *syncBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
 }

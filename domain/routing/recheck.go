@@ -11,6 +11,12 @@ import (
 // recheckBatch bounds how many claims one RecheckDomains run looks at, and
 // so how many DNS questions it asks: half of it for contests that have
 // ended, half for ordinary rechecks. Whatever is left is due on the next.
+//
+// The questions are asked one at a time. A run therefore takes as long as
+// its slowest answers add up to, at worst recheckBatch times
+// recheckLookupTimeout, which is longer than the job's interval: when that
+// happens the next run starts as soon as this one ends. What that costs is
+// time, not correctness, and reportOverdue is where the time shows.
 const recheckBatch = 100
 
 // recheckLookupTimeout bounds one DNS question asked by RecheckDomains.
@@ -56,8 +62,32 @@ func (uc *UseCase) RecheckDomains(ctx context.Context) error {
 			failed++
 		}
 	}
+	overdueErr := uc.reportOverdue(ctx, now)
 	if failed > 0 {
 		return fmt.Errorf("rechecking %d of %d domains failed, the first of them %s: %w", failed, len(due), firstID, first)
+	}
+	return overdueErr
+}
+
+// reportOverdue says, once a run is over, whether it left any contest open
+// that had already run its window when the run began, and for how long the
+// oldest has been waiting.
+//
+// A run normally leaves none: it settles the contests that have ended. It
+// leaves some when more ended together than one run takes, or when DNS did
+// not answer for them. Mail for those domains is deferred all the while, and
+// sending servers give up after a few days, so this is the one delay of the
+// job an operator has to be able to see. The log line is how: there is no
+// other place this server reports it.
+func (uc *UseCase) reportOverdue(ctx context.Context, began time.Time) error {
+	n, oldest, err := uc.repo.OverdueContests(ctx, began)
+	if err != nil {
+		return fmt.Errorf("counting the contests left unsettled: %w", err)
+	}
+	if n > 0 {
+		uc.log.WarnContext(ctx, "domain contests are past their window and not settled: mail for those domains is still deferred",
+			slog.Int("contests", n),
+			slog.Duration("oldest_overdue_for", uc.now().Sub(oldest)))
 	}
 	return nil
 }
@@ -98,14 +128,24 @@ func (uc *UseCase) recheck(ctx context.Context, holder Domain) error {
 }
 
 // RunRecheck calls RecheckDomains at once and then every every, until ctx is
-// done. A failed run is logged and the next one tries again.
+// done. A failed run is logged and the next one tries again. So is a run
+// that took longer than every.
 func (uc *UseCase) RunRecheck(ctx context.Context, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
+		began := time.Now()
 		// An error caused by ctx ending is the shutdown, not a failure.
 		if err := uc.RecheckDomains(ctx); err != nil && ctx.Err() == nil {
 			uc.log.ErrorContext(ctx, "domain recheck failed", slog.Any("error", err))
+		}
+		// The lookups of a run are made one after another, so a run in
+		// which DNS is slow for many domains outlasts the time between
+		// runs. The next one then starts at once, and everything the job
+		// does happens later than its schedule says.
+		if took := time.Since(began); took > every && ctx.Err() == nil {
+			uc.log.WarnContext(ctx, "domain recheck took longer than the time between runs",
+				slog.Duration("took", took), slog.Duration("every", every))
 		}
 		select {
 		case <-ctx.Done():

@@ -692,3 +692,48 @@ func TestRoutingRepository_ARecheckOvertakenByRequestsLeavesTheNewContestOpen(t 
 	_, err = h.forward.ResolveRecipient(ctx, "example.com", "hello")
 	require.ErrorIs(t, err, forward.ErrDomainContested, "mail is held for as long as the contest is open")
 }
+
+// What the recheck job reports when it is done: the contests still open
+// past the end of their window, and when the first of them ended.
+func TestRoutingRepository_OverdueContestsAreThoseOpenPastTheirWindow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	pool := startPostgresPool(t)
+	h := newHeldDomain(t, pool)
+	ctx := context.Background()
+	hour := func(n int) time.Time { return at.Add(time.Duration(n) * time.Hour) }
+
+	n, oldest, err := h.repo.OverdueContests(ctx, hour(1000))
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	assert.True(t, oldest.IsZero())
+
+	// Two more held domains, contested until hours 30 and 50; the first
+	// until hour 72.
+	for i, until := range []int{30, 50} {
+		d, err := h.repo.CreateDomain(ctx, h.holder.UserID, fmt.Sprintf("other%d.test", i), fmt.Sprintf("tok-%d", i))
+		require.NoError(t, err)
+		require.NoError(t, h.repo.SetDomainStatus(ctx, d.ID, routing.StatusVerified, &at))
+		_, err = h.repo.OpenContest(ctx, d.ID, hour(until), at)
+		require.NoError(t, err)
+	}
+	_, err = h.repo.OpenContest(ctx, h.holder.ID, hour(72), at)
+	require.NoError(t, err)
+
+	n, _, err = h.repo.OverdueContests(ctx, hour(29))
+	require.NoError(t, err)
+	assert.Zero(t, n, "no window has ended yet")
+
+	n, oldest, err = h.repo.OverdueContests(ctx, hour(50))
+	require.NoError(t, err)
+	assert.Equal(t, 2, n, "a window that ends now has ended")
+	assert.True(t, oldest.Equal(hour(30)))
+
+	// A contest that is settled or closed is no longer counted.
+	require.NoError(t, h.repo.SupersedeDomain(ctx, h.holder.ID, h.rival.ID, hour(72)))
+	n, oldest, err = h.repo.OverdueContests(ctx, hour(100))
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	assert.True(t, oldest.Equal(hour(30)))
+}
