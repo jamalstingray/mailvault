@@ -192,7 +192,8 @@ go get github.com/mailvault/mailvault/pkg/mailvault
 ```
 
 ```go
-// Command forward claims a domain and forwards one address on it.
+// Command forward claims a domain and sets up one address on it, which
+// forwards mail once the domain is verified.
 package main
 
 import (
@@ -224,14 +225,36 @@ func main() {
 	}
 	fmt.Println("publish this TXT record:", domain.DNS.TXTName, domain.DNS.TXTValue)
 
+	// An address can be added before the domain is verified. It receives
+	// nothing until then: mail for a domain that is still pending is
+	// refused.
 	alias := "hello"
 	address, err := client.AddAddress(ctx, domain.ID, &alias, []string{"you@example.org"}, nil, "")
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s@%s forwards to %v\n", *address.LocalPart, address.Domain, address.Destinations)
+	fmt.Printf("%s@%s is set up to forward to %v, and %s is %s\n",
+		*address.LocalPart, address.Domain, address.Destinations, domain.Domain, domain.Status)
+
+	// Once DNS shows the record, ask the server to look. Until it does this
+	// fails with CodeVerificationFailed, which says the record was not
+	// found, not that anything is wrong with the claim: run it again later.
+	verified, err := client.VerifyDomain(ctx, domain.ID)
+	if errors.As(err, &apiErr) && apiErr.Code == mailvault.CodeVerificationFailed {
+		log.Fatalf("%s is not published yet: nothing is forwarded until it is", domain.DNS.TXTName)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("%s is %s: mail for %s@%s is now forwarded\n",
+		verified.Domain, verified.Status, *address.LocalPart, address.Domain)
 }
 ```
+
+The program stops at the `VerifyDomain` step the first time it is run, since
+the record it has just printed cannot be published yet. Adding a domain that
+the account already has is a `conflict`, so a second run needs the domain
+looked up instead of added: `FindDomain` does that by name.
 
 Give `New` an `https` URL. It refuses plain `http` to any host but this
 machine, because the API key goes out with every request;

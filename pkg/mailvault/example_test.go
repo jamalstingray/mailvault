@@ -18,7 +18,9 @@ func exampleServer() (apiURL string, stop func()) {
 	return srv.URL, srv.Close
 }
 
-// Register an account, claim a domain and forward one address on it.
+// Register an account, claim a domain and set up one address on it. The
+// address forwards nothing yet: the domain is pending until the TXT record
+// in domain.DNS is published and VerifyDomain finds it.
 func Example() {
 	apiURL, stop := exampleServer() // yours: "https://mail.example.com"
 	defer stop()
@@ -45,6 +47,7 @@ func Example() {
 		log.Fatal(err)
 	}
 
+	// An address can be added before the domain is verified.
 	alias := "hello"
 	address, err := client.AddAddress(ctx, domain.ID, &alias, []string{"you@example.org"}, nil, "")
 	if err != nil {
