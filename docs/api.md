@@ -159,6 +159,13 @@ being cut to a first page that such a client would take for all of it. The
 CLI and `pkg/mailvault` always page: `ListAddresses` reads every page,
 `ListAddressesPage` one, and `FindAddress` looks one address up by name.
 
+A method that reads every page returns the whole list or an error, never
+part of it. It has no maximum number of pages, so an account of any size is
+listed. It stops, with an `*Error` whose code is `internal`, when a page
+leads back to a cursor already read or brings an item already listed, and
+with the context's error when the context it was given ends: bound a
+listing with a deadline on the context, as any other call.
+
 ## Listing and finding domains
 
 `GET /v1/domains` is read the same way: oldest claim first, `limit` and

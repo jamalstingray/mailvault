@@ -103,7 +103,7 @@ func (c *Client) listDomainsPage(ctx context.Context, o ListDomainsOptions) (Dom
 // or removed while the pages are read may or may not appear, and every other
 // domain appears once.
 func (c *Client) ListDomains(ctx context.Context) ([]Domain, error) {
-	return everyPage("domains", func(cursor string) ([]Domain, string, error) {
+	return everyPage(ctx, "domains", func(x Domain) string { return x.ID }, func(cursor string) ([]Domain, string, error) {
 		page, err := c.ListDomainsPage(ctx, ListDomainsOptions{Cursor: cursor})
 		return page.Domains, page.NextCursor, err
 	})
@@ -291,7 +291,7 @@ func (c *Client) ListAddressesPage(ctx context.Context, o ListAddressesOptions) 
 // added or deleted while the pages are read may or may not appear, and every
 // other address appears once.
 func (c *Client) ListAddresses(ctx context.Context, domainID string) ([]Address, error) {
-	return everyPage("addresses", func(cursor string) ([]Address, string, error) {
+	return everyPage(ctx, "addresses", func(x Address) string { return x.ID }, func(cursor string) ([]Address, string, error) {
 		page, err := c.ListAddressesPage(ctx, ListAddressesOptions{DomainID: domainID, Cursor: cursor})
 		return page.Addresses, page.NextCursor, err
 	})

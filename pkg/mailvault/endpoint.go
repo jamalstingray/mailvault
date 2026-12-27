@@ -118,7 +118,7 @@ func (c *Client) ListEndpointsPage(ctx context.Context, o ListEndpointsOptions) 
 // added or deleted while the pages are read may or may not appear, and every
 // other endpoint appears once.
 func (c *Client) ListEndpoints(ctx context.Context) ([]Endpoint, error) {
-	return everyPage("endpoints", func(cursor string) ([]Endpoint, string, error) {
+	return everyPage(ctx, "endpoints", func(x Endpoint) string { return x.ID }, func(cursor string) ([]Endpoint, string, error) {
 		page, err := c.ListEndpointsPage(ctx, ListEndpointsOptions{Cursor: cursor})
 		return page.Endpoints, page.NextCursor, err
 	})
