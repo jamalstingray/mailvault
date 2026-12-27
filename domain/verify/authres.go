@@ -166,6 +166,14 @@ func findHeaderEnd(raw []byte) int {
 	return len(raw)
 }
 
+// HeaderLen is the size of raw's header in bytes: everything before the
+// blank line that ends it, or all of raw when it has none. That is the
+// header every check in this package reads, so it is what a limit on
+// reading it has to measure. It is meant for what NormalizeHeader returned.
+func HeaderLen(raw []byte) int {
+	return findHeaderEnd(raw)
+}
+
 // splitHeaderFields splits header (everything before the blank line, line
 // terminators included) into one []byte per field, each carrying every
 // physical line — including folded continuations — that belongs to it,

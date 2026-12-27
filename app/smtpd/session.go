@@ -218,6 +218,17 @@ func (s *session) Data(r io.Reader) error {
 	// that the verdict above it was never reached on.
 	raw = verify.NormalizeHeader(raw)
 
+	// Before anything reads the header: see Config.MaxHeaderBytes for what
+	// reading a large one costs. Permanent, like a message over its own
+	// limit, since the same header would be refused on every retry.
+	if limit := s.backend.maxHeaderBytes; limit > 0 {
+		if size := int64(verify.HeaderLen(raw)); size > limit {
+			s.log.Warn("message refused: header over the limit",
+				slog.Int64("header_bytes", size), slog.Int64("limit", limit))
+			return headerTooLarge()
+		}
+	}
+
 	// A nil Verifier (Backend.verifier) skips the block below entirely and
 	// every message is forwarded tagged accept with no Authentication-Results
 	// header at all — the property that makes wiring the pipeline in safe to
@@ -626,6 +637,18 @@ func messageRejected() error {
 		Code:         550,
 		EnhancedCode: smtp.EnhancedCode{5, 7, 1},
 		Message:      "Message rejected",
+	}
+}
+
+// headerTooLarge is the reply to a message whose header is over
+// Config.MaxHeaderBytes. It is the code and enhanced code of a message over
+// MaxMessageBytes (5.3.4, "message too big for system", RFC 3463), with a
+// text that says which of the two it was.
+func headerTooLarge() error {
+	return &smtp.SMTPError{
+		Code:         552,
+		EnhancedCode: smtp.EnhancedCode{5, 3, 4},
+		Message:      "Message header too large",
 	}
 }
 

@@ -54,9 +54,19 @@ type Config struct {
 	RequireTLS bool
 
 	MaxMessageBytes int64
-	MaxRecipients   int
-	ReadTimeout     time.Duration
-	WriteTimeout    time.Duration
+	// MaxHeaderBytes is the largest header a message may have, measured up
+	// to the blank line that ends it; a larger one is refused with 552
+	// before it is verified. Zero is no limit.
+	//
+	// It is its own limit because a header costs more to read than its
+	// size. The DKIM verifier puts a folded field together one line at a
+	// time, copying what it has so far for each, so a field of n short
+	// lines costs n squared: a megabyte of them was measured at forty
+	// seconds of one processor, and nothing interrupts it.
+	MaxHeaderBytes int64
+	MaxRecipients  int
+	ReadTimeout    time.Duration
+	WriteTimeout   time.Duration
 
 	// Verifier runs the anti-spam pipeline (domain/verify) once per message,
 	// at DATA, before any recipient is delivered to. Nil disables

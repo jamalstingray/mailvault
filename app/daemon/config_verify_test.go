@@ -359,6 +359,7 @@ func validConfig() Config {
 		HTTPIdleTimeout:         120 * time.Second,
 		SMTPOpTimeout:           10 * time.Second,
 		SMTPMaxMessageBytes:     26214400,
+		SMTPMaxHeaderBytes:      102400,
 		VerifyMaxDKIMSignatures: 10,
 		VerifyDNSBLRejectAt:     2,
 		VerifyQuarantineAt:      0.5,

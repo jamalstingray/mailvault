@@ -77,6 +77,7 @@ func New(cfg Config, d Deliverer, log *slog.Logger) (*Server, error) {
 		requireTLS:     cfg.RequireTLS,
 
 		maxMessageBytes: cfg.MaxMessageBytes,
+		maxHeaderBytes:  cfg.MaxHeaderBytes,
 	}
 
 	srv := smtp.NewServer(backend)

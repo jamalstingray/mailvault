@@ -37,6 +37,7 @@ func TestValidate_ChecksOnlyTheSettingsTheRoleUses(t *testing.T) {
 		{"SMTP_MAX_CONNECTIONS_PER_IP", "negative", smtpRoles, func(c *Config) { c.SMTPMaxConnectionsPerIP = -1 }},
 		{"SMTP_MAX_CONNECTION_LIFETIME", "negative", smtpRoles, func(c *Config) { c.SMTPMaxConnectionLifetime = -time.Second }},
 		{"SMTP_MAX_MESSAGE_BYTES", "zero", smtpRoles, func(c *Config) { c.SMTPMaxMessageBytes = 0 }},
+		{"SMTP_MAX_HEADER_BYTES", "zero", smtpRoles, func(c *Config) { c.SMTPMaxHeaderBytes = 0 }},
 		{"SMTP_REQUIRE_TLS", "with no TLS offered", smtpRoles, func(c *Config) { c.SMTPRequireTLS, c.SMTPTLSMode = true, "off" }},
 		{"RESOLVE_TIMEOUT", "zero", smtpRoles, func(c *Config) { c.ResolveTimeout = 0 }},
 

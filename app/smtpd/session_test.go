@@ -752,3 +752,67 @@ func TestResolveError_ARecipientWithNoLiveSinkIsDeferredLikeAFault(t *testing.T)
 	assert.Equal(t, tempFail(), resolveError(forward.ErrNoLiveSink))
 	assert.Equal(t, tempFail(), resolveError(errors.New("connection refused")))
 }
+
+// TestSessionRefusesAHeaderOverTheLimitBeforeVerifyingIt: reading a header
+// costs the verifier more than its size. One field folded over many short
+// lines is put together a line at a time, and a megabyte of them was
+// measured at forty seconds of one processor, which no deadline ends. So
+// the header is measured first, and one over the limit is refused for good
+// without being verified or delivered.
+func TestSessionRefusesAHeaderOverTheLimitBeforeVerifyingIt(t *testing.T) {
+	cfg := testConfig()
+	cfg.MaxHeaderBytes = 256
+	verifier := &fakeVerifier{result: verify.Result{Action: verify.ActionAccept}}
+	cfg.Verifier = verifier
+
+	fake := &fakeDeliverer{known: map[string]forward.Route{
+		"hello@example.com": {AddressID: "a1", Destinations: []string{"x@dest.test"}},
+	}}
+	addr := startServer(t, cfg, fake)
+
+	send := func(message string) error {
+		c, err := smtp.Dial(addr)
+		require.NoError(t, err)
+		defer func() { _ = c.Close() }()
+		require.NoError(t, c.Hello("client.test"))
+		require.NoError(t, c.Mail("sender@remote.test", nil))
+		require.NoError(t, c.Rcpt("hello@example.com", nil))
+		w, err := c.Data()
+		require.NoError(t, err)
+		_, err = io.WriteString(w, message)
+		require.NoError(t, err)
+		return w.Close()
+	}
+
+	folded := "Subject: hi\r\n" + strings.Repeat(" \r\n", 100) + "\r\nbody\r\n"
+	err := send(folded)
+	require.Error(t, err)
+	assertSMTPCode(t, err, 552)
+	var smtpErr *smtp.SMTPError
+	require.ErrorAs(t, err, &smtpErr)
+	assert.Equal(t, smtp.EnhancedCode{5, 3, 4}, smtpErr.EnhancedCode)
+	assert.Equal(t, "Message header too large", smtpErr.Message)
+
+	// With no blank line the whole message is header, to every reader.
+	err = send(strings.Repeat("A: b\r\n", 100))
+	require.Error(t, err)
+	assertSMTPCode(t, err, 552)
+
+	delivered, _, _ := fake.snapshot()
+	assert.Empty(t, delivered, "a refused message must not reach the deliverer")
+	_, calls := verifier.snapshot()
+	assert.Zero(t, calls, "the header must be measured before it is verified")
+
+	// The limit is on the header alone: a body of any size under the
+	// message limit is none of its business, and a header of exactly the
+	// limit is within it.
+	header := "Subject: hi\r\n"
+	header += "X-Pad: " + strings.Repeat("x", 256-len(header)-len("X-Pad: \r\n")) + "\r\n"
+	require.Len(t, header, 256)
+	require.NoError(t, send(header+"\r\n"+strings.Repeat("0123456789\r\n", 100)))
+
+	delivered, _, _ = fake.snapshot()
+	assert.Len(t, delivered, 1)
+	_, calls = verifier.snapshot()
+	assert.Equal(t, 1, calls)
+}

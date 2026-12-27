@@ -177,10 +177,19 @@ type Config struct {
 	// the combination outright, never sees it.
 	SMTPRequireTLS bool `conf:"env:SMTP_REQUIRE_TLS,default:true"`
 
-	SMTPMaxMessageBytes int64         `conf:"env:SMTP_MAX_MESSAGE_BYTES,default:26214400"`
-	SMTPMaxRecipients   int           `conf:"env:SMTP_MAX_RECIPIENTS,default:50"`
-	SMTPReadTimeout     time.Duration `conf:"env:SMTP_READ_TIMEOUT,default:60s"`
-	SMTPWriteTimeout    time.Duration `conf:"env:SMTP_WRITE_TIMEOUT,default:60s"`
+	SMTPMaxMessageBytes int64 `conf:"env:SMTP_MAX_MESSAGE_BYTES,default:26214400"`
+	// SMTPMaxHeaderBytes is the largest header a message may have; a larger
+	// one is refused with 552 before it is verified. See
+	// smtpd.Config.MaxHeaderBytes for why a header has a limit of its own.
+	//
+	// The default is Postfix's header_size_limit. The cost it bounds grows
+	// with the square of this, a third of a second of one processor at the
+	// default and forty at a megabyte, so raise it no further than the mail
+	// you receive needs.
+	SMTPMaxHeaderBytes int64         `conf:"env:SMTP_MAX_HEADER_BYTES,default:102400"`
+	SMTPMaxRecipients  int           `conf:"env:SMTP_MAX_RECIPIENTS,default:50"`
+	SMTPReadTimeout    time.Duration `conf:"env:SMTP_READ_TIMEOUT,default:60s"`
+	SMTPWriteTimeout   time.Duration `conf:"env:SMTP_WRITE_TIMEOUT,default:60s"`
 
 	// SMTPRatePerMinute and SMTPRateBurst are the per-IP connection rate limit.
 	// Zero disables it.
@@ -725,6 +734,11 @@ func (c *Config) validateSMTP() error {
 	if c.SMTPMaxMessageBytes <= 0 {
 		return fmt.Errorf("SMTP_MAX_MESSAGE_BYTES must be positive, got %d", c.SMTPMaxMessageBytes)
 	}
+	// Zero would be no limit at all, which is the one thing this setting
+	// exists to rule out.
+	if c.SMTPMaxHeaderBytes <= 0 {
+		return fmt.Errorf("SMTP_MAX_HEADER_BYTES must be positive, got %d", c.SMTPMaxHeaderBytes)
+	}
 	return nil
 }
 
@@ -1160,6 +1174,7 @@ func (c *Config) smtpConfig() smtpd.Config {
 		TLSCert:                  c.SMTPTLSCert,
 		TLSKey:                   c.SMTPTLSKey,
 		MaxMessageBytes:          c.SMTPMaxMessageBytes,
+		MaxHeaderBytes:           c.SMTPMaxHeaderBytes,
 		MaxRecipients:            c.SMTPMaxRecipients,
 		ReadTimeout:              c.SMTPReadTimeout,
 		WriteTimeout:             c.SMTPWriteTimeout,
