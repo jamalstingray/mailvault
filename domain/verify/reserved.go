@@ -14,7 +14,17 @@ const renamedActionFieldName = "X-Original-MailVault-Action"
 
 // SanitizeReserved makes a received message safe to put this server's own
 // header fields above. It runs on every message, verified or not, before
-// anything is prepended, and does two things.
+// anything is prepended and before SanitizeAuthResults, and does three
+// things.
+//
+// It gives the header one reading. A header's lines end in CRLF, but a
+// message can arrive with a bare CR or a bare LF in it, and the programs
+// that read what this server delivers differ on whether those end a line:
+// "Subject: x\rX-MailVault-Action: accept" is one field to some and two to
+// others. A field that only some readers see cannot be dealt with for all
+// of them, so every line ending of the header, and of the blank line after
+// it, is made CRLF. After that a field is a field to everyone. The body is
+// not touched, and a header that was well formed comes out byte for byte.
 //
 // It renames every X-MailVault-Action field the message arrived with to
 // X-Original-MailVault-Action. That field is how a reader learns that this
@@ -24,8 +34,8 @@ const renamedActionFieldName = "X-Original-MailVault-Action"
 // absent, with nothing to tell the two apart but their place. It is the
 // same duty SanitizeAuthResults does for Authentication-Results, without
 // the question of whose it is: no other server writes this field. The name
-// is matched as RFC 5322 reads one, whatever its case and with or without
-// space before the colon, and a folded field is renamed whole.
+// is matched as a lenient reader would match it (see fieldNamed), and a
+// folded field is renamed whole.
 //
 // And it stops the message's first line from being read as part of this
 // server's last field. A line that begins with a space or a tab continues
@@ -37,9 +47,9 @@ const renamedActionFieldName = "X-Original-MailVault-Action"
 // message that starts that way has no header of its own to speak of, so it
 // is delivered as what it is, a body: a blank line is put before it.
 //
-// Only the header block is read. A sender whose DKIM signature covers a
-// field renamed here will no longer verify by that signature downstream;
-// this server's own verdict was reached before, on the message as it came.
+// A sender whose DKIM signature covers a field changed here will no longer
+// verify by that signature downstream; this server's own verdict was
+// reached before, on the message as it came.
 func SanitizeReserved(raw []byte) []byte {
 	if len(raw) > 0 && (raw[0] == ' ' || raw[0] == '\t') {
 		out := make([]byte, 0, len(raw)+2)
@@ -51,26 +61,51 @@ func SanitizeReserved(raw []byte) []byte {
 	header, rest := raw[:headerEnd], raw[headerEnd:]
 
 	var out bytes.Buffer
-	out.Grow(len(raw) + len(renamedActionFieldName))
+	out.Grow(len(header) + len(renamedActionFieldName))
 	for _, field := range splitHeaderFields(header) {
 		if colon, ok := fieldNamed(field, actionFieldName); ok {
 			out.WriteString(renamedActionFieldName)
 			field = field[colon:]
 		}
-		out.Write(field)
+		writeLinesCRLF(&out, field)
 	}
-	out.Write(rest)
-	return out.Bytes()
+	// rest opens with the blank line, when the message has one.
+	blank, term := cutLine(rest)
+	if term > 0 && len(blank) == term {
+		out.WriteString("\r\n")
+		rest = rest[term:]
+	}
+
+	// Nearly every message: nothing to change, and no second copy of it.
+	if bytes.Equal(out.Bytes(), raw[:len(raw)-len(rest)]) {
+		return raw
+	}
+	return append(out.Bytes(), rest...)
+}
+
+// writeLinesCRLF writes b to out with each of its line endings as CRLF. A
+// last line that has no ending is written without one.
+func writeLinesCRLF(out *bytes.Buffer, b []byte) {
+	for len(b) > 0 {
+		line, term := cutLine(b)
+		b = b[len(line):]
+		out.Write(line[:len(line)-term])
+		if term > 0 {
+			out.WriteString("\r\n")
+		}
+	}
 }
 
 // fieldNamed reports whether field is the header field called name, and
-// where its colon is. Names are compared without regard to case, and space
-// between the name and the colon is allowed: RFC 5322 §4.5.1 keeps that
-// obsolete form readable, and parsers do read it.
+// where its colon is. Names are compared without regard to case. Space
+// between the name and the colon is allowed, and so is a fold there:
+// RFC 5322 §4.5.1 keeps the first readable as an obsolete form, some
+// readers unfold a field before they look for its name, and a name has to
+// be recognised here by whatever any of them would recognise it by.
 func fieldNamed(field []byte, name string) (colon int, ok bool) {
 	colon = bytes.IndexByte(field, ':')
 	if colon < 0 {
 		return 0, false
 	}
-	return colon, bytes.EqualFold(bytes.TrimRight(field[:colon], " \t"), []byte(name))
+	return colon, bytes.EqualFold(bytes.TrimRight(field[:colon], " \t\r\n"), []byte(name))
 }

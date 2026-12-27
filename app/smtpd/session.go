@@ -277,23 +277,11 @@ func (s *session) Data(r io.Reader) error {
 			return tempFail()
 		}
 		//
-		// Any pre-existing Authentication-Results field already claiming our
-		// identity is renamed out of the way (RFC 8601 §5 — see
-		// SanitizeAuthResults' own doc comment): otherwise a spammer-forged
-		// header naming this deployment's identity would travel to the
-		// destination right beside our genuine one, with no way for the
-		// reader to tell them apart. It runs against the message as
-		// received, not the copy verification saw (in.Raw) — sanitizing
-		// cannot change SPF, DKIM or DMARC's verdicts, none of which read
-		// this header, so doing it after Verify is safe and keeps in.Raw
-		// exactly what was measured.
-		//
 		// Our own header is NOT prepended here. It is handed to the
 		// deliverer instead, so that forward.Deliver can put its own
 		// Received: line above it: RFC 5321 §4.4 wants the newest trace
 		// field on top, and Authentication-Results describes the very hop
 		// that Received: line records.
-		raw = verify.SanitizeAuthResults(raw, s.backend.identity)
 		header = verify.AuthResultsHeader(s.backend.identity, in, result)
 		auth = hookAuth(result)
 		action = result.Action
@@ -303,8 +291,22 @@ func (s *session) Data(r io.Reader) error {
 	// fields put above it: a Received line always, and with a verifier its
 	// Authentication-Results and the quarantine mark. What the message
 	// itself says in those fields' names, or could add to them from its
-	// first line, is taken out of the way first.
+	// first line, is taken out of the way first. SanitizeReserved goes
+	// first of the two: it leaves the header with one reading of where its
+	// fields begin, which the other then relies on.
+	//
+	// Any pre-existing Authentication-Results field already claiming our
+	// identity is renamed out of the way (RFC 8601 §5 — see
+	// SanitizeAuthResults' own doc comment): otherwise a spammer-forged
+	// header naming this deployment's identity would travel to the
+	// destination right beside our genuine one, or in place of it when no
+	// verifier ran, with no way for the reader to tell them apart.
+	//
+	// Both run after Verify, against the message as received and not the
+	// copy verification saw (in.Raw), which stays exactly what was
+	// measured.
 	raw = verify.SanitizeReserved(raw)
+	raw = verify.SanitizeAuthResults(raw, s.backend.identity)
 
 	routes := make([]forward.Route, len(s.rcpts))
 	for i, r := range s.rcpts {

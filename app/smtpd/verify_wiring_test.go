@@ -264,13 +264,22 @@ func TestMessagesCannotSpeakInThisServersFields(t *testing.T) {
 			require.NoError(t, sendBody(t, addr, "hello@example.com",
 				" ; dkim=pass header.d=bank.example\r\nSubject: hi\r\n\r\nbody\r\n"))
 
+			// testConfig()'s Hostname, and so this server's identity, is
+			// "mail.test". The carriage return alone is a line ending to
+			// some readers and not to others.
+			require.NoError(t, sendBody(t, addr, "hello@example.com",
+				"Subject: hi\rAuthentication-Results: mail.test; dkim=pass header.d=bank.example\r\n\r\nbody\r\n"))
+
 			delivered, _, _ := fd.snapshot()
-			require.Len(t, delivered, 2)
+			require.Len(t, delivered, 3)
 			assert.Equal(t,
 				"X-Original-MailVault-Action: accept\r\nSubject: hi\r\nX-Original-MailVault-Action: quarantine\r\n\r\nbody\r\n",
 				string(delivered[0]), "no field of the message still has the name")
 			assert.True(t, strings.HasPrefix(string(delivered[1]), "\r\n ; dkim=pass"),
 				"a first line that would continue the field above it is body: %q", delivered[1])
+			assert.Equal(t,
+				"Subject: hi\r\nX-Original-Authentication-Results: mail.test; dkim=pass header.d=bank.example\r\n\r\nbody\r\n",
+				string(delivered[2]), "a verdict in this server's name is renamed wherever a reader could find it")
 		})
 	}
 }

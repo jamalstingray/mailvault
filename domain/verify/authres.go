@@ -122,22 +122,41 @@ func SanitizeAuthResults(raw []byte, identity string) []byte {
 	return append(out.Bytes(), rest...)
 }
 
+// cutLine returns the first line of b, terminator included, and how long
+// that terminator is: 0 when b ends without one.
+//
+// A line ends at CRLF, at a bare LF or at a bare CR. Only the first is a
+// line ending in RFC 5322, but the readers of what this server delivers do
+// not agree on the other two, and the SMTP server hands both through as
+// they came. A field has to be found here wherever any of those readers
+// would find one, so every one of the three ends a line.
+func cutLine(b []byte) (line []byte, term int) {
+	for i, c := range b {
+		switch c {
+		case '\n':
+			return b[:i+1], 1
+		case '\r':
+			if i+1 < len(b) && b[i+1] == '\n' {
+				return b[:i+2], 2
+			}
+			return b[:i+1], 1
+		}
+	}
+	return b, 0
+}
+
 // findHeaderEnd returns the index in raw where the header block ends — the
-// start of the blank line separating headers from the body. A message with
-// no blank line at all (malformed, or truncated) is treated as all-header,
-// no body, rather than scanning past a boundary that was never found.
+// start of the blank line separating headers from the body, which is 0 for
+// a message that opens with it. A message with no blank line at all
+// (malformed, or truncated) is treated as all-header, no body, rather than
+// scanning past a boundary that was never found.
 func findHeaderEnd(raw []byte) int {
-	// A message that opens with the blank line has no header at all. The
-	// searches below look for a blank line after a field, and would take
-	// the first one in the body for the end of a header that is not there.
-	if bytes.HasPrefix(raw, []byte("\r\n")) || bytes.HasPrefix(raw, []byte("\n")) {
-		return 0
-	}
-	if i := bytes.Index(raw, []byte("\r\n\r\n")); i >= 0 {
-		return i + 2
-	}
-	if i := bytes.Index(raw, []byte("\n\n")); i >= 0 {
-		return i + 1
+	for at := 0; at < len(raw); {
+		line, term := cutLine(raw[at:])
+		if term > 0 && len(line) == term {
+			return at
+		}
+		at += len(line)
 	}
 	return len(raw)
 }
@@ -148,13 +167,10 @@ func findHeaderEnd(raw []byte) int {
 // verbatim and in original byte order, so re-joining every returned slice
 // reproduces header exactly.
 func splitHeaderFields(header []byte) [][]byte {
-	lines := bytes.SplitAfter(header, []byte("\n"))
-
 	var fields [][]byte
-	for _, line := range lines {
-		if len(line) == 0 {
-			continue
-		}
+	for len(header) > 0 {
+		line, _ := cutLine(header)
+		header = header[len(line):]
 		if (line[0] == ' ' || line[0] == '\t') && len(fields) > 0 {
 			fields[len(fields)-1] = append(fields[len(fields)-1], line...)
 		} else {

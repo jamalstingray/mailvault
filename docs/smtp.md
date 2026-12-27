@@ -40,9 +40,12 @@ be mistaken for the real one). A message the pipeline quarantines instead of
 rejecting is still forwarded, tagged with `X-MailVault-Action: quarantine`
 so the destination mailbox can filter on it — there is no server-side
 quarantine folder to hide it in. That field is this server's alone: one a
-message arrives with is renamed `X-Original-MailVault-Action`, and a message
-whose first line begins with a space or a tab, which would be read as the
-end of the field above it, is forwarded as a body with no header. How a message comes to be accepted,
+message arrives with is renamed `X-Original-MailVault-Action`. So that
+neither field of ours can be added to or imitated, a message whose first
+line begins with a space or a tab, which would be read as the end of the
+field above it, is forwarded as a body with no header, and a bare CR or LF
+in a header is made a CRLF. Both renamings are done whether or not
+verification is enabled. How a message comes to be accepted,
 quarantined or rejected, and the `VERIFY_*` settings that change it, are in
 [verification.md](verification.md). The envelope sender (`MAIL FROM`) on the
 outbound relay leg is rewritten to `FORWARD_BOUNCE_ADDRESS` (or

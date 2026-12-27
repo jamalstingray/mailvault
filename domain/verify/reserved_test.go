@@ -1,7 +1,6 @@
 package verify
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,24 +13,79 @@ const quarantineMark = "X-MailVault-Action: quarantine\r\n"
 // quarantined message could bring an "accept" to sit under the genuine
 // mark, and any message could bring a mark this server never gave it.
 func TestSanitizeReserved_RenamesAnActionFieldTheMessageBrought(t *testing.T) {
-	for name, field := range map[string]string{
-		"as this server writes it":    "X-MailVault-Action: quarantine\r\n",
-		"claiming to be accepted":     "X-MailVault-Action: accept\r\n",
-		"in another case":             "x-mailvault-ACTION: accept\r\n",
-		"with space before the colon": "X-MailVault-Action \t: accept\r\n",
-		"folded":                      "X-MailVault-Action:\r\n accept\r\n",
-		"with a bare line feed":       "X-MailVault-Action: accept\n",
+	for name, tc := range map[string]struct{ field, want string }{
+		"as this server writes it": {
+			"X-MailVault-Action: quarantine\r\n", "X-Original-MailVault-Action: quarantine\r\n"},
+		"claiming to be accepted": {
+			"X-MailVault-Action: accept\r\n", "X-Original-MailVault-Action: accept\r\n"},
+		"in another case": {
+			"x-mailvault-ACTION: accept\r\n", "X-Original-MailVault-Action: accept\r\n"},
+		"with space before the colon": {
+			"X-MailVault-Action \t: accept\r\n", "X-Original-MailVault-Action: accept\r\n"},
+		"with its value folded": {
+			"X-MailVault-Action:\r\n accept\r\n", "X-Original-MailVault-Action:\r\n accept\r\n"},
+		"with its name folded from the colon": {
+			"X-MailVault-Action\r\n : accept\r\n", "X-Original-MailVault-Action: accept\r\n"},
+		"ended by a bare line feed": {
+			"X-MailVault-Action: accept\n", "X-Original-MailVault-Action: accept\r\n"},
+		"ended by a bare carriage return": {
+			"X-MailVault-Action: accept\r", "X-Original-MailVault-Action: accept\r\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			raw := "From: a@sender.test\r\n" + field + "Subject: hi\r\n\r\nbody\r\n"
+			raw := "From: a@sender.test\r\n" + tc.field + "Subject: hi\r\n\r\nbody\r\n"
 
 			got := string(SanitizeReserved([]byte(raw)))
 
-			value := field[strings.IndexByte(field, ':'):]
-			assert.Equal(t, "From: a@sender.test\r\nX-Original-MailVault-Action"+value+"Subject: hi\r\n\r\nbody\r\n", got,
-				"renamed whole, with everything from the colon on as it came")
+			assert.Equal(t, "From: a@sender.test\r\n"+tc.want+"Subject: hi\r\n\r\nbody\r\n", got)
 		})
 	}
+}
+
+// The programs that read what this server delivers do not agree on what
+// ends a line. One that takes a bare CR or a bare LF for a line ending
+// finds a field where another finds the rest of a value, so a field hidden
+// behind one would be renamed for some readers and not for others. The
+// header is given one reading before anything is looked for in it: every
+// line ending in it becomes CRLF.
+func TestSanitizeReserved_AFieldCannotHideBehindALineEndingOnlySomeReadersSee(t *testing.T) {
+	for name, tc := range map[string]struct{ raw, want string }{
+		"behind a bare carriage return": {
+			"Subject: x\rX-MailVault-Action: accept\r\n\r\nbody\r\n",
+			"Subject: x\r\nX-Original-MailVault-Action: accept\r\n\r\nbody\r\n"},
+		"behind a bare line feed": {
+			"Subject: x\nX-MailVault-Action: accept\r\n\r\nbody\r\n",
+			"Subject: x\r\nX-Original-MailVault-Action: accept\r\n\r\nbody\r\n"},
+		"behind a carriage return some would take for the blank line": {
+			// To a reader that drops carriage returns this is a header of
+			// two fields. Once the blank line is a blank line to everyone,
+			// the second is body to everyone.
+			"Subject: x\r\n\rX-MailVault-Action: accept\r\n\r\nbody\r\n",
+			"Subject: x\r\n\r\nX-MailVault-Action: accept\r\n\r\nbody\r\n"},
+		"in a header of line feeds alone": {
+			"Subject: x\nX-MailVault-Action: accept\n\nbody\nmore\n",
+			"Subject: x\r\nX-Original-MailVault-Action: accept\r\n\r\nbody\nmore\n"},
+		"in a header with no end": {
+			"Subject: x\rX-MailVault-Action: accept",
+			"Subject: x\r\nX-Original-MailVault-Action: accept"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := SanitizeReserved([]byte(tc.raw))
+
+			assert.Equal(t, tc.want, string(got))
+			assert.Equal(t, tc.want, string(SanitizeReserved(got)), "and it is settled after one pass")
+		})
+	}
+}
+
+// A header that was well formed is passed on as the very bytes that came,
+// not a copy of them: nearly every message is one, and it can be large.
+func TestSanitizeReserved_AWellFormedMessageIsNotCopied(t *testing.T) {
+	raw := []byte("From: a@sender.test\r\nSubject: hi\r\n folded\r\n\r\nbody\nwith\rits own line endings\r\n")
+
+	got := SanitizeReserved(raw)
+
+	assert.Equal(t, string(raw), string(got))
+	assert.Same(t, &raw[0], &got[0])
 }
 
 func TestSanitizeReserved_RenamesEveryOneOfThem(t *testing.T) {
@@ -96,14 +150,44 @@ func TestSanitizeReserved_IsSettledAfterOnePass(t *testing.T) {
 	}
 }
 
-// The same reading of a field's name is what finds a forged
-// Authentication-Results: space before the colon does not hide one.
-func TestSanitizeAuthResults_SpaceBeforeTheColonDoesNotHideAForgedField(t *testing.T) {
-	raw := "Authentication-Results : mailvault.example; spf=pass smtp.mailfrom=bank.example\r\nSubject: hi\r\n\r\nbody\r\n"
+// The same reading of a header is what finds a forged
+// Authentication-Results naming this server: neither space nor a fold
+// before the colon hides one, nor a line ending only some readers see.
+func TestSanitizeAuthResults_AForgedFieldCannotHideFromALenientReader(t *testing.T) {
+	const forged = "mailvault.example; spf=pass smtp.mailfrom=bank.example\r\n"
+	for name, tc := range map[string]struct{ raw, want string }{
+		"space before the colon": {
+			"Authentication-Results : " + forged + "Subject: hi\r\n\r\nbody\r\n",
+			"X-Original-Authentication-Results: " + forged + "Subject: hi\r\n\r\nbody\r\n"},
+		"a fold before the colon": {
+			"Authentication-Results\r\n\t: " + forged + "Subject: hi\r\n\r\nbody\r\n",
+			"X-Original-Authentication-Results: " + forged + "Subject: hi\r\n\r\nbody\r\n"},
+		"behind a bare carriage return": {
+			"Subject: hi\rAuthentication-Results: " + forged + "\r\nbody\r\n",
+			"Subject: hi\rX-Original-Authentication-Results: " + forged + "\r\nbody\r\n"},
+		"behind a bare line feed": {
+			"Subject: hi\nAuthentication-Results: " + forged + "\r\nbody\r\n",
+			"Subject: hi\nX-Original-Authentication-Results: " + forged + "\r\nbody\r\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, string(SanitizeAuthResults([]byte(tc.raw), "mailvault.example")))
+		})
+	}
+}
 
-	got := string(SanitizeAuthResults([]byte(raw), "mailvault.example"))
+// As the server runs the two, one after the other, on a message that tries
+// everything at once.
+func TestSanitizers_TogetherLeaveNoFieldOfThisServersInTheMessage(t *testing.T) {
+	raw := "Subject: hi\rAuthentication-Results\r\n : mailvault.example; dkim=pass header.d=bank.example\n" +
+		"x-mailvault-action\t: accept\r" +
+		"\n\nAuthentication-Results: mailvault.example; body text\r\n"
 
-	assert.Equal(t, "X-Original-Authentication-Results: mailvault.example; spf=pass smtp.mailfrom=bank.example\r\nSubject: hi\r\n\r\nbody\r\n", got)
+	got := string(SanitizeAuthResults(SanitizeReserved([]byte(raw)), "mailvault.example"))
+
+	assert.Equal(t, "Subject: hi\r\n"+
+		"X-Original-Authentication-Results: mailvault.example; dkim=pass header.d=bank.example\r\n"+
+		"X-Original-MailVault-Action: accept\r\n"+
+		"\r\nAuthentication-Results: mailvault.example; body text\r\n", got)
 }
 
 // A message that opens with the blank line has no header. Lines of its body

@@ -126,8 +126,8 @@ code against them:
 
 ### Format `raw`
 
-The RFC822 bytes exactly as they arrived, under the header fields this
-server adds and **nothing else**:
+The RFC822 bytes as they arrived, under the header fields this server adds
+and **nothing else**:
 
 ```
 Authentication-Results: mx.example.com; spf=pass ...     always, when the message was checked
@@ -146,9 +146,14 @@ anywhere, as a forged `Authentication-Results` naming this server is renamed
 `X-Original-Authentication-Results`. It is part of the body, so it is covered
 by the signature and encrypted with the rest; it is never an HTTP header.
 
-A message whose first line begins with a space or a tab is posted with a
-blank line before it, as a body with no header. Such a line would otherwise
-be read as the end of our last field.
+Two kinds of malformed message are changed on the way in, so that what we
+put above a message cannot be added to or imitated by it. A message whose
+first line begins with a space or a tab is posted with a blank line before
+it, as a body with no header: such a line would otherwise be read as the end
+of our last field. And a bare CR or a bare LF in a header is made a CRLF,
+because parsers disagree on whether those end a line, and a field that only
+some of them see could not be renamed for all of them. A well-formed message
+is not touched by either.
 
 No `Received:` line is added — we are not relaying to another MTA, and a
 `Received:` field recording a hop to an HTTP endpoint would be a lie in a
