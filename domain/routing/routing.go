@@ -162,16 +162,29 @@ type Repository interface {
 	// VerifiedDomain returns the claim that holds name, whoever's it is:
 	// ErrNotFound when nobody does.
 	VerifiedDomain(ctx context.Context, name string) (Domain, error)
-	// RecordTXTCheck records an answer about a claim's TXT record. Present,
-	// it clears the missing date and ends any contest. Absent, it sets the
-	// missing date unless one is already set.
-	RecordTXTCheck(ctx context.Context, id string, present bool, at time.Time) error
+	// RecordTXTCheck records an answer about a claim's TXT record, asked
+	// for at at. Present, it clears the missing date and ends any contest.
+	// Absent, it sets the missing date unless one is already set.
+	//
+	// An answer asked for before the latest one recorded is not written,
+	// whichever it says, and the result is ErrOutdated: the claim has been
+	// looked at since, and what was found then stands.
+	RecordTXTCheck(ctx context.Context, id string, present bool, at time.Time) error // ErrNotFound, ErrOutdated
 	// OpenContest marks the verified claim id as contested until until,
 	// unless it already is, and returns the time in force. It also records
-	// the record as missing at at.
-	OpenContest(ctx context.Context, id string, until, at time.Time) (time.Time, error)
-	// CloseContest ends a contest without moving the domain.
-	CloseContest(ctx context.Context, id string) error
+	// the record as missing at at, when the answer that found it missing
+	// was asked for.
+	//
+	// It opens nothing on an answer asked for before the latest one
+	// recorded: ErrOutdated. Joining a contest that is already open needs
+	// no such check, since it changes nothing about it. A claim that does
+	// not hold its domain is ErrNotFound.
+	OpenContest(ctx context.Context, id string, until, at time.Time) (time.Time, error) // ErrNotFound, ErrOutdated
+	// CloseContest ends the contest on claim id that runs until until,
+	// without moving the domain. If that is no longer the contest the claim
+	// is in (it was settled, or closed and another opened), nothing is
+	// written and the result is ErrOutdated.
+	CloseContest(ctx context.Context, id string, until time.Time) error // ErrOutdated
 	// SupersedeDomain moves the verified claim from holderID to claimantID
 	// as one write: the holder becomes StatusSuperseded and the claimant
 	// StatusVerified, or neither changes. It returns ErrDomainTaken unless

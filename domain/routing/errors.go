@@ -25,6 +25,12 @@ var (
 	// ErrHoldsDomain is Repository.MarkClaim declining to touch a claim
 	// that holds its domain. No use case returns it.
 	ErrHoldsDomain = errors.New("routing: the claim holds its domain")
+	// ErrOutdated is the repository declining a write about a claim's
+	// record because the claim has been looked at, or its contest settled,
+	// since the answer the write is based on was asked for. DNS answers
+	// come back in any order, and one that arrives late must not undo what
+	// a later one decided. Nothing was written. No use case returns it.
+	ErrOutdated = errors.New("routing: the claim was looked at again since")
 	// ErrVersionMismatch: an edit to an address named the version it was
 	// based on, and the address has been edited since. Nothing was written.
 	ErrVersionMismatch = errors.New("routing: address was changed since it was read")

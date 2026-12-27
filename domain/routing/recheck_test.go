@@ -229,3 +229,70 @@ func TestRecheckDomains_StopsWhenItsContextEnds(t *testing.T) {
 
 	assert.Zero(t, c.dns.lookups)
 }
+
+// --- answers that arrive late ----------------------------------------------
+//
+// The job reads the claims that are due and only then asks DNS about each,
+// and an answer can be ten seconds coming. Whatever a request did to the
+// claim in that time was decided on a later answer, and must stand.
+
+// reopenLater has the holder end its contest and the rival open another,
+// each a minute after the last: what two requests can do while the job
+// waits for DNS. It returns when the new contest ends.
+func (c *contest) reopenLater(t *testing.T) time.Time {
+	t.Helper()
+	c.now = c.now.Add(time.Minute)
+	c.publish(c.holderRecord)
+	_, err := c.uc().VerifyDomain(context.Background(), "holder", c.holder.ID)
+	require.NoError(t, err)
+	require.Nil(t, c.get(t, c.holder).ContestedUntil, "the holder's record ended the first contest")
+
+	c.now = c.now.Add(time.Minute)
+	return c.open(t)
+}
+
+func TestRecheckDomains_ALateAnswerDoesNotCloseAContestOpenedAfterItWasAsked(t *testing.T) {
+	for _, call := range []string{
+		"RecordTXTCheck", // the first write the job makes with its answer
+		"CloseContest",   // the last one
+	} {
+		t.Run("overtaken before "+call, func(t *testing.T) {
+			c := newContest(t)
+			first := c.open(t)
+
+			// The window has run out and the zone holds nobody's record:
+			// on that answer the job closes the contest.
+			c.now = first
+			c.publish()
+			var second time.Time
+			c.m.meanwhile = map[string]func(){call: func() { second = c.reopenLater(t) }}
+
+			require.NoError(t, c.uc().RecheckDomains(context.Background()))
+
+			holder := c.get(t, c.holder)
+			require.NotNil(t, holder.ContestedUntil, "the contest opened after the job asked is not the job's to close")
+			assert.Equal(t, second, *holder.ContestedUntil)
+			assert.Equal(t, StatusVerified, holder.Status)
+			assert.Equal(t, StatusPending, c.get(t, c.rival).Status)
+		})
+	}
+}
+
+// The same answer arriving late the other way round: "the record is there",
+// asked before a request found it gone and opened a contest.
+func TestRecheckDomains_ALateAnswerDoesNotEndAContestOpenedAfterItWasAsked(t *testing.T) {
+	c := newContest(t)
+	c.now = t0.Add(25 * time.Hour)
+	var until time.Time
+	c.m.meanwhile = map[string]func(){"RecordTXTCheck": func() {
+		c.now = c.now.Add(time.Minute)
+		until = c.open(t)
+	}}
+
+	require.NoError(t, c.uc().RecheckDomains(context.Background()))
+
+	holder := c.get(t, c.holder)
+	require.NotNil(t, holder.ContestedUntil)
+	assert.Equal(t, until, *holder.ContestedUntil)
+	assert.NotNil(t, holder.TXTMissingSince)
+}

@@ -3,6 +3,9 @@ package pg
 import (
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
+	"net"
 	"sync"
 	"testing"
 	"time"
@@ -130,7 +133,10 @@ func TestRoutingRepository_AContestedDomainDeliversToNobody(t *testing.T) {
 	// A contest that closes with the record still missing does the same.
 	_, err = h.repo.OpenContest(ctx, h.holder.ID, at.Add(80*time.Hour), at.Add(8*time.Hour))
 	require.NoError(t, err)
-	require.NoError(t, h.repo.CloseContest(ctx, h.holder.ID))
+	require.ErrorIs(t, h.repo.CloseContest(ctx, h.holder.ID, at.Add(72*time.Hour)), routing.ErrOutdated,
+		"the contest that ran until then is over, and this is another")
+	require.NotNil(t, h.get(t, h.holder).ContestedUntil)
+	require.NoError(t, h.repo.CloseContest(ctx, h.holder.ID, at.Add(80*time.Hour)))
 	got = h.get(t, h.holder)
 	assert.Nil(t, got.ContestedUntil)
 	assert.NotNil(t, got.TXTMissingSince)
@@ -512,4 +518,177 @@ func TestRoutingRepository_AStaleMarkCannotUndoAClaimTakingTheDomain(t *testing.
 		require.NoError(t, err)
 		require.Equal(t, routing.StatusVerified, got.Status, "round %d: the domain must not be left with nobody", round)
 	}
+}
+
+// DNS answers come back in any order. Each write about a claim's record
+// carries when its answer was asked for, and one asked for before the last
+// one recorded is refused whichever it says: it must not end a contest
+// opened since, and must not open one on a record that was found since.
+func TestRoutingRepository_AnOlderAnswerIsNotWrittenOverALaterOne(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	h := newHeldDomain(t, startPostgresPool(t))
+	ctx := context.Background()
+	hour := func(n int) time.Time { return at.Add(time.Duration(n) * time.Hour) }
+
+	// The record was found at hour 2. An answer from hour 1 that it was
+	// gone opens no contest and records nothing.
+	require.NoError(t, h.repo.RecordTXTCheck(ctx, h.holder.ID, true, hour(2)))
+	_, err := h.repo.OpenContest(ctx, h.holder.ID, hour(73), hour(1))
+	require.ErrorIs(t, err, routing.ErrOutdated)
+	require.ErrorIs(t, h.repo.RecordTXTCheck(ctx, h.holder.ID, false, hour(1)), routing.ErrOutdated)
+	got := h.get(t, h.holder)
+	assert.Nil(t, got.ContestedUntil)
+	assert.Nil(t, got.TXTMissingSince)
+	assert.True(t, got.TXTCheckedAt.Equal(hour(2)))
+
+	// A contest opens at hour 3. An answer from hour 1 that the record was
+	// there does not end it.
+	until, err := h.repo.OpenContest(ctx, h.holder.ID, hour(75), hour(3))
+	require.NoError(t, err)
+	require.ErrorIs(t, h.repo.RecordTXTCheck(ctx, h.holder.ID, true, hour(1)), routing.ErrOutdated)
+	got = h.get(t, h.holder)
+	require.NotNil(t, got.ContestedUntil)
+	assert.True(t, got.ContestedUntil.Equal(until))
+	_, err = h.forward.ResolveRecipient(ctx, "example.com", "hello")
+	require.ErrorIs(t, err, forward.ErrDomainContested)
+
+	// Joining the contest that is open is not refused for being late, and
+	// does not move the date of the last look back.
+	joined, err := h.repo.OpenContest(ctx, h.holder.ID, hour(99), hour(1))
+	require.NoError(t, err)
+	assert.True(t, joined.Equal(until))
+	assert.True(t, h.get(t, h.holder).TXTCheckedAt.Equal(hour(3)))
+
+	// Two answers asked for in the same instant are both written.
+	require.NoError(t, h.repo.RecordTXTCheck(ctx, h.holder.ID, false, hour(3)))
+
+	// A claim that is not there is not found, and is not "outdated".
+	const nobody = "00000000-0000-0000-0000-000000000000"
+	require.ErrorIs(t, h.repo.RecordTXTCheck(ctx, nobody, true, hour(9)), routing.ErrNotFound)
+	_, err = h.repo.OpenContest(ctx, nobody, hour(99), hour(9))
+	require.ErrorIs(t, err, routing.ErrNotFound)
+}
+
+// slowZone is a DNS zone that can hold one answer back: the recheck job's
+// lookup, kept waiting while requests go on using the zone.
+type slowZone struct {
+	mu      sync.Mutex
+	records []string
+	hold    bool
+
+	asked   chan struct{} // closed when the held lookup has read its answer
+	release chan struct{} // closed to let it return
+}
+
+func (z *slowZone) publish(records ...string) {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	z.records = records
+}
+
+// holdNext makes the next lookup wait for release after reading its answer.
+func (z *slowZone) holdNext() {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	z.hold = true
+}
+
+func (z *slowZone) LookupTXT(ctx context.Context, name string) ([]string, error) {
+	z.mu.Lock()
+	recs, held := append([]string(nil), z.records...), z.hold
+	z.hold = false
+	z.mu.Unlock()
+
+	if held {
+		close(z.asked)
+		select {
+		case <-z.release:
+		case <-ctx.Done():
+		}
+	}
+	if len(recs) == 0 {
+		return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
+	}
+	return recs, nil
+}
+
+// testClock is a clock a test moves, read from more than one goroutine.
+type testClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *testClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+// The recheck job asks DNS about a contest whose window has run out and is
+// kept waiting for the answer. In that time the holder ends the contest and
+// the rival opens another. The job's answer, when it comes, is about a
+// contest that no longer exists: it must not close the one that does, and
+// mail for the domain must go on being held.
+func TestRoutingRepository_ARecheckOvertakenByRequestsLeavesTheNewContestOpen(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	h := newHeldDomain(t, startPostgresPool(t))
+	ctx := context.Background()
+
+	const window = 72 * time.Hour
+	holderRecord, rivalRecord := routing.TXTValue("tok-holder"), routing.TXTValue("tok-rival")
+	clock := &testClock{now: at.Add(time.Hour)}
+	zone := &slowZone{asked: make(chan struct{}), release: make(chan struct{})}
+	uc := routing.New(h.repo, zone, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		routing.WithClock(clock.Now), routing.WithContestWindow(window))
+
+	// The first contest: the rival's record is published, the holder's gone.
+	zone.publish(rivalRecord)
+	_, err := uc.VerifyDomain(ctx, h.rival.UserID, h.rival.ID)
+	var contested *routing.ContestedError
+	require.ErrorAs(t, err, &contested)
+	first := contested.Until
+
+	// Its window runs out with nobody's record in the zone. The job reads
+	// the claim, asks, and is kept waiting with "nobody's" as its answer.
+	clock.advance(window)
+	zone.publish()
+	zone.holdNext()
+	done := make(chan error, 1)
+	go func() { done <- uc.RecheckDomains(ctx) }()
+	<-zone.asked
+
+	// Meanwhile the holder publishes its record and ends the contest...
+	clock.advance(time.Minute)
+	zone.publish(holderRecord)
+	_, err = uc.VerifyDomain(ctx, h.holder.UserID, h.holder.ID)
+	require.NoError(t, err)
+	require.Nil(t, h.get(t, h.holder).ContestedUntil)
+
+	// ...and loses it again, and the rival opens another.
+	clock.advance(time.Minute)
+	zone.publish(rivalRecord)
+	_, err = uc.VerifyDomain(ctx, h.rival.UserID, h.rival.ID)
+	require.ErrorAs(t, err, &contested)
+	second := contested.Until
+	require.True(t, second.After(first))
+
+	close(zone.release)
+	require.NoError(t, <-done)
+
+	holder := h.get(t, h.holder)
+	require.NotNil(t, holder.ContestedUntil, "the job closed a contest opened after it asked")
+	assert.True(t, holder.ContestedUntil.Equal(second))
+	assert.Equal(t, routing.StatusVerified, holder.Status)
+	_, err = h.forward.ResolveRecipient(ctx, "example.com", "hello")
+	require.ErrorIs(t, err, forward.ErrDomainContested, "mail is held for as long as the contest is open")
 }

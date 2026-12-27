@@ -50,7 +50,7 @@ func (uc *UseCase) RecheckDomains(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := uc.recheck(ctx, holder, now); err != nil {
+		if err := uc.recheck(ctx, holder); err != nil {
 			if failed == 0 {
 				first, firstID = err, holder.ID
 			}
@@ -63,7 +63,17 @@ func (uc *UseCase) RecheckDomains(ctx context.Context) error {
 	return nil
 }
 
-func (uc *UseCase) recheck(ctx context.Context, holder Domain, now time.Time) error {
+// recheck looks at one claim and acts on the answer.
+//
+// holder is what the run read before it asked DNS anything, and the answer
+// can be a long time coming: a request may have looked at the same claim,
+// ended its contest or opened another in between. So every write here names
+// what it is based on (when the question was asked, which contest is being
+// ended) and the repository refuses it if that is no longer how things
+// stand. A refusal is not a failure. It means somebody with a later answer
+// has already decided, and this one has nothing to add.
+func (uc *UseCase) recheck(ctx context.Context, holder Domain) error {
+	asked := uc.now()
 	lookupCtx, cancel := context.WithTimeout(ctx, recheckLookupTimeout)
 	recs, err := uc.lookupRecords(lookupCtx, holder.Name, holder.ID)
 	cancel()
@@ -73,24 +83,35 @@ func (uc *UseCase) recheck(ctx context.Context, holder Domain, now time.Time) er
 	}
 
 	present := published(recs, holder.VerificationToken)
-	if err := uc.repo.RecordTXTCheck(ctx, holder.ID, present, now); err != nil {
+	err = uc.repo.RecordTXTCheck(ctx, holder.ID, present, asked)
+	switch {
+	case errors.Is(err, ErrOutdated):
+		return nil
+	case err != nil:
 		return err
 	}
-	if present || holder.ContestedUntil == nil || now.Before(*holder.ContestedUntil) {
+	if present || holder.ContestedUntil == nil || asked.Before(*holder.ContestedUntil) {
 		return nil
 	}
 
 	claimant, err := uc.repo.ClaimantWithRecord(ctx, holder.Name, publishedTokens(recs))
 	switch {
 	case errors.Is(err, ErrNotFound):
+		err := uc.repo.CloseContest(ctx, holder.ID, *holder.ContestedUntil)
+		switch {
+		case errors.Is(err, ErrOutdated):
+			return nil
+		case err != nil:
+			return err
+		}
 		uc.log.InfoContext(ctx, "domain contest closed: no claim's record is published, the holder keeps the domain",
 			"domain_id", holder.ID)
-		return uc.repo.CloseContest(ctx, holder.ID)
+		return nil
 	case err != nil:
 		return err
 	}
 
-	err = uc.repo.SupersedeDomain(ctx, holder.ID, claimant.ID, now)
+	err = uc.repo.SupersedeDomain(ctx, holder.ID, claimant.ID, asked)
 	switch {
 	case errors.Is(err, ErrDomainTaken):
 		// A request settled it first, or the holder's record came back.

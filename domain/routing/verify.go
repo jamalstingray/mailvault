@@ -109,8 +109,19 @@ func isToken(s string) bool {
 // is one the repository refuses for a claim that holds its domain.
 func (uc *UseCase) VerifyDomain(ctx context.Context, userID, id string) (Domain, error) {
 	d, err := uc.verifyDomain(ctx, userID, id)
-	if errors.Is(err, ErrHoldsDomain) {
+	if errors.Is(err, ErrOutdated) {
+		// The holder was looked at between this request's question to DNS
+		// and its write, and this answer is the older of the two. Ask once
+		// more, so the caller is answered from what DNS says now.
+		d, err = uc.verifyDomain(ctx, userID, id)
+	}
+	switch {
+	case errors.Is(err, ErrHoldsDomain):
 		return uc.repo.GetDomain(ctx, userID, id)
+	case errors.Is(err, ErrOutdated):
+		// Overtaken twice running. Nothing was decided or written, which
+		// is what this error already means to a caller: ask again.
+		return Domain{}, fmt.Errorf("%w: the domain was being looked at by another request", ErrDNSUnavailable)
 	}
 	return d, err
 }
@@ -121,15 +132,19 @@ func (uc *UseCase) verifyDomain(ctx context.Context, userID, id string) (Domain,
 		return Domain{}, err
 	}
 
+	// When the question was asked, not when it was answered: that is the
+	// time the answer is good for, and what the repository orders two
+	// answers about one claim by.
+	now := uc.now()
 	recs, err := uc.lookupRecords(ctx, d.Name, id)
 	if err != nil {
 		return Domain{}, err
 	}
 	mine := published(recs, d.VerificationToken)
-	now := uc.now()
 
 	if d.Status == StatusVerified {
-		if err := uc.repo.RecordTXTCheck(ctx, id, mine, now); err != nil {
+		// ErrOutdated: a later look has been recorded, and it stands.
+		if err := uc.repo.RecordTXTCheck(ctx, id, mine, now); err != nil && !errors.Is(err, ErrOutdated) {
 			return Domain{}, err
 		}
 		if !mine {
@@ -157,7 +172,7 @@ func (uc *UseCase) verifyDomain(ctx context.Context, userID, id string) (Domain,
 	if published(recs, holder.VerificationToken) {
 		// Seeing the holder's record is an answer about it like any other,
 		// and it ends a contest whoever asked.
-		if err := uc.repo.RecordTXTCheck(ctx, holder.ID, true, now); err != nil {
+		if err := uc.repo.RecordTXTCheck(ctx, holder.ID, true, now); err != nil && !errors.Is(err, ErrOutdated) {
 			return Domain{}, err
 		}
 		return Domain{}, uc.refuseTaken(ctx, d)
@@ -204,7 +219,7 @@ func (uc *UseCase) takeFreeDomain(ctx context.Context, d Domain, now time.Time) 
 		}
 		return Domain{}, err
 	}
-	if err := uc.repo.RecordTXTCheck(ctx, d.ID, true, now); err != nil {
+	if err := uc.repo.RecordTXTCheck(ctx, d.ID, true, now); err != nil && !errors.Is(err, ErrOutdated) {
 		return Domain{}, err
 	}
 	uc.log.InfoContext(ctx, "domain verified", "domain_id", d.ID)

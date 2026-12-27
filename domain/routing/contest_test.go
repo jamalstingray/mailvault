@@ -27,12 +27,16 @@ func (m *memRepo) VerifiedDomain(_ context.Context, name string) (Domain, error)
 }
 
 func (m *memRepo) RecordTXTCheck(_ context.Context, id string, present bool, at time.Time) error {
+	m.interleave("RecordTXTCheck")
 	if err := m.failRecord[id]; err != nil {
 		return err
 	}
 	d, ok := m.domains[id]
 	if !ok {
 		return ErrNotFound
+	}
+	if d.TXTCheckedAt != nil && at.Before(*d.TXTCheckedAt) {
+		return ErrOutdated
 	}
 	d.TXTCheckedAt = &at
 	switch {
@@ -51,21 +55,28 @@ func (m *memRepo) OpenContest(_ context.Context, id string, until, at time.Time)
 	if !ok || d.Status != StatusVerified {
 		return time.Time{}, ErrNotFound
 	}
+	late := d.TXTCheckedAt != nil && at.Before(*d.TXTCheckedAt)
 	if d.ContestedUntil == nil {
+		if late {
+			return time.Time{}, ErrOutdated
+		}
 		d.ContestedUntil = &until
 	}
 	if d.TXTMissingSince == nil {
 		d.TXTMissingSince = &at
 	}
-	d.TXTCheckedAt = &at
+	if !late {
+		d.TXTCheckedAt = &at
+	}
 	m.domains[id] = d
 	return *d.ContestedUntil, nil
 }
 
-func (m *memRepo) CloseContest(_ context.Context, id string) error {
+func (m *memRepo) CloseContest(_ context.Context, id string, until time.Time) error {
+	m.interleave("CloseContest")
 	d, ok := m.domains[id]
-	if !ok {
-		return ErrNotFound
+	if !ok || d.ContestedUntil == nil || !d.ContestedUntil.Equal(until) {
+		return ErrOutdated
 	}
 	d.ContestedUntil = nil
 	m.domains[id] = d
@@ -531,4 +542,51 @@ func TestVerifyDomain_ASupersededClaimThatJustGotTheDomainBackIsToldSo(t *testin
 
 	require.NoError(t, err)
 	assert.Equal(t, StatusVerified, got.Status)
+}
+
+// A claimant's answer ("the holder's record is gone") can be overtaken too:
+// the holder's record is found by a later look before the claimant's request
+// writes. No contest opens on the older answer. The request asks again, and
+// answers from what DNS says now.
+func TestVerifyDomain_AnAnswerOvertakenByALaterLookOpensNoContest(t *testing.T) {
+	c := newContest(t)
+	c.publish(c.rivalRecord)
+	c.dns.lookups = 0
+	c.m.meanwhile = map[string]func(){"OpenContest": func() {
+		c.now = c.now.Add(time.Minute)
+		c.publish(c.holderRecord, c.rivalRecord)
+		_, err := c.uc().VerifyDomain(context.Background(), "holder", c.holder.ID)
+		require.NoError(t, err)
+	}}
+
+	_, err := c.uc().VerifyDomain(context.Background(), "rival", c.rival.ID)
+
+	require.ErrorIs(t, err, ErrDomainTaken, "both records are published now: the holder keeps the domain")
+	holder := c.get(t, c.holder)
+	assert.Nil(t, holder.ContestedUntil)
+	assert.Nil(t, holder.TXTMissingSince)
+	assert.Equal(t, 3, c.dns.lookups, "the rival's, the holder's, and the rival's again")
+}
+
+// A contest that is open is joined whatever the age of the answer: joining
+// changes nothing about it, and refusing would tell a claimant whose record
+// is published that it is not.
+func TestVerifyDomain_AnOlderAnswerStillJoinsAnOpenContest(t *testing.T) {
+	c := newContest(t)
+	c.publish(c.rivalRecord)
+	var until time.Time
+	c.m.meanwhile = map[string]func(){"OpenContest": func() {
+		c.now = c.now.Add(time.Minute)
+		var err error
+		until, err = c.m.OpenContest(context.Background(), c.holder.ID, c.now.Add(window), c.now)
+		require.NoError(t, err)
+		c.now = c.now.Add(-time.Minute)
+	}}
+
+	_, err := c.uc().VerifyDomain(context.Background(), "rival", c.rival.ID)
+
+	var contested *ContestedError
+	require.ErrorAs(t, err, &contested)
+	assert.Equal(t, until, contested.Until)
+	assert.Equal(t, t0.Add(time.Minute), *c.get(t, c.holder).TXTCheckedAt, "the date of the last look does not go back")
 }

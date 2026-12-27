@@ -30,62 +30,105 @@ func (r *RoutingRepository) VerifiedDomain(ctx context.Context, name string) (ro
 	return d, nil
 }
 
+// An answer is written only if no later one has been: DNS answers come back
+// in any order, and the one asked for first must not undo what the one asked
+// for last found. The second column tells a refusal from a claim that is
+// not there.
+//
 // updated_at is left alone: it says when the claim last changed, and a
 // look that found the record where it was has changed nothing.
 const recordTXTCheckSQL = `
-UPDATE domains
-SET txt_checked_at    = $3,
-    txt_missing_since = CASE WHEN $2::boolean THEN NULL ELSE COALESCE(txt_missing_since, $3) END,
-    contested_until   = CASE WHEN $2::boolean THEN NULL ELSE contested_until END
-WHERE id = $1`
+WITH recorded AS (
+    UPDATE domains
+    SET txt_checked_at    = $3,
+        txt_missing_since = CASE WHEN $2::boolean THEN NULL ELSE COALESCE(txt_missing_since, $3) END,
+        contested_until   = CASE WHEN $2::boolean THEN NULL ELSE contested_until END
+    WHERE id = $1 AND (txt_checked_at IS NULL OR txt_checked_at <= $3)
+    RETURNING id
+)
+SELECT EXISTS (SELECT 1 FROM recorded), EXISTS (SELECT 1 FROM domains WHERE id = $1)`
 
 // RecordTXTCheck records an answer about a claim's TXT record: see
 // routing.Repository.
 func (r *RoutingRepository) RecordTXTCheck(ctx context.Context, id string, present bool, at time.Time) error {
-	tag, err := r.pool.Exec(ctx, recordTXTCheckSQL, id, present, at)
+	var recorded, exists bool
+	err := r.pool.QueryRow(ctx, recordTXTCheckSQL, id, present, at).Scan(&recorded, &exists)
 	switch {
 	case isUnreadableID(err):
 		return routing.ErrNotFound
 	case err != nil:
 		return fmt.Errorf("recording a look at a domain's record: %w", err)
+	case recorded:
+		return nil
+	case exists:
+		return routing.ErrOutdated
 	}
-	if tag.RowsAffected() == 0 {
-		return routing.ErrNotFound
-	}
-	return nil
+	return routing.ErrNotFound
 }
 
 // COALESCE keeps the window a first request opened: asking again must not
 // push its end back, or a contest could be kept open for ever.
+//
+// A contest is opened only on an answer at least as late as the last one
+// recorded: the holder's record may have been found since this answer said
+// it was gone. Joining a contest that is already open changes nothing about
+// it, so that needs no such check, and GREATEST keeps a late answer from
+// moving the date of the last look back.
 const openContestSQL = `
-UPDATE domains
-SET contested_until   = COALESCE(contested_until, $2),
-    txt_missing_since = COALESCE(txt_missing_since, $3),
-    txt_checked_at    = $3,
-    updated_at        = now()
-WHERE id = $1 AND verification_status = 'verified'
-RETURNING contested_until`
+WITH opened AS (
+    UPDATE domains
+    SET contested_until   = COALESCE(contested_until, $2),
+        txt_missing_since = COALESCE(txt_missing_since, $3),
+        txt_checked_at    = GREATEST(txt_checked_at, $3),
+        updated_at        = now()
+    WHERE id = $1 AND verification_status = 'verified'
+      AND (contested_until IS NOT NULL OR txt_checked_at IS NULL OR txt_checked_at <= $3)
+    RETURNING contested_until
+)
+SELECT (SELECT contested_until FROM opened),
+       EXISTS (SELECT 1 FROM domains WHERE id = $1 AND verification_status = 'verified')`
 
 // OpenContest marks the verified claim id as contested: see
 // routing.Repository. A claim that does not hold its domain is ErrNotFound.
 func (r *RoutingRepository) OpenContest(ctx context.Context, id string, until, at time.Time) (time.Time, error) {
-	var inForce time.Time
-	err := r.pool.QueryRow(ctx, openContestSQL, id, until, at).Scan(&inForce)
+	var (
+		inForce *time.Time
+		holds   bool
+	)
+	err := r.pool.QueryRow(ctx, openContestSQL, id, until, at).Scan(&inForce, &holds)
 	switch {
-	case errors.Is(err, pgx.ErrNoRows), isUnreadableID(err):
+	case isUnreadableID(err):
 		return time.Time{}, routing.ErrNotFound
 	case err != nil:
 		return time.Time{}, fmt.Errorf("opening a contest: %w", err)
+	case inForce != nil:
+		return *inForce, nil
+	case holds:
+		return time.Time{}, routing.ErrOutdated
 	}
-	return inForce, nil
+	return time.Time{}, routing.ErrNotFound
 }
 
-const closeContestSQL = `UPDATE domains SET contested_until = NULL, updated_at = now() WHERE id = $1`
+// The contest is named by when it ends, which no two contests on a claim
+// share: closing by id alone would close whichever contest the claim is in
+// by the time the statement runs, and that may be one opened after the look
+// this was decided on.
+const closeContestSQL = `
+UPDATE domains SET contested_until = NULL, updated_at = now()
+WHERE id = $1 AND contested_until = $2`
 
-// CloseContest ends a contest without moving the domain.
-func (r *RoutingRepository) CloseContest(ctx context.Context, id string) error {
-	if _, err := r.pool.Exec(ctx, closeContestSQL, id); err != nil {
+// CloseContest ends the contest on id that runs until until, without moving
+// the domain: see routing.Repository.
+func (r *RoutingRepository) CloseContest(ctx context.Context, id string, until time.Time) error {
+	tag, err := r.pool.Exec(ctx, closeContestSQL, id, until)
+	switch {
+	case isUnreadableID(err):
+		return routing.ErrOutdated
+	case err != nil:
 		return fmt.Errorf("closing a contest: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return routing.ErrOutdated
 	}
 	return nil
 }
