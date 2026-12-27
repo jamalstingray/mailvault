@@ -26,12 +26,60 @@ func (g *globals) storeKey(key string) error {
 // is the command's payload and a caller may pipe it; the warning goes to
 // stderr, because it is for a human. Where the key ended up is printed by the
 // caller, once it knows.
-func (g *globals) printNewKey(key string) {
+//
+// The error is the write of the key itself failing: a closed pipe, a full
+// disk behind a redirect. It is the one write here that must not be lost
+// quietly, since the server cannot show the key a second time.
+func (g *globals) printNewKey(key string) error {
 	p := g.printer()
 	p.Notef("")
 	p.Notef("Your API key. It is shown once and the server cannot show it again:")
-	_, _ = fmt.Fprintln(g.stdout, key)
+	_, err := fmt.Fprintln(g.stdout, key)
 	p.Notef("")
+	return err
+}
+
+// outputError is a command that did what it was asked and then could not
+// write the result. It exits 1: the caller did not get its output, and must
+// not take the silence for success.
+func outputError(err error) error {
+	return fmt.Errorf("writing the output: %w", err)
+}
+
+// reportRegistration says where the key of an account that was just created
+// ended up, given what became of showing it and of storing it, and returns
+// the command's error.
+//
+// The two are tried independently, because either can fail alone and the
+// account exists either way: its email is taken, and registering again is
+// refused. What the user needs to hear is whether a copy of the key
+// survives and where. The key itself is never written to stderr to make up
+// for a failed stdout: stderr is where logs are collected.
+func (g *globals) reportRegistration(email string, showErr, storeErr error) error {
+	p := g.printer()
+	switch {
+	case showErr == nil && storeErr == nil:
+		if !p.json {
+			p.Notef("Stored in %s.", g.configPath)
+		}
+		return nil
+
+	case showErr == nil:
+		p.Notef("Warning: the API key above could not be saved to %s: %v", g.configPath, storeErr)
+		p.Notef("It was printed above and nowhere else. Store it yourself, then pass it with --api-key or: mailvault login")
+		return storeErr
+
+	case storeErr == nil:
+		p.Notef("Warning: the account was created, but its API key could not be written to the output: %v", showErr)
+		p.Notef("Nothing is lost: the key is stored in %s and later commands use it. Do not register again.", g.configPath)
+		return outputError(showErr)
+	}
+
+	p.Notef("The account %s was created, but its API key is lost:", email)
+	p.Notef("it could not be written to the output (%v), nor saved to %s (%v).", showErr, g.configPath, storeErr)
+	p.Notef("The server cannot show it again, and this email is now registered.")
+	p.Notef("Whoever runs the server can issue the account another key: mailvaultd issue-key %s", email)
+	return outputError(showErr)
 }
 
 func newRegisterCmd(g *globals) *cobra.Command {
@@ -58,33 +106,23 @@ func newRegisterCmd(g *globals) *cobra.Command {
 			}
 
 			// The server mints this plaintext once and can never show it
-			// again, so it reaches stdout before anything that can fail. A
-			// config file that cannot be written - a read-only filesystem, an
-			// unwritable HOME, a full disk - must not take the only copy of
-			// the credential with it, leaving an account whose email is now
-			// taken and whose key is gone.
+			// again, so it reaches stdout before anything else that can
+			// fail, and it is stored whether or not that worked. A config
+			// file that cannot be written must not take the only copy of
+			// the credential with it, and neither must an output that
+			// cannot: either way the account exists and its email is taken.
 			p := g.printer()
+			var showErr error
 			if p.json {
-				if err := p.JSON(struct {
+				showErr = p.JSON(struct {
 					User   mailvault.User `json:"user"`
 					APIKey string         `json:"api_key"`
-				}{User: user, APIKey: key}); err != nil {
-					return err
-				}
+				}{User: user, APIKey: key})
 			} else {
 				p.Fields("email:", user.Email, "id:", user.ID)
-				g.printNewKey(key)
+				showErr = g.printNewKey(key)
 			}
-
-			if err := g.storeKey(key); err != nil {
-				p.Notef("Warning: the API key above could not be saved to %s: %v", g.configPath, err)
-				p.Notef("It was printed above and nowhere else. Store it yourself, then pass it with --api-key or: mailvault login")
-				return err
-			}
-			if !p.json {
-				p.Notef("Stored in %s.", g.configPath)
-			}
-			return nil
+			return g.reportRegistration(user.Email, showErr, g.storeKey(key))
 		},
 	}
 
@@ -258,16 +296,25 @@ func newKeysCmd(g *globals) *cobra.Command {
 				return err
 			}
 
-			p := g.printer()
-			if p.json {
-				return p.JSON(key)
-			}
-			p.Fields("id:", key.ID, "name:", key.Name)
 			// Deliberately not stored: this key is for somewhere else, and
-			// overwriting the working credential would be a surprise.
-			p.Notef("")
-			p.Notef("The new API key. It is shown once and the server cannot show it again:")
-			_, _ = fmt.Fprintln(g.stdout, key.Key)
+			// overwriting the working credential would be a surprise. So
+			// the output is the key's only copy, and a write that fails
+			// has to be said: the key exists on the server all the same.
+			p := g.printer()
+			var showErr error
+			if p.json {
+				showErr = p.JSON(key)
+			} else {
+				p.Fields("id:", key.ID, "name:", key.Name)
+				p.Notef("")
+				p.Notef("The new API key. It is shown once and the server cannot show it again:")
+				_, showErr = fmt.Fprintln(g.stdout, key.Key)
+			}
+			if showErr != nil {
+				p.Notef("Warning: key %s (%q) was created, but it could not be written to the output: %v", key.ID, key.Name, showErr)
+				p.Notef("It cannot be shown again. Revoke it, then create another: mailvault keys revoke %s", key.ID)
+				return outputError(showErr)
+			}
 			return nil
 		},
 	}

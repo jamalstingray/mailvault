@@ -33,6 +33,16 @@ it rather than use a key other local users can see.
 
 A server with `REGISTRATION_TOKEN` set needs `--token` on `register`.
 
+The server shows a key once, so `register` treats printing it and storing it
+as two separate things, and tries both whatever happens to the first. If the
+config file cannot be written, the key is still on stdout (exit 2). If
+stdout cannot be written, a closed pipe or a full disk behind a redirect,
+the key is still stored and later commands use it (exit 1). If both fail the
+key is gone and the email is taken: whoever runs the server can issue the
+account another with [`mailvaultd issue-key`](running.md). `keys new` stores
+nothing, so when its output cannot be written it exits 1 and names the key
+to revoke. No command writes a key to stderr.
+
 ## Forwarding your first address
 
 ```bash

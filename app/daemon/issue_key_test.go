@@ -117,3 +117,31 @@ func TestIssueKey_RunsOnlyWhereTheDatabaseIs(t *testing.T) {
 	require.ErrorContains(t, err, "ROLE=smtp")
 	assert.Empty(t, stdout.String())
 }
+
+// failingWriter is an output that takes nothing: a closed pipe, or a
+// redirect to a disk that is full.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+// The key is in the database before it is written out. If the write fails
+// the command must not report success: the operator would hand on a key
+// nobody has. It says which key that was, so it can be revoked, and it does
+// not put the key on stderr instead.
+func TestIssueKey_AKeyThatCouldNotBeWrittenIsAFailure(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires docker")
+	}
+	accounts, user, dsn := lockedOutAccount(t, "owner@example.com")
+
+	var stderr bytes.Buffer
+	err := IssueKey(context.Background(), Config{DatabaseURL: dsn}, []string{"owner@example.com"}, failingWriter{}, &stderr)
+
+	require.ErrorIs(t, err, io.ErrClosedPipe)
+	keys, listErr := accounts.ListKeys(context.Background(), user.ID)
+	require.NoError(t, listErr)
+	require.Len(t, keys, 1, "the key was issued before the write failed")
+	assert.Contains(t, err.Error(), keys[0].ID, "the operator is told which key to have revoked")
+	assert.Contains(t, err.Error(), "mailvault keys revoke")
+	assert.NotContains(t, err.Error()+stderr.String(), account.KeyPrefix, "the key is not written anywhere else")
+}

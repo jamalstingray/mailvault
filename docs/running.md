@@ -215,7 +215,9 @@ that is `docker exec <container> mailvaultd issue-key you@example.com`. The
 key is printed on stdout and nothing else is, so it can be piped to where it
 is going; what is said about it goes to stderr. It shows up in `mailvault keys
 list` like any other key, and nothing the account already had is revoked: a
-key that leaked still has to be revoked by its holder.
+key that leaked still has to be revoked by its holder. If the key cannot be
+written to stdout the command fails and names the key it made, which nobody
+has: run it again, and have the holder revoke the first.
 
 The command does not check who is asking. Confirming that the request comes
 from the account's holder is yours to do before you run it.

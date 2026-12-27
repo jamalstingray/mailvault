@@ -78,6 +78,12 @@ func IssueKey(ctx context.Context, cfg Config, args []string, stdout, stderr io.
 
 	_, _ = fmt.Fprintf(stderr, "Issued key %s (%q) for %s.\n", key.ID, key.Name, user.Email)
 	_, _ = fmt.Fprintln(stderr, "It is shown once, below, and cannot be shown again. No other key was revoked.")
-	_, _ = fmt.Fprintln(stdout, plaintext)
+	if _, err := fmt.Fprintln(stdout, plaintext); err != nil {
+		// The key is in the database whether or not it reached anyone. It
+		// is not repeated on stderr, which is where logs are kept.
+		return fmt.Errorf("key %s was issued, but it could not be written to the output and cannot be shown again: %w. "+
+			"Run the command again for another key; the account's holder can then revoke %s with: mailvault keys revoke %s",
+			key.ID, err, key.ID, key.ID)
+	}
 	return nil
 }
