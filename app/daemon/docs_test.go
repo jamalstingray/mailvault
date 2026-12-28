@@ -232,3 +232,86 @@ func TestDocs_EveryLinkInAReleaseArchiveLeadsToAFileInIt(t *testing.T) {
 		})
 	}
 }
+
+// releaseArchivesEnv names the directory scripts/release-verify.sh unpacks
+// a build's archives into, one directory for each archive, named as the
+// archive is without its extension.
+const releaseArchivesEnv = "MAILVAULT_RELEASE_ARCHIVES"
+
+// The tests above read .goreleaser.yaml the way this file understands it.
+// This one reads what goreleaser made of it: the unpacked archives of a
+// real build. Each has to hold its executable and the documents the
+// configuration lists, no more and no fewer, and every link between those
+// documents has to lead to a file that came out of the same archive.
+//
+// It runs only where a build was unpacked for it, which is `make
+// release-verify`: on a snapshot before a tag, and in the release workflow
+// on the files that are then uploaded.
+func TestRelease_EveryArchiveHoldsWhatItsDocumentsLinkTo(t *testing.T) {
+	dir := os.Getenv(releaseArchivesEnv)
+	if dir == "" {
+		t.Skipf("%s is not set: make release-verify runs this on a build's archives", releaseArchivesEnv)
+	}
+	listed := archiveFiles(t)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+
+	perBinary := map[string]int{}
+	for _, e := range entries {
+		require.True(t, e.IsDir(), "%s: expected one directory for each archive", e.Name())
+		binary, _, ok := strings.Cut(e.Name(), "_")
+		require.True(t, ok, "%s is not named like an archive", e.Name())
+		want, ok := listed[binary]
+		require.True(t, ok, "%s: .goreleaser.yaml has no archive %q", e.Name(), binary)
+		perBinary[binary]++
+
+		t.Run(e.Name(), func(t *testing.T) {
+			// An os.Root, so that a link out of the archive ("../x") is a
+			// link that leads nowhere and not a file found beside it.
+			root, err := os.OpenRoot(filepath.Join(dir, e.Name()))
+			require.NoError(t, err)
+			defer func() { require.NoError(t, root.Close()) }()
+
+			var got []string
+			require.NoError(t, fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+				if err != nil || d.IsDir() {
+					return err
+				}
+				got = append(got, path)
+				return nil
+			}))
+			assert.ElementsMatch(t, append([]string{binary}, want...), got,
+				"the archive holds its executable and the files .goreleaser.yaml lists, as this test reads that list")
+
+			info, err := root.Stat(binary)
+			require.NoError(t, err)
+			assert.NotZero(t, info.Mode()&0o111, "%s is not executable", binary)
+
+			docs := map[string]string{}
+			for _, f := range got {
+				if strings.HasSuffix(f, ".md") {
+					b, err := root.ReadFile(f)
+					require.NoError(t, err)
+					docs[f] = string(b)
+				}
+			}
+			checked := 0
+			for f, doc := range docs {
+				for _, l := range relativeLinks(f, doc) {
+					checked++
+					if _, err := root.Stat(l.target); err != nil {
+						assert.Fail(t, "a link to a file the archive does not hold", "%s links to %s", f, l.url)
+						continue
+					}
+					if l.fragment != "" && strings.HasSuffix(l.target, ".md") {
+						assert.True(t, headingAnchors(docs[l.target])[l.fragment], "%s links to %s: %s has no such heading", f, l.url, l.target)
+					}
+				}
+			}
+			assert.Greater(t, checked, 40, "the links are being found at all")
+		})
+	}
+	for binary := range listed {
+		assert.Equal(t, 4, perBinary[binary], "archives of %s: one for each of linux and darwin on amd64 and arm64", binary)
+	}
+}

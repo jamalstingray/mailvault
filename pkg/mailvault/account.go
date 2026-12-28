@@ -94,7 +94,7 @@ func (c *Client) ListKeysPage(ctx context.Context, o ListKeysOptions) (KeyPage, 
 // or revoked while the pages are read may or may not appear, and every other
 // key appears once.
 func (c *Client) ListKeys(ctx context.Context) ([]APIKey, error) {
-	return everyPage("keys", func(cursor string) ([]APIKey, string, error) {
+	return everyPage(ctx, "keys", func(x APIKey) string { return x.ID }, func(cursor string) ([]APIKey, string, error) {
 		page, err := c.ListKeysPage(ctx, ListKeysOptions{Cursor: cursor})
 		return page.Keys, page.NextCursor, err
 	})

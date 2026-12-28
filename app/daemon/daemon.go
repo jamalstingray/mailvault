@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/guilhermebr/gox/logger"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/mailvault/mailvault/app/api"
 	"github.com/mailvault/mailvault/app/smtpd"
 	"github.com/mailvault/mailvault/domain/account"
@@ -29,12 +29,6 @@ import (
 	"github.com/mailvault/mailvault/internal/agecrypt"
 	"github.com/mailvault/mailvault/internal/egress"
 	"github.com/mailvault/mailvault/internal/websign"
-
-	// Registers the "pgx" database/sql driver that migrate (below) opens its
-	// dedicated migration connection through. pgxpool does not register it,
-	// and without this the daemon's first startup migration fails with
-	// "unknown driver" instead of applying the schema.
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // unconfiguredRelay refuses every send. It exists so a development daemon
@@ -190,14 +184,14 @@ func smtpConnectionCapWarning(cfg Config) (msg string, ok bool) {
 
 // registrationWarning reports whether cfg leaves account registration open
 // on a deployment that is not a development one, and the message build
-// should warn with when it does. "Not development" is the line every other
-// guard in this package draws: a deployment called staging, or anything
-// else, is as reachable as one called production. A role that serves no API
-// has no registration to leave open. Pure and side-effect free so it can be
-// tested directly without capturing a logger.
+// should warn with when it does. Config.validateRegistration has already
+// refused one left open by a forgotten token, so this is the operator's own
+// choice, said back at every start. A role that serves no API has no
+// registration to leave open. Pure and side-effect free so it can be tested
+// directly without capturing a logger.
 func registrationWarning(cfg Config) (msg string, ok bool) {
-	if cfg.roleServesAPI() && cfg.Environment != "development" && cfg.RegistrationToken == "" {
-		return "REGISTRATION_TOKEN is empty: anyone who can reach the API can register an account on this host", true
+	if cfg.roleServesAPI() && cfg.Environment != "development" && cfg.RegistrationOpen {
+		return "REGISTRATION_OPEN is set: anyone who can reach the API can register an account on this host", true
 	}
 	return "", false
 }
@@ -688,11 +682,18 @@ func buildMail(cfg Config, resolver forward.Repository, delivery forward.Poster,
 // comment, and the rolling-deploy connection exhaustion it records). So this
 // opens its own, caps it at one connection since migrations are serial
 // anyway, and closes it before returning.
+//
+// The URL is read as the pool reads it, and the connection opened from the
+// part of it that describes a connection. DATABASE_URL is where the pool is
+// sized (pool_max_conns), and a connection opened from the URL itself hands
+// every parameter it does not know to PostgreSQL as a setting, which
+// refuses pool_max_conns and stops startup.
 func migrate(dsn string) error {
-	db, err := sql.Open("pgx", dsn)
+	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return fmt.Errorf("opening migration connection: %w", err)
 	}
+	db := stdlib.OpenDB(*cfg.ConnConfig)
 	db.SetMaxOpenConns(1)
 	defer func() { _ = db.Close() }()
 

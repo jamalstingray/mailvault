@@ -3,8 +3,11 @@
 // mail on those domains, and the inboxes that store it encrypted.
 //
 // The types here mirror the API's wire shapes field for field, so a caller
-// that re-encodes them produces the same JSON the server sent. Errors from
-// every method are *Error, carrying the API's stable error code.
+// that re-encodes them produces the same JSON the server sent. An error
+// the API answered with is an *Error, carrying the API's stable error code.
+// A request that got no answer returns the transport's or the context's
+// error, wrapped, and a call that needs an API key the client was not given
+// returns ErrNoAPIKey before anything is sent.
 //
 // A client is built with New from the server's URL, which should be https:
 // the API key is a bearer credential and goes out with every request. New

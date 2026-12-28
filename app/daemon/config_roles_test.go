@@ -37,6 +37,8 @@ func TestValidate_ChecksOnlyTheSettingsTheRoleUses(t *testing.T) {
 		{"SMTP_MAX_CONNECTIONS_PER_IP", "negative", smtpRoles, func(c *Config) { c.SMTPMaxConnectionsPerIP = -1 }},
 		{"SMTP_MAX_CONNECTION_LIFETIME", "negative", smtpRoles, func(c *Config) { c.SMTPMaxConnectionLifetime = -time.Second }},
 		{"SMTP_MAX_MESSAGE_BYTES", "zero", smtpRoles, func(c *Config) { c.SMTPMaxMessageBytes = 0 }},
+		{"SMTP_MAX_HEADER_BYTES", "zero", smtpRoles, func(c *Config) { c.SMTPMaxHeaderBytes = 0 }},
+		{"SMTP_MAX_HEADER_FIELDS", "zero", smtpRoles, func(c *Config) { c.SMTPMaxHeaderFields = 0 }},
 		{"SMTP_REQUIRE_TLS", "with no TLS offered", smtpRoles, func(c *Config) { c.SMTPRequireTLS, c.SMTPTLSMode = true, "off" }},
 		{"RESOLVE_TIMEOUT", "zero", smtpRoles, func(c *Config) { c.ResolveTimeout = 0 }},
 
@@ -66,6 +68,8 @@ func TestValidate_ChecksOnlyTheSettingsTheRoleUses(t *testing.T) {
 
 		// The API and what it stores.
 		{"DATABASE_URL", "missing", apiRoles, func(c *Config) { c.DatabaseURL = "" }},
+		{"REGISTRATION_TOKEN", "missing", apiRoles, func(c *Config) { c.RegistrationToken = "" }},
+		{"REGISTRATION_OPEN", "with a token", apiRoles, func(c *Config) { c.RegistrationOpen = true }},
 		{"INBOX_MAX_BYTES", "zero", apiRoles, func(c *Config) { c.InboxMaxBytes = 0 }},
 		{"INBOX_MAX_MESSAGE_BYTES", "above the inbox's size", apiRoles, func(c *Config) { c.InboxMaxMessageBytes = c.InboxMaxBytes + 1 }},
 		{"INBOX_MAX_MESSAGES", "zero", apiRoles, func(c *Config) { c.InboxMaxMessages = 0 }},
@@ -131,6 +135,7 @@ func TestConfigLoad_AnAPIRoleStartsWithAnSMTPSettingItNeverReads(t *testing.T) {
 		"TESTMV_ENVIRONMENT":            "production",
 		"TESTMV_DATABASE_URL":           "postgres://mailvault@127.0.0.1:5432/mailvault?sslmode=disable",
 		"TESTMV_INTERNAL_TOKEN":         testInternalToken,
+		"TESTMV_REGISTRATION_TOKEN":     "a-registration-token",
 		"TESTMV_API_URL":                "http://mailvault-api.example.internal:8888",
 		"TESTMV_RELAY_ADDRESS":          "relay.test:587",
 		"TESTMV_SMTP_TLS_MODE":          "starttls",

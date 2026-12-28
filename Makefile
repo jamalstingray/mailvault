@@ -1,4 +1,5 @@
-.PHONY: build test test-full bench-load lint modules vuln vuln-source vuln-dist check release-snapshot \
+.PHONY: build test test-full bench-load bench-load-pg lint modules vuln vuln-source check consumer consumer-published demo \
+	release-snapshot release-build release-verify release-tag-check goreleaser-version \
 	print-golangci-lint-version print-goreleaser-version migration/create
 
 # The versions of the tools the targets below run. The CI workflow calls
@@ -35,8 +36,18 @@ BENCHTIME := 2s
 # Docker and nothing outside this machine, takes several minutes and, in its
 # largest rows, about 2 GB of memory. It is a measurement, not a check: it
 # is not part of `make check` and nothing fails on its numbers.
+#
+# BENCH names another of its benchmarks: BenchmarkSessionsUndeclaredSize is
+# the same mail from senders that do not say how large a message is.
+BENCH := BenchmarkSessions
 bench-load:
-	go test ./app/daemon/ -run '^$$' -bench '^BenchmarkSessions$$' -benchtime $(BENCHTIME) -timeout 60m
+	go test ./app/daemon/ -run '^$$' -bench '^$(BENCH)$$' -benchtime $(BENCHTIME) -timeout 60m
+
+# The same with the recipient looked up, and inbox mail stored, in a real
+# PostgreSQL: a throwaway container, as the tests use, so this one needs
+# Docker. BenchmarkSessionsPostgres says what it adds and what it leaves out.
+bench-load-pg:
+	go test ./app/daemon/ -run '^$$' -bench '^BenchmarkSessionsPostgres$$' -benchtime $(BENCHTIME) -timeout 60m
 
 # golangci-lint is installed from its releases, not built here, so this
 # checks that the one on PATH is the version CI runs: a different version
@@ -97,32 +108,74 @@ vuln-source: $(GOVULNCHECK)
 	fi; \
 	exit $$rc
 
-# Everything CI checks, in one command.
-check: modules lint test-full vuln vuln-source
+# The Go client and both executables, got the way somebody outside this
+# repository gets them: `go get` and `go install` in a new module with a
+# module cache of its own, no replace directive and no path into this
+# checkout. It checks this tree, packed as a module proxy would serve it, so
+# it needs no network and no commit has to be published first.
+consumer:
+	scripts/consumer-check.sh candidate
 
-# Everything a release is made of, built into dist/ from the working tree:
-# both binaries for every platform, the archives, checksums.txt. It publishes
-# nothing and needs no tag. goreleaser is installed from its releases, so,
-# as with the linter, this checks it is the version the release workflow runs.
-release-snapshot:
-	@found="$$(goreleaser --version 2>/dev/null | awk '/^GitVersion:/ {print $$2}')"; \
-	if [ "$$found" != "$(GORELEASER_VERSION)" ]; then \
-		echo "release-snapshot: goreleaser $(GORELEASER_VERSION) is required, found '$$found'" >&2; \
-		exit 1; \
-	fi
+# The same against what proxy.golang.org serves for VERSION: a tag, a
+# branch, a commit or `latest`. It needs the network, and it is the check of
+# a release after its tag is pushed, not of a change: nothing in `make
+# check` or in CI depends on what is published.
+#
+# VERSION reaches the script through the environment, and TAG below does
+# too: written into the recipe as $(VERSION) it would be shell text, and a
+# branch or a tag can be named `$(anything)`.
+consumer-published: export VERSION ?= main
+consumer-published:
+	scripts/consumer-check.sh published "$$VERSION"
+
+# The walkthrough of examples/local/README.md, run from start to finish and
+# then removed: containers, a server, an account, a verified domain, one
+# message forwarded and one kept in an inbox. It needs Docker with Compose,
+# and fails if any step of what a new user is told to do stops working.
+demo: build
+	examples/local/demo.sh
+
+# Everything CI checks, in one command.
+check: modules lint test-full vuln vuln-source consumer demo
+
+# Everything a release is made of, built into dist/ from the working tree,
+# and then checked: both binaries for every platform, the archives,
+# checksums.txt. It publishes nothing and needs no tag. goreleaser is
+# installed from its releases, so, as with the linter, the recipe checks it
+# is the version the release workflow runs.
+release-snapshot: goreleaser-version
 	goreleaser check
 	goreleaser release --snapshot --clean
-	$(MAKE) vuln-dist
+	$(MAKE) release-verify
 
-# Scans every executable goreleaser left in dist/, for every platform: the
-# files a release is made of, not a build like them.
-vuln-dist: $(GOVULNCHECK)
-	@found=$$(find dist -type f \( -name mailvaultd -o -name mailvault \) | sort); \
-	if [ -z "$$found" ]; then echo "vuln-dist: no executables in dist/; run make release-snapshot" >&2; exit 1; fi; \
-	for bin in $$found; do \
-		echo "govulncheck $$bin"; \
-		$(GOVULNCHECK) -mode=binary "$$bin" || exit $$?; \
-	done
+# The same for the tag HEAD is at, as the release workflow runs it: the
+# files of that version and its release notes (dist/CHANGELOG.md), built
+# once and then checked. It publishes nothing either. The workflow uploads
+# the files this leaves in dist/, and builds nothing after it.
+release-build: goreleaser-version
+	goreleaser check
+	goreleaser release --clean --skip=publish --release-footer-tmpl=.github/release-footer.md
+	$(MAKE) release-verify
+
+# Checks the archives and checksums.txt that are in dist/, the files that
+# get uploaded: scripts/release-verify.sh says what it looks for.
+release-verify: $(GOVULNCHECK)
+	scripts/release-verify.sh dist $(GOVULNCHECK)
+
+# Says whether TAG may be pushed, or was rightly pushed: it is a version, it
+# is on main, and the module proxy does not already serve that version from
+# another commit. Run it before pushing a tag, which cannot be taken back.
+release-tag-check:
+	scripts/release-tag-check.sh "$$TAG"
+
+# A goreleaser from its releases, as the workflow installs, says 2.13.3, and
+# one built by "go install" says v2.13.3: the two are compared without the v.
+goreleaser-version:
+	@found="$$(goreleaser --version 2>/dev/null | awk '/^GitVersion:/ {print $$2}')"; \
+	if [ "$${found#v}" != "$(GORELEASER_VERSION:v%=%)" ]; then \
+		echo "goreleaser $(GORELEASER_VERSION) is required, found '$$found'" >&2; \
+		exit 1; \
+	fi
 
 print-goreleaser-version:
 	@echo $(GORELEASER_VERSION)

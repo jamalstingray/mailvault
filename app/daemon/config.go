@@ -177,7 +177,22 @@ type Config struct {
 	// the combination outright, never sees it.
 	SMTPRequireTLS bool `conf:"env:SMTP_REQUIRE_TLS,default:true"`
 
-	SMTPMaxMessageBytes int64         `conf:"env:SMTP_MAX_MESSAGE_BYTES,default:26214400"`
+	SMTPMaxMessageBytes int64 `conf:"env:SMTP_MAX_MESSAGE_BYTES,default:26214400"`
+	// SMTPMaxHeaderBytes is the largest header a message may have; a larger
+	// one is refused with 552 before it is verified. See
+	// smtpd.Config.MaxHeaderBytes for why a header has a limit of its own.
+	//
+	// The default is Postfix's header_size_limit. The cost it bounds grows
+	// with the square of this, a third of a second of one processor at the
+	// default and forty at a megabyte, so raise it no further than the mail
+	// you receive needs.
+	SMTPMaxHeaderBytes int64 `conf:"env:SMTP_MAX_HEADER_BYTES,default:102400"`
+	// SMTPMaxHeaderFields is the most fields a header may have, refused the
+	// same way. See smtpd.Config.MaxHeaderFields. Mail in ordinary use has
+	// some tens of fields, and a few hundred after many hops. With both
+	// limits at their defaults the costliest header measured took 1.4
+	// seconds of one processor to verify; lowering either lowers that.
+	SMTPMaxHeaderFields int           `conf:"env:SMTP_MAX_HEADER_FIELDS,default:1000"`
 	SMTPMaxRecipients   int           `conf:"env:SMTP_MAX_RECIPIENTS,default:50"`
 	SMTPReadTimeout     time.Duration `conf:"env:SMTP_READ_TIMEOUT,default:60s"`
 	SMTPWriteTimeout    time.Duration `conf:"env:SMTP_WRITE_TIMEOUT,default:60s"`
@@ -400,11 +415,18 @@ type Config struct {
 
 	// RegistrationToken gates who may register an account: when set,
 	// POST /v1/register requires it in X-Registration-Token. Empty leaves
-	// registration open to anyone who can reach the API, which build warns
-	// about outside development (registrationWarning). It carries no
+	// registration open to anyone who can reach the API. It carries no
 	// default because there is no safe one: a baked-in token would be the
 	// same "secret" on every deployment that forgot to change it.
+	//
+	// Outside development a role that serves the API does not start with
+	// it empty: see validateRegistration.
 	RegistrationToken string `conf:"env:REGISTRATION_TOKEN,mask"`
+	// RegistrationOpen is how an operator says that an empty
+	// REGISTRATION_TOKEN is meant, outside development: anyone who reaches
+	// the API may register. It restricts nothing and is never needed in
+	// development, where a server is open with nothing set.
+	RegistrationOpen bool `conf:"env:REGISTRATION_OPEN,default:false"`
 
 	// MTASTSMX, when non-empty, makes the api role publish an MTA-STS policy
 	// (RFC 8461) at /.well-known/mta-sts.txt naming these MX hostname
@@ -614,7 +636,7 @@ func (c *Config) Validate() error {
 		checks = append(checks, c.validateSMTP, c.validateVerify, c.validateRelay)
 	}
 	if c.roleServesAPI() {
-		checks = append(checks, c.validateInbox, c.validateDomains)
+		checks = append(checks, c.validateInbox, c.validateDomains, c.validateRegistration)
 	} else {
 		// Without the API there are no inboxes to size or expire, but a
 		// message is still encrypted and measured here before it is sent
@@ -724,6 +746,14 @@ func (c *Config) validateSMTP() error {
 	// read limit instead of applying one.
 	if c.SMTPMaxMessageBytes <= 0 {
 		return fmt.Errorf("SMTP_MAX_MESSAGE_BYTES must be positive, got %d", c.SMTPMaxMessageBytes)
+	}
+	// Zero would be no limit at all, which is the one thing this setting
+	// exists to rule out.
+	if c.SMTPMaxHeaderBytes <= 0 {
+		return fmt.Errorf("SMTP_MAX_HEADER_BYTES must be positive, got %d", c.SMTPMaxHeaderBytes)
+	}
+	if c.SMTPMaxHeaderFields <= 0 {
+		return fmt.Errorf("SMTP_MAX_HEADER_FIELDS must be positive, got %d", c.SMTPMaxHeaderFields)
 	}
 	return nil
 }
@@ -1160,6 +1190,8 @@ func (c *Config) smtpConfig() smtpd.Config {
 		TLSCert:                  c.SMTPTLSCert,
 		TLSKey:                   c.SMTPTLSKey,
 		MaxMessageBytes:          c.SMTPMaxMessageBytes,
+		MaxHeaderBytes:           c.SMTPMaxHeaderBytes,
+		MaxHeaderFields:          c.SMTPMaxHeaderFields,
 		MaxRecipients:            c.SMTPMaxRecipients,
 		ReadTimeout:              c.SMTPReadTimeout,
 		WriteTimeout:             c.SMTPWriteTimeout,
@@ -1295,6 +1327,27 @@ func (c *Config) domainRecheckEvery() time.Duration {
 }
 
 // validateDomains checks the settings of the roles that verify domains.
+// validateRegistration makes an operator say who may create an account on
+// a server that is not a development one: with a token, or by opening
+// registration on purpose. Every account can fill its quota of inboxes, so
+// a server that anyone can register on is one that anyone can fill, and a
+// forgotten token must not be how it comes to be that. "Not development"
+// is the line the other requirements here draw: a deployment called
+// staging is as reachable as one called production.
+//
+// Neither message carries the token.
+func (c *Config) validateRegistration() error {
+	if c.RegistrationOpen && c.RegistrationToken != "" {
+		return fmt.Errorf("REGISTRATION_OPEN and REGISTRATION_TOKEN are both set: " +
+			"registration is either open to anyone or needs the token, so set one of them")
+	}
+	if c.Environment != "development" && c.RegistrationToken == "" && !c.RegistrationOpen {
+		return fmt.Errorf("REGISTRATION_TOKEN is required outside development when ROLE serves the API: " +
+			"without it anyone who can reach the API can register. Set it, or set REGISTRATION_OPEN=true if that is what you want")
+	}
+	return nil
+}
+
 func (c *Config) validateDomains() error {
 	// Zero would not mean "never": every verified domain would be due on
 	// every run of the job, a DNS question each.

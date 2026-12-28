@@ -102,6 +102,78 @@ func TestDomainShow_AcceptsANameAndAnID(t *testing.T) {
 	}
 }
 
+// A domain added under an international name is the same domain to every
+// command, whichever way the name is written afterwards: `domain add
+// bücher.test` used to be followed by `domain show bücher.test` exiting 4.
+func TestDomainCommands_TakeAnInternationalNameInEverySpelling(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	id := addDomain(t, h, "bücher.test")
+	other := addDomain(t, h, "bucher.test")
+	require.NotEqual(t, id, other)
+
+	spellings := []string{"bücher.test", "BÜCHER.TEST", " Bücher.Test. ", "xn--bcher-kva.test", "XN--BCHER-KVA.TEST"}
+	for _, name := range spellings {
+		t.Run("show "+name, func(t *testing.T) {
+			code, stdout, stderr := h.run(t, "--output", "json", "domain", "show", name)
+			require.Equal(t, 0, code, stderr)
+			var d struct{ ID, Domain string }
+			require.NoError(t, json.Unmarshal([]byte(stdout), &d))
+			assert.Equal(t, id, d.ID)
+			assert.Equal(t, "xn--bcher-kva.test", d.Domain)
+		})
+	}
+
+	// The commands that act on a name act on that domain, not its lookalike.
+	code, stdout, stderr := h.run(t, "--output", "json", "domain", "verify", "Bücher.test")
+	require.Equal(t, 0, code, stderr)
+	var verified struct{ ID string }
+	require.NoError(t, json.Unmarshal([]byte(stdout), &verified))
+	assert.Equal(t, id, verified.ID)
+
+	code, stdout, stderr = h.run(t, "--output", "json", "addr", "add", "hi@BÜCHER.test", "--to", "me@example.org")
+	require.Equal(t, 0, code, stderr)
+	var added struct{ ID, Domain string }
+	require.NoError(t, json.Unmarshal([]byte(stdout), &added))
+	assert.Equal(t, "xn--bcher-kva.test", added.Domain)
+
+	for _, name := range []string{"hi@bücher.test", "hi@xn--bcher-kva.test"} {
+		code, stdout, stderr = h.run(t, "--output", "json", "addr", "show", name)
+		require.Equal(t, 0, code, stderr)
+		var shown struct{ ID string }
+		require.NoError(t, json.Unmarshal([]byte(stdout), &shown))
+		assert.Equal(t, added.ID, shown.ID, name)
+	}
+	code, _, _ = h.run(t, "addr", "show", "hi@bucher.test")
+	assert.Equal(t, 4, code, "the lookalike domain has no such address")
+
+	code, _, stderr = h.run(t, "domain", "rm", "bücher.test", "--force")
+	require.Equal(t, 0, code, stderr)
+	code, _, _ = h.run(t, "domain", "show", "xn--bcher-kva.test")
+	assert.Equal(t, 4, code, "the domain named was the one removed")
+	code, stdout, stderr = h.run(t, "--output", "json", "domain", "show", "bucher.test")
+	require.Equal(t, 0, code, stderr)
+	var kept struct{ ID string }
+	require.NoError(t, json.Unmarshal([]byte(stdout), &kept))
+	assert.Equal(t, other, kept.ID, "and its lookalike was left alone")
+}
+
+// A name no domain could have, and one that is close to a claimed name but
+// is not it, are both "no such domain".
+func TestDomainShow_ANameThatIsNotADomainOrNotThisOneExitsNotFound(t *testing.T) {
+	h := newHarness(t)
+	h.registerAccount(t)
+	addDomain(t, h, "bücher.test")
+
+	for _, name := range []string{"bucher.test", "buecher.test", "bücher..test", "bü cher.test", "bücher.test\u3002"} {
+		t.Run(name, func(t *testing.T) {
+			code, _, stderr := h.run(t, "domain", "show", name)
+			assert.Equal(t, 4, code)
+			assert.Contains(t, stderr, "no such domain")
+		})
+	}
+}
+
 func TestDomainShow_UnknownNameExitsNotFound(t *testing.T) {
 	h := newHarness(t)
 	h.registerAccount(t)

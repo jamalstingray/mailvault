@@ -70,6 +70,10 @@ type Backend struct {
 	// enforces. A session reads it only to bound the buffer it sets aside
 	// for a message whose size the sender declared.
 	maxMessageBytes int64
+	// maxHeaderBytes and maxHeaderFields mirror Config.MaxHeaderBytes and
+	// Config.MaxHeaderFields.
+	maxHeaderBytes  int64
+	maxHeaderFields int
 }
 
 // NewSession is called by go-smtp once the client has greeted (EHLO/HELO).

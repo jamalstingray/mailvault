@@ -218,6 +218,22 @@ func (s *session) Data(r io.Reader) error {
 	// that the verdict above it was never reached on.
 	raw = verify.NormalizeHeader(raw)
 
+	// Before anything reads the header: see Config.MaxHeaderBytes and
+	// Config.MaxHeaderFields for what reading a large one costs. Permanent,
+	// like a message over its own limit, since the same header would be
+	// refused on every retry.
+	size, fields := verify.HeaderSize(raw)
+	if limit := s.backend.maxHeaderBytes; limit > 0 && int64(size) > limit {
+		s.log.Warn("message refused: header over the limit",
+			slog.Int("header_bytes", size), slog.Int64("limit", limit))
+		return headerTooLarge("Message header too large")
+	}
+	if limit := s.backend.maxHeaderFields; limit > 0 && fields > limit {
+		s.log.Warn("message refused: header has too many fields",
+			slog.Int("header_fields", fields), slog.Int("limit", limit))
+		return headerTooLarge("Message header has too many fields")
+	}
+
 	// A nil Verifier (Backend.verifier) skips the block below entirely and
 	// every message is forwarded tagged accept with no Authentication-Results
 	// header at all — the property that makes wiring the pipeline in safe to
@@ -501,6 +517,12 @@ func rejectReason(err error) string {
 		return "domain_contested"
 	case errors.Is(err, forward.ErrInvalidAddress):
 		return "invalid_address"
+	case errors.Is(err, forward.ErrNoLiveSink):
+		// The one token whose reply is the default's. The sender is told
+		// the same thing, "try again later", but the operator is not: this
+		// is an address its owner has to put right, and "internal" would
+		// send whoever reads the log to the database.
+		return "no_live_sink"
 	default:
 		// Matches resolveError's default: an unrecognised failure is a fault
 		// on our side, most often the database.
@@ -549,6 +571,11 @@ func resolveError(err error) error {
 			EnhancedCode: smtp.EnhancedCode{5, 1, 3},
 			Message:      "Invalid recipient address",
 		}
+	case errors.Is(err, forward.ErrNoLiveSink):
+		// Temporary, and worded as a fault here is: what the address lacks
+		// is not the sender's business. Named so that this ladder and
+		// rejectReason's keep the same rungs.
+		return tempFail()
 	default:
 		// An unrecognised failure is a fault on our side — most often the
 		// database. Say "try again" rather than telling a legitimate sender
@@ -615,6 +642,18 @@ func messageRejected() error {
 		Code:         550,
 		EnhancedCode: smtp.EnhancedCode{5, 7, 1},
 		Message:      "Message rejected",
+	}
+}
+
+// headerTooLarge is the reply to a message whose header is over
+// Config.MaxHeaderBytes or Config.MaxHeaderFields. It is the code and
+// enhanced code of a message over MaxMessageBytes (5.3.4, "message too big
+// for system", RFC 3463), with a text that says which limit it was.
+func headerTooLarge(text string) error {
+	return &smtp.SMTPError{
+		Code:         552,
+		EnhancedCode: smtp.EnhancedCode{5, 3, 4},
+		Message:      text,
 	}
 }
 

@@ -359,6 +359,8 @@ func validConfig() Config {
 		HTTPIdleTimeout:         120 * time.Second,
 		SMTPOpTimeout:           10 * time.Second,
 		SMTPMaxMessageBytes:     26214400,
+		SMTPMaxHeaderBytes:      102400,
+		SMTPMaxHeaderFields:     1000,
 		VerifyMaxDKIMSignatures: 10,
 		VerifyDNSBLRejectAt:     2,
 		VerifyQuarantineAt:      0.5,
@@ -372,11 +374,14 @@ func validConfig() Config {
 		SMTPHostname:            "mx.test",
 		Environment:             "production",
 
-		Role:           roleAll,
-		DatabaseURL:    "postgres://mailvault@127.0.0.1:5432/mailvault?sslmode=disable",
-		InternalToken:  testInternalToken,
-		SMTPTLSMode:    "starttls",
-		SMTPRequireTLS: true,
+		Role:          roleAll,
+		DatabaseURL:   "postgres://mailvault@127.0.0.1:5432/mailvault?sslmode=disable",
+		InternalToken: testInternalToken,
+		// What a role that serves the API needs outside development: who may
+		// register is said one way or the other.
+		RegistrationToken: "a-registration-token",
+		SMTPTLSMode:       "starttls",
+		SMTPRequireTLS:    true,
 		// Below every SMTPOpTimeout any test in this file sets — including
 		// TestValidateAcceptsAPositiveSMTPOpTimeout's one second — because
 		// RESOLVE_TIMEOUT must stay strictly under it: the SMTP session

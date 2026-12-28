@@ -61,6 +61,8 @@ func TestConfigLoadAppliesDefaults(t *testing.T) {
 	// database and fail every query.
 	assert.True(t, cfg.DatabaseMigrate)
 	assert.Equal(t, int64(26214400), cfg.SMTPMaxMessageBytes)
+	assert.Equal(t, int64(102400), cfg.SMTPMaxHeaderBytes)
+	assert.Equal(t, 1000, cfg.SMTPMaxHeaderFields)
 	assert.Equal(t, 60, cfg.SMTPRatePerMinute)
 	assert.Equal(t, 10, cfg.SMTPMaxConcurrentConnections)
 	assert.Equal(t, 4, cfg.SMTPMaxConnectionsPerIP)
@@ -86,7 +88,7 @@ func TestSMTPConfigProjectionCarriesEverySetting(t *testing.T) {
 	cfg := Config{
 		SMTPAddress: "1.2.3.4:2525", SMTPHostname: "mail.test",
 		SMTPTLSMode: "starttls", SMTPTLSCert: "/c.pem", SMTPTLSKey: "/k.pem",
-		SMTPMaxMessageBytes: 42, SMTPMaxRecipients: 7,
+		SMTPMaxMessageBytes: 42, SMTPMaxHeaderBytes: 21, SMTPMaxHeaderFields: 5, SMTPMaxRecipients: 7,
 		SMTPReadTimeout: time.Second, SMTPWriteTimeout: 2 * time.Second,
 		SMTPRatePerMinute: 11, SMTPRateBurst: 3,
 		SMTPMaxConcurrentConnections: 9,
@@ -103,7 +105,7 @@ func TestSMTPConfigProjectionCarriesEverySetting(t *testing.T) {
 	assert.Equal(t, smtpd.Config{
 		Addr: "1.2.3.4:2525", Hostname: "mail.test",
 		TLSMode: smtpd.TLSStartTLS, TLSCert: "/c.pem", TLSKey: "/k.pem",
-		MaxMessageBytes: 42, MaxRecipients: 7,
+		MaxMessageBytes: 42, MaxHeaderBytes: 21, MaxHeaderFields: 5, MaxRecipients: 7,
 		ReadTimeout: time.Second, WriteTimeout: 2 * time.Second,
 		RatePerMinute: 11, RateBurst: 3,
 		MaxConcurrentConnections: 9,
@@ -316,6 +318,29 @@ func TestValidateRejectsANonPositiveSMTPMaxMessageBytes(t *testing.T) {
 
 		require.Error(t, err, "SMTPMaxMessageBytes %d", n)
 		assert.Contains(t, err.Error(), "SMTP_MAX_MESSAGE_BYTES")
+	}
+}
+
+func TestValidateRejectsANonPositiveSMTPMaxHeaderBytes(t *testing.T) {
+	// Zero reaches smtpd as "no limit", and the limit is what keeps one
+	// message's header from holding a processor for as long as it likes.
+	for _, n := range []int64{0, -1} {
+		cfg := validConfig()
+		cfg.SMTPMaxHeaderBytes = n
+
+		err := cfg.Validate()
+
+		require.Error(t, err, "SMTPMaxHeaderBytes %d", n)
+		assert.Contains(t, err.Error(), "SMTP_MAX_HEADER_BYTES")
+	}
+	for _, n := range []int{0, -1} {
+		cfg := validConfig()
+		cfg.SMTPMaxHeaderFields = n
+
+		err := cfg.Validate()
+
+		require.Error(t, err, "SMTPMaxHeaderFields %d", n)
+		assert.Contains(t, err.Error(), "SMTP_MAX_HEADER_FIELDS")
 	}
 }
 

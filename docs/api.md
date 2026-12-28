@@ -85,9 +85,11 @@ up to 10), HTTP endpoints (`endpoint_ids`, up to 3, see
 [inbox.md](inbox.md)). It needs at least one of them. A catch-all
 takes endpoints and an inbox only.
 
-`PUT /v1/addresses/{id}` replaces the whole alias: `destinations` and
-`enabled` are both required, and a body that omits either is rejected with
-400. There is no partial update, so send everything the address should keep:
+`PUT /v1/addresses/{id}` replaces the whole alias. `enabled` is required,
+and a body without it is rejected with 400. `destinations`, `endpoint_ids`
+and `inbox_id` say what the address delivers to from now on, and one that is
+left out is taken away, not kept. There is no partial update, so send
+everything the address should keep:
 
 ```bash
 curl -X PUT http://localhost:3000/v1/addresses/{id} \
@@ -159,6 +161,13 @@ being cut to a first page that such a client would take for all of it. The
 CLI and `pkg/mailvault` always page: `ListAddresses` reads every page,
 `ListAddressesPage` one, and `FindAddress` looks one address up by name.
 
+A method that reads every page returns the whole list or an error, never
+part of it. It has no maximum number of pages, so an account of any size is
+listed. It stops, with an `*Error` whose code is `internal`, when a page
+leads back to a cursor already read or brings an item already listed, and
+with the context's error when the context it was given ends: bound a
+listing with a deadline on the context, as any other call.
+
 ## Listing and finding domains
 
 `GET /v1/domains` is read the same way: oldest claim first, `limit` and
@@ -175,9 +184,29 @@ curl "http://localhost:3000/v1/domains?name=example.com&limit=1" \
 # => [ {"id": "...", "domain": "example.com", "status": "verified", ...} ]   or   []
 ```
 
+The name is taken in any spelling `POST /v1/domains` takes: in either case,
+with a root dot, in Unicode or as Punycode. A domain is stored in lower
+case, without the dot and as Punycode, and the answer's `Normalized-Name`
+header is the name asked for, written that way:
+
+```bash
+curl -i "http://localhost:3000/v1/domains?limit=1" --get --data-urlencode "name=Bücher.example" \
+  -H "Authorization: Bearer $API_KEY"
+# Normalized-Name: xn--bcher-kva.example
+# => [ {"id": "...", "domain": "xn--bcher-kva.example", ...} ]   or   []
+```
+
+A client that is about to act on the domain it found compares its `domain`
+with that header, which also shows the filter was applied: something
+between the client and the server that dropped it would answer with other
+domains and no header. A name no domain could have is a `400` with
+`validation`, as it is when adding one.
+
 In `pkg/mailvault`, `ListDomains` reads every page, `ListDomainsPage` one,
-and `FindDomain` looks one domain up by name. The CLI takes a domain by name
-or by id everywhere, and looks a name up this way.
+and `FindDomain` looks one domain up by name and makes that comparison. The
+CLI takes a domain by name or by id everywhere, and looks a name up this
+way, so `bücher.example`, `BÜCHER.EXAMPLE` and `xn--bcher-kva.example` are
+one domain to every command.
 
 ## Listing endpoints and API keys
 
@@ -209,11 +238,21 @@ The list of inboxes is one response with no pages: an account holds at most
 ## Go client
 
 `pkg/mailvault` is the Go client for this API, and what the CLI is built on.
-It depends on nothing else in this repository.
+It imports the standard library and nothing else, so it adds no module but
+this one to a program that uses it.
 
 ```bash
-go get github.com/mailvault/mailvault/pkg/mailvault
+go get github.com/mailvault/mailvault/pkg/mailvault@main
 ```
+
+Until `v0.2.0` is released the version has to be named, and `@main` is the
+one to name. `go get` writes the commit it found into your `go.mod`, as a
+version like `v0.0.0-20261227203426-eb5ed952f131`, so your builds repeat
+from then on; it is the command that gives a newer commit when it is run
+again later. To choose the commit, name it: `@<commit>`. With `@latest`, or
+with no version, `go get` selects `v0.1.0`, an earlier implementation that
+does not have this package, and fails: see
+[Installing](cli.md#installing) in the CLI guide.
 
 ```go
 // Command forward claims a domain and sets up one address on it, which

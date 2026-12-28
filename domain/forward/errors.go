@@ -17,8 +17,8 @@ var (
 	// ErrNoLiveSink: the address exists but has no destination, no verified
 	// endpoint and no inbox. Temporary: a pending endpoint is a normal,
 	// retryable state, and a deleted inbox is fixed by the address's owner.
-	// The SMTP layer has no case for it and answers 451 through its default
-	// branch, which is the intended reply.
+	// The SMTP layer answers it as it answers a fault on this side, 451, and
+	// logs it under a reason of its own.
 	ErrNoLiveSink = errors.New("forward: recipient has no live sink")
 	// ErrTooManyHops is the loop guard (RFC 5321 §6.3): more than MaxReceived
 	// Received: header fields. Permanent — the message will loop again.

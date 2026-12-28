@@ -395,7 +395,7 @@ flags:
   --format string default="json"
   --key string default=""
   --no-encrypt bool default="false"
-  --url string default="" required
+  --url string default=""
 help:
 Create an HTTP endpoint that mail can be delivered to, and immediately attempt its verification handshake.
 

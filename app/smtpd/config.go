@@ -54,6 +54,27 @@ type Config struct {
 	RequireTLS bool
 
 	MaxMessageBytes int64
+	// MaxHeaderBytes is the largest header a message may have, measured up
+	// to the blank line that ends it; a larger one is refused with 552
+	// before it is verified. Zero is no limit.
+	//
+	// It is its own limit because a header costs more to read than its
+	// size. The DKIM verifier puts a folded field together one line at a
+	// time, copying what it has so far for each, so a field of n short
+	// lines costs n squared: a megabyte of them was measured at forty
+	// seconds of one processor, and nothing interrupts it.
+	MaxHeaderBytes int64
+	// MaxHeaderFields is the most fields a header may have, a folded field
+	// counting once; one with more is refused with 552 before it is
+	// verified. Zero is no limit.
+	//
+	// It is the second half of MaxHeaderBytes. The DKIM verifier looks for
+	// each field a signature names by going through every field of the
+	// header, so a signature that names many, over a header of many, costs
+	// their product: 3.4 seconds of one processor was measured within
+	// 102400 bytes, and 1.4 with the fields held to 1000. It takes a
+	// signature whose key is published, so a sender with a domain.
+	MaxHeaderFields int
 	MaxRecipients   int
 	ReadTimeout     time.Duration
 	WriteTimeout    time.Duration

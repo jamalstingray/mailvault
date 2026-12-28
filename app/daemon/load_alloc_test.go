@@ -57,7 +57,7 @@ func TestAMessageIsAllocatedWithinItsBudget(t *testing.T) {
 			rcpt := budget.route + "@" + loadDomain
 			send := func() {
 				t.Helper()
-				code, err := sendOnce(addr, rcpt, message)
+				code, err := sendOnce(addr, rcpt, message, true)
 				if err != nil || code != 250 {
 					t.Fatalf("the message was answered %d, %v", code, err)
 				}

@@ -166,6 +166,26 @@ func findHeaderEnd(raw []byte) int {
 	return len(raw)
 }
 
+// HeaderSize measures raw's header: its length in bytes, which is
+// everything before the blank line that ends it, or all of raw when it has
+// none, and the number of fields in it, a line that begins with a space or
+// a tab being part of the field above. That is the header every check in
+// this package reads, so it is what a limit on reading it has to measure.
+// It is meant for what NormalizeHeader returned.
+func HeaderSize(raw []byte) (size, fields int) {
+	for size < len(raw) {
+		line, term := cutLine(raw[size:])
+		if term > 0 && len(line) == term {
+			break
+		}
+		if line[0] != ' ' && line[0] != '\t' {
+			fields++
+		}
+		size += len(line)
+	}
+	return size, fields
+}
+
 // splitHeaderFields splits header (everything before the blank line, line
 // terminators included) into one []byte per field, each carrying every
 // physical line — including folded continuations — that belongs to it,

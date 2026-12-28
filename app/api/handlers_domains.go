@@ -8,7 +8,13 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/mailvault/mailvault/domain/routing"
+	"github.com/mailvault/mailvault/internal/mailaddr"
 )
+
+// normalizedNameHeader carries, on a listing narrowed by ?name=, that name
+// written the way a domain's name is stored: in lower case, without a root
+// dot and, for a name outside ASCII, as Punycode. See listDomains.
+const normalizedNameHeader = "Normalized-Name"
 
 // dnsJSON is the record the owner has to publish. It is derived, not stored:
 // routing.TXTName and routing.TXTValue are the same two functions
@@ -70,7 +76,13 @@ type addDomainRequest struct {
 // listDomains returns the caller's domains as a JSON array, oldest first.
 //
 // ?name=<domain> narrows the list to the claim on that name, which is how a
-// client finds one domain without reading them all.
+// client finds one domain without reading them all. The name is taken in
+// any spelling AddDomain takes, and the Normalized-Name header of the answer
+// says which stored name that is. A client is not asked to work it out:
+// turning "bücher.test" into "xn--bcher-kva.test" takes the tables of IDNA,
+// and a client with its own copy of that rule could disagree with this one
+// about a name. With the header it can check that the domain it got is the
+// one it asked for, and that the filter was applied at all.
 //
 // ?limit=<n> asks for a page of at most n, and ?cursor= continues from the
 // Next-Cursor header of the page before, exactly as for addresses: see
@@ -91,10 +103,14 @@ func (h *handler) listDomains(w http.ResponseWriter, r *http.Request) {
 	}
 	var q routing.DomainQuery
 	if query.Has("name") {
-		name := query.Get("name")
 		// Not every domain, which is what dropping the filter would answer.
-		if name == "" {
+		if query.Get("name") == "" {
 			writeError(w, http.StatusBadRequest, codeValidation, "name must not be empty")
+			return
+		}
+		name, err := mailaddr.NormalizeDomain(query.Get("name"))
+		if err != nil {
+			h.fail(w, r, routing.ErrInvalidDomain)
 			return
 		}
 		q.Name = &name
@@ -120,6 +136,9 @@ func (h *handler) listDomains(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.fail(w, r, err)
 		return
+	}
+	if q.Name != nil {
+		w.Header().Set(normalizedNameHeader, *q.Name)
 	}
 	writePage(w, page, next, paged, "domains")
 }

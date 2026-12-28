@@ -469,6 +469,10 @@ func TestRejectReasonCoversEverySentinel(t *testing.T) {
 		{forward.ErrDomainNotVerified, "domain_not_verified"},
 		{forward.ErrDomainContested, "domain_contested"},
 		{fmt.Errorf("%w: %q", forward.ErrInvalidAddress, "no-at-sign"), "invalid_address"},
+		// Not "internal": an address whose endpoint is still pending, or
+		// whose inbox was deleted, is its owner's to fix, and an operator
+		// who reads "internal" goes looking at the database instead.
+		{forward.ErrNoLiveSink, "no_live_sink"},
 		{errors.New("connection refused"), "internal"},
 	} {
 		got := rejectReason(tc.err)
@@ -739,4 +743,129 @@ func TestRejectDomain_NeverReturnsTheLocalPart(t *testing.T) {
 		assert.NotContains(t, got, local, "the local part must not survive into the logged value")
 		assert.Equal(t, "example.com", got)
 	}
+}
+
+// A recipient that has nowhere to deliver right now is answered as a fault
+// on this side is: 451 4.3.0, so the sender keeps the message while the
+// address is put right. Its token in the log differs; the reply does not.
+func TestResolveError_ARecipientWithNoLiveSinkIsDeferredLikeAFault(t *testing.T) {
+	assert.Equal(t, tempFail(), resolveError(forward.ErrNoLiveSink))
+	assert.Equal(t, tempFail(), resolveError(errors.New("connection refused")))
+}
+
+// TestSessionRefusesAHeaderOverTheLimitBeforeVerifyingIt: reading a header
+// costs the verifier more than its size. One field folded over many short
+// lines is put together a line at a time, and a megabyte of them was
+// measured at forty seconds of one processor, which no deadline ends. So
+// the header is measured first, and one over the limit is refused for good
+// without being verified or delivered.
+func TestSessionRefusesAHeaderOverTheLimitBeforeVerifyingIt(t *testing.T) {
+	cfg := testConfig()
+	cfg.MaxHeaderBytes = 256
+	verifier := &fakeVerifier{result: verify.Result{Action: verify.ActionAccept}}
+	cfg.Verifier = verifier
+
+	fake := &fakeDeliverer{known: map[string]forward.Route{
+		"hello@example.com": {AddressID: "a1", Destinations: []string{"x@dest.test"}},
+	}}
+	addr := startServer(t, cfg, fake)
+
+	send := func(message string) error {
+		c, err := smtp.Dial(addr)
+		require.NoError(t, err)
+		defer func() { _ = c.Close() }()
+		require.NoError(t, c.Hello("client.test"))
+		require.NoError(t, c.Mail("sender@remote.test", nil))
+		require.NoError(t, c.Rcpt("hello@example.com", nil))
+		w, err := c.Data()
+		require.NoError(t, err)
+		_, err = io.WriteString(w, message)
+		require.NoError(t, err)
+		return w.Close()
+	}
+
+	folded := "Subject: hi\r\n" + strings.Repeat(" \r\n", 100) + "\r\nbody\r\n"
+	err := send(folded)
+	require.Error(t, err)
+	assertSMTPCode(t, err, 552)
+	var smtpErr *smtp.SMTPError
+	require.ErrorAs(t, err, &smtpErr)
+	assert.Equal(t, smtp.EnhancedCode{5, 3, 4}, smtpErr.EnhancedCode)
+	assert.Equal(t, "Message header too large", smtpErr.Message)
+
+	// With no blank line the whole message is header, to every reader.
+	err = send(strings.Repeat("A: b\r\n", 100))
+	require.Error(t, err)
+	assertSMTPCode(t, err, 552)
+
+	delivered, _, _ := fake.snapshot()
+	assert.Empty(t, delivered, "a refused message must not reach the deliverer")
+	_, calls := verifier.snapshot()
+	assert.Zero(t, calls, "the header must be measured before it is verified")
+
+	// The limit is on the header alone: a body of any size under the
+	// message limit is none of its business, and a header of exactly the
+	// limit is within it.
+	header := "Subject: hi\r\n"
+	header += "X-Pad: " + strings.Repeat("x", 256-len(header)-len("X-Pad: \r\n")) + "\r\n"
+	require.Len(t, header, 256)
+	require.NoError(t, send(header+"\r\n"+strings.Repeat("0123456789\r\n", 100)))
+
+	delivered, _, _ = fake.snapshot()
+	assert.Len(t, delivered, 1)
+	_, calls = verifier.snapshot()
+	assert.Equal(t, 1, calls)
+}
+
+// TestSessionRefusesAHeaderOfTooManyFieldsBeforeVerifyingIt: the other
+// thing a header's cost grows with. A signature is checked by looking for
+// each field it names among all the fields there are, so many names over
+// many fields cost their product, in a header well within the limit on its
+// bytes.
+func TestSessionRefusesAHeaderOfTooManyFieldsBeforeVerifyingIt(t *testing.T) {
+	cfg := testConfig()
+	cfg.MaxHeaderBytes = 1 << 16
+	cfg.MaxHeaderFields = 8
+	verifier := &fakeVerifier{result: verify.Result{Action: verify.ActionAccept}}
+	cfg.Verifier = verifier
+
+	fake := &fakeDeliverer{known: map[string]forward.Route{
+		"hello@example.com": {AddressID: "a1", Destinations: []string{"x@dest.test"}},
+	}}
+	addr := startServer(t, cfg, fake)
+
+	send := func(message string) error {
+		c, err := smtp.Dial(addr)
+		require.NoError(t, err)
+		defer func() { _ = c.Close() }()
+		require.NoError(t, c.Hello("client.test"))
+		require.NoError(t, c.Mail("sender@remote.test", nil))
+		require.NoError(t, c.Rcpt("hello@example.com", nil))
+		w, err := c.Data()
+		require.NoError(t, err)
+		_, err = io.WriteString(w, message)
+		require.NoError(t, err)
+		return w.Close()
+	}
+
+	err := send(strings.Repeat("A: b\r\n", 9) + "\r\nbody\r\n")
+	require.Error(t, err)
+	assertSMTPCode(t, err, 552)
+	var smtpErr *smtp.SMTPError
+	require.ErrorAs(t, err, &smtpErr)
+	assert.Equal(t, smtp.EnhancedCode{5, 3, 4}, smtpErr.EnhancedCode)
+	assert.Equal(t, "Message header has too many fields", smtpErr.Message)
+
+	delivered, _, _ := fake.snapshot()
+	assert.Empty(t, delivered, "a refused message must not reach the deliverer")
+	_, calls := verifier.snapshot()
+	assert.Zero(t, calls, "the fields must be counted before the header is verified")
+
+	// Eight fields are eight however many lines each is folded over, and
+	// the lines of the body are not fields.
+	folded := strings.Repeat("A: b\r\n c\r\n\td\r\n", 8)
+	require.NoError(t, send(folded+"\r\n"+strings.Repeat("E: f\r\n", 100)))
+
+	delivered, _, _ = fake.snapshot()
+	assert.Len(t, delivered, 1)
 }

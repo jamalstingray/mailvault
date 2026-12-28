@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -60,6 +62,12 @@ func IssueKey(ctx context.Context, cfg Config, args []string, stdout, stderr io.
 	if err := pool.Ping(pingCtx); err != nil {
 		return fmt.Errorf("pinging database: %w", err)
 	}
+
+	// From here on a key may exist that only this process can show. A
+	// write to a pipe nobody reads would end it with SIGPIPE before it
+	// could say so; ignored, the write fails with an error instead and the
+	// report below is made.
+	signal.Ignore(syscall.SIGPIPE)
 
 	// The use case's own records of what happened, beside the notes below:
 	// they carry the ids an audit wants and never the key.

@@ -4,14 +4,38 @@
 domains, forwarding addresses, inboxes and API keys over the same REST API the server
 exposes — it never talks to the database.
 
-There are no prebuilt binaries yet, so it is built from this repository:
+## Installing
+
+There are no prebuilt binaries yet. With Go 1.27.5 or later, install it from
+the `main` branch:
+
+```bash
+go install github.com/mailvault/mailvault/cmd/mailvault@main
+```
+
+or build it in a checkout of this repository:
 
 ```bash
 make build          # builds build/mailvaultd and build/mailvault
 ```
 
-The examples below call it `mailvault`: put `build/mailvault` on your `PATH`,
-or write `./build/mailvault`.
+The examples below call it `mailvault`: `go install` puts it in `$(go env
+GOPATH)/bin`, which has to be on your `PATH`; from a checkout, put
+`build/mailvault` there or write `./build/mailvault`.
+
+Until `v0.2.0` is released, the version has to be named:
+
+- **`@main`** is the newest commit, so the same command installs a different
+  build next week. To install one build again, on another machine or in a
+  script, name its commit instead: `@<commit>`. The twelve hex digits that
+  end the version `mailvault version` prints are the commit it was built
+  from.
+- **`@latest`, or no version at all, does not work.** It selects `v0.1.0`,
+  an earlier implementation published under this module path that has no
+  `cmd/mailvault` and no `pkg/mailvault`, and the command fails with `does
+  not contain package`. [CHANGELOG.md](../CHANGELOG.md) says how the two
+  differ. A release candidate, `v0.2.0-rc.1`, also has to be asked for by
+  name: `@latest` never selects a pre-release over a release.
 
 `mailvault version` says which build it is, and `mailvaultd --version` does
 the same for the server.
@@ -33,15 +57,21 @@ it rather than use a key other local users can see.
 
 A server with `REGISTRATION_TOKEN` set needs `--token` on `register`.
 
-The server shows a key once, so `register` treats printing it and storing it
-as two separate things, and tries both whatever happens to the first. If the
-config file cannot be written, the key is still on stdout (exit 2). If
-stdout cannot be written, a closed pipe or a full disk behind a redirect,
-the key is still stored and later commands use it (exit 1). If both fail the
-key is gone and the email is taken: whoever runs the server can issue the
-account another with [`mailvaultd issue-key`](running.md). `keys new` stores
+The server shows a key once, so `register` treats storing it and printing it
+as two separate things. It stores the key first, before it writes anything,
+and prints it whatever happened to the first. If the config file cannot be
+written, the key is still on stdout (exit 2). If stdout cannot be written, a
+closed pipe or a full disk behind a redirect, the key is already stored and
+later commands use it (exit 1): the account exists, and registering again is
+refused (exit 5) with a note on how to reach it. If both fail the key is
+gone and the email is taken: whoever runs the server can issue the account
+another with [`mailvaultd issue-key`](running.md). `keys new` stores
 nothing, so when its output cannot be written it exits 1 and names the key
 to revoke. No command writes a key to stderr.
+
+These commands, and `mailvaultd issue-key`, are not ended by a pipe whose
+reader has gone, as a listing is: they report the write that failed and
+exit 1.
 
 ## Forwarding your first address
 
@@ -129,6 +159,11 @@ prints a completion script for your shell. Endpoints are covered in
 Domains and addresses are named, not addressed by UUID: `example.com` and
 `hi@example.com` work wherever an id does. API keys are the exception — they
 are revoked by id, because key names are not unique.
+
+A domain's name can be written any way it can be added: `Example.COM.` is
+`example.com`, and an international name is the same domain in Unicode and
+in the Punycode the server stores and prints, so `bücher.example` and
+`xn--bcher-kva.example` name one domain in every command.
 
 `keys list` shows when each key was last used, to the minute: a key in
 constant use is recorded once a minute, not once a request, so the time shown

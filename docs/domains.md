@@ -198,7 +198,7 @@ this is a delay worth watching. The job reports it in the log:
 
 | Level | Message | When | Fields |
 |---|---|---|---|
-| `WARN` | `domain contests are past their window and not settled` | a run ended and left a contest open that was already past its window when the run began | `contests`, how many; `oldest_overdue_for`, how long ago the first of them ended |
+| `WARN` | `domain contests are past their window and not settled: mail for those domains is still deferred` | a run ended and left a contest open that was already past its window when the run began | `contests`, how many; `oldest_overdue_for`, how long ago the first of them ended |
 | `WARN` | `domain recheck took longer than the time between runs` | a run outlasted the job's interval | `took`, `every` |
 | `ERROR` | `domain recheck failed` | lookups or writes failed for some domains of a run | the error says how many of how many, and names the first by id |
 

@@ -17,9 +17,12 @@ managed through a small bearer-key REST API. With forwarding and webhooks
 nothing is retained. An inbox does retain mail: stored encrypted to a key
 only you hold, for a limited time (7 days by default).
 
-> **Status: pre-release.** No version has been tagged yet. The API, the CLI
-> and the settings can still change without notice, and there are no prebuilt
-> binaries: you build from source.
+> **Status: pre-release.** No version of this implementation has been tagged
+> yet. The API, the CLI and the settings can still change without notice, and
+> there are no prebuilt binaries: you build from source, or install from the
+> `main` branch with Go. Say `@main`, not `@latest`: until `v0.2.0` is
+> released, `@latest` is `v0.1.0`, an earlier implementation that has none of
+> these packages. [docs/cli.md](docs/cli.md#installing) has the commands.
 
 ## What it does
 
@@ -90,12 +93,14 @@ Build both binaries and start the server:
 
 ```bash
 make build          # build/mailvaultd, the server, and build/mailvault, the CLI
-SMTP_ADDRESS=127.0.0.1:2525 ./build/mailvaultd
+HTTP_ADDRESS=127.0.0.1:3000 SMTP_ADDRESS=127.0.0.1:2525 ./build/mailvaultd
 ```
 
 `SMTP_ADDRESS` is set because the default, `0.0.0.0:25`, is a port an
 ordinary user cannot bind. The HTTP API listens on `HTTP_ADDRESS`, default
-`0.0.0.0:3000`. From another terminal:
+`0.0.0.0:3000`, which is every interface, and a development server lets
+anyone who reaches the API register: so it is set here to this machine
+alone. From another terminal:
 
 ```bash
 curl http://localhost:3000/healthz
@@ -124,9 +129,13 @@ verified by a TXT record, and mail reaches the server through its MX record.
 [examples/local](examples/local/README.md), above, is how to see mail flow
 without one.
 
+When you are done, stop the server with Ctrl-C and remove the database:
+`docker rm -f -v mailvault-postgres`.
+
 ### Use it
 
-With a domain added and its TXT record published:
+The commands from here on say `mailvault`: that is `./build/mailvault`, or
+put it on your `PATH`. With a domain added and its TXT record published:
 
 ```bash
 mailvault domain verify example.com
@@ -156,7 +165,8 @@ domain, err := client.AddDomain(context.Background(), "example.com")
 ### Run it in production
 
 `ENVIRONMENT=production` starts only with a database, a hostname, a relay, a
-TLS certificate and a signing key, and names the setting that is missing.
+TLS certificate, a signing key and a registration token, and names the
+setting that is missing.
 [docs/running.md](docs/running.md) lists them, runs the server from the
 image, splits it into an API process and an SMTP process, and covers TLS,
 MTA-STS and recovering an account that lost its keys.
@@ -166,7 +176,7 @@ MTA-STS and recovering an account that lost its keys.
 
 | Guide | For |
 | ----- | --- |
-| [docs/running.md](docs/running.md) | Running a server that receives real mail: required settings, Docker, the `api` and `smtp` roles, TLS and MTA-STS, memory under load, recovering an account. |
+| [docs/running.md](docs/running.md) | Running a server that receives real mail: required settings, Docker, the `api` and `smtp` roles, the database, DNS, TLS and MTA-STS, memory under load, backups, upgrading, reading the log, recovering an account. |
 | [docs/cli.md](docs/cli.md) | The `mailvault` command: first run, every command, exit codes for scripts, settings. |
 | [docs/api.md](docs/api.md) | The REST API with `curl`, replacing and listing addresses, and the Go client. |
 | [docs/domains.md](docs/domains.md) | Who holds a domain: why the TXT record stays published, what happens when it goes missing, and how a domain passes to another account. |
@@ -176,6 +186,23 @@ MTA-STS and recovering an account that lost its keys.
 | [docs/delivery.md](docs/delivery.md) | One message for several recipients: what each one gets when a delivery fails, where duplicates come from, and what `SMTP_MAX_RECIPIENTS=1` costs. |
 | [docs/smtp.md](docs/smtp.md) | Every SMTP reply the server gives and what it means to the sender, and what a forwarded message looks like. |
 | [examples/local](examples/local/README.md) | Trying all of it on one machine, with no public DNS. |
+
+## Versions and platforms
+
+Releases are `vMAJOR.MINOR.PATCH`, and until `v1.0.0` they keep these rules:
+
+- A **minor** version (`v0.3.0`) may change the API, the CLI, the Go client
+  or the settings in a way that breaks what worked, and
+  [CHANGELOG.md](CHANGELOG.md) says so under that version. A **patch**
+  version (`v0.2.1`) does not.
+- The server, the CLI and the Go client are one repository and are tested
+  together: use the CLI and the client of the version of the server you run.
+- The database is upgraded when a newer server starts, and there is no way
+  back but a backup: [docs/running.md](docs/running.md#upgrading).
+
+Release archives are built for Linux and macOS, on amd64 and arm64. The
+tests run on Linux, against PostgreSQL 16. Building from source needs the Go
+version in `go.mod`.
 
 ## Roadmap
 

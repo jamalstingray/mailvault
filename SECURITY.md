@@ -29,6 +29,9 @@ MailVault is maintained on a best-effort basis. No response time is promised.
 Only the latest release receives security fixes. A fix is released as a new
 version; it is not backported to earlier ones.
 
+`v0.1.0` is an earlier implementation that this one replaced. It is not
+maintained and receives no fixes.
+
 ## Scope
 
 In scope is the code in this repository. A vulnerability in a dependency
