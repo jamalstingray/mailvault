@@ -23,7 +23,7 @@ is configured, and names the missing setting when it is not:
 | `RELAY_ADDRESS` | The smart host (`host:port`) accepted mail is forwarded through, with `RELAY_USERNAME` and `RELAY_PASSWORD` if it asks for `AUTH`. `RELAY_TLS_MODE` defaults to `starttls`. |
 | `SMTP_TLS_MODE`, `SMTP_TLS_CERT`, `SMTP_TLS_KEY` | `starttls` or `implicit`, and the paths of a certificate and key for `SMTP_HOSTNAME`. `SMTP_REQUIRE_TLS` defaults to `true`, and requiring TLS while offering none is refused at startup: see [TLS](#tls). |
 | `WEBHOOK_SIGNING_KEY`, `WEBHOOK_SIGNING_KEY_ID` | The Ed25519 seed that signs what is posted to your HTTP endpoints, and the name receivers know that key by (default `1`). Required wherever mail is accepted, whether or not you use endpoints. Generate one with `head -c 32 /dev/urandom \| base64` and keep it: receivers verify against its public half. |
-| `REGISTRATION_TOKEN` | Not required, and you want it: without it registration is open to anyone who can reach the API. Clients send it as `X-Registration-Token`, or `mailvault register --token`. |
+| `REGISTRATION_TOKEN` | What a client must present to create an account: it sends it as `X-Registration-Token`, or `mailvault register --token`. Without it anyone who can reach the API can register, and the server does not start that way unless you say it is meant, with `REGISTRATION_OPEN=true`. Setting both is refused. |
 
 [`.env.example`](../.env.example) lists every setting with its default. Splitting the server
 into an API process and an SMTP process needs `INTERNAL_TOKEN` and `API_URL`
@@ -186,7 +186,8 @@ holds at most `INBOX_MAX_BYTES` of ciphertext (100 MiB unless set) and one
 account at most `INBOX_MAX_PER_USER` inboxes (10), so one account can fill
 1,000 MiB at the defaults, before indexes and before PostgreSQL has
 reclaimed the rows of deleted mail. How many accounts there are is yours to
-bound: set `REGISTRATION_TOKEN`.
+bound, with `REGISTRATION_TOKEN`: a server opened with `REGISTRATION_OPEN`
+has as many as people care to register.
 
 ## DNS
 

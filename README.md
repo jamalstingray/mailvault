@@ -165,7 +165,8 @@ domain, err := client.AddDomain(context.Background(), "example.com")
 ### Run it in production
 
 `ENVIRONMENT=production` starts only with a database, a hostname, a relay, a
-TLS certificate and a signing key, and names the setting that is missing.
+TLS certificate, a signing key and a registration token, and names the
+setting that is missing.
 [docs/running.md](docs/running.md) lists them, runs the server from the
 image, splits it into an API process and an SMTP process, and covers TLS,
 MTA-STS and recovering an account that lost its keys.

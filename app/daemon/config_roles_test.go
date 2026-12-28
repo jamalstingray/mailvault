@@ -68,6 +68,8 @@ func TestValidate_ChecksOnlyTheSettingsTheRoleUses(t *testing.T) {
 
 		// The API and what it stores.
 		{"DATABASE_URL", "missing", apiRoles, func(c *Config) { c.DatabaseURL = "" }},
+		{"REGISTRATION_TOKEN", "missing", apiRoles, func(c *Config) { c.RegistrationToken = "" }},
+		{"REGISTRATION_OPEN", "with a token", apiRoles, func(c *Config) { c.RegistrationOpen = true }},
 		{"INBOX_MAX_BYTES", "zero", apiRoles, func(c *Config) { c.InboxMaxBytes = 0 }},
 		{"INBOX_MAX_MESSAGE_BYTES", "above the inbox's size", apiRoles, func(c *Config) { c.InboxMaxMessageBytes = c.InboxMaxBytes + 1 }},
 		{"INBOX_MAX_MESSAGES", "zero", apiRoles, func(c *Config) { c.InboxMaxMessages = 0 }},
@@ -133,6 +135,7 @@ func TestConfigLoad_AnAPIRoleStartsWithAnSMTPSettingItNeverReads(t *testing.T) {
 		"TESTMV_ENVIRONMENT":            "production",
 		"TESTMV_DATABASE_URL":           "postgres://mailvault@127.0.0.1:5432/mailvault?sslmode=disable",
 		"TESTMV_INTERNAL_TOKEN":         testInternalToken,
+		"TESTMV_REGISTRATION_TOKEN":     "a-registration-token",
 		"TESTMV_API_URL":                "http://mailvault-api.example.internal:8888",
 		"TESTMV_RELAY_ADDRESS":          "relay.test:587",
 		"TESTMV_SMTP_TLS_MODE":          "starttls",

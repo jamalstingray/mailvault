@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ardanlabs/conf/v3"
 	relaysmtp "github.com/mailvault/mailvault/gateways/relay/smtp"
 	"github.com/mailvault/mailvault/gateways/repository/pg"
 	"github.com/mailvault/mailvault/internal/testpg"
@@ -143,33 +144,80 @@ func TestBuildWiresTheAPIHandler(t *testing.T) {
 }
 
 // TestRegistrationWarning pins the pure helper build consults before
-// deciding whether to log a warning: open registration anywhere but a
-// development deployment is worth calling out, since it means anyone who
-// can reach the host can create an account.
+// deciding whether to log a warning: registration that an operator opened
+// on purpose, anywhere but a development deployment, is still worth a line
+// at every start, since it means anyone who can reach the host can create
+// an account.
 func TestRegistrationWarning(t *testing.T) {
-	msg, ok := registrationWarning(Config{Environment: "production", RegistrationToken: ""})
+	msg, ok := registrationWarning(Config{Environment: "production", RegistrationOpen: true})
 	assert.True(t, ok)
-	assert.Contains(t, msg, "REGISTRATION_TOKEN")
+	assert.Contains(t, msg, "REGISTRATION_OPEN")
 
 	// Any name that is not "development" is a deployment somebody can reach.
-	_, ok = registrationWarning(Config{Environment: "staging", RegistrationToken: ""})
+	_, ok = registrationWarning(Config{Environment: "staging", RegistrationOpen: true})
 	assert.True(t, ok)
 
 	// The smtp role serves no API, so it has no registration to leave open.
-	_, ok = registrationWarning(Config{Environment: "production", Role: "smtp", RegistrationToken: ""})
+	_, ok = registrationWarning(Config{Environment: "production", Role: "smtp", RegistrationOpen: true})
 	assert.False(t, ok)
 
 	msg, ok = registrationWarning(Config{Environment: "production", RegistrationToken: "s3cret"})
 	assert.False(t, ok)
 	assert.Empty(t, msg)
 
-	msg, ok = registrationWarning(Config{Environment: "development", RegistrationToken: ""})
-	assert.False(t, ok)
-	assert.Empty(t, msg)
+	// A development server is open with nothing said, and says nothing.
+	for _, open := range []bool{false, true} {
+		msg, ok = registrationWarning(Config{Environment: "development", RegistrationOpen: open})
+		assert.False(t, ok)
+		assert.Empty(t, msg)
+	}
+}
 
-	msg, ok = registrationWarning(Config{Environment: "development", RegistrationToken: "s3cret"})
-	assert.False(t, ok)
-	assert.Empty(t, msg)
+// TestValidate_SaysWhoMayRegisterOutsideDevelopment: a server that somebody
+// can reach does not start until its operator has said who may create an
+// account on it, with a token or by opening it on purpose. Forgetting the
+// token used to leave it open with a line in the log.
+func TestValidate_SaysWhoMayRegisterOutsideDevelopment(t *testing.T) {
+	for _, env := range []string{"production", "staging"} {
+		cfg := validConfig()
+		cfg.Environment = env
+		cfg.RegistrationToken = ""
+
+		err := cfg.Validate()
+		require.Error(t, err, env)
+		// It names both ways out.
+		assert.Contains(t, err.Error(), "REGISTRATION_TOKEN")
+		assert.Contains(t, err.Error(), "REGISTRATION_OPEN")
+
+		cfg.RegistrationOpen = true
+		require.NoError(t, cfg.Validate(), "%s, opened on purpose", env)
+	}
+
+	// Both at once is two answers to one question.
+	cfg := validConfig()
+	cfg.RegistrationOpen = true
+	err := cfg.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "REGISTRATION_OPEN")
+	assert.NotContains(t, err.Error(), cfg.RegistrationToken, "the token is a secret")
+
+	// The smtp role has no registration to restrict.
+	cfg = validConfigFor(t, roleSMTP)
+	cfg.RegistrationToken = ""
+	require.NoError(t, cfg.Validate())
+}
+
+// TestValidate_ADevelopmentServerRegistersAnyoneWithNothingSet: the quick
+// start is a server started with no settings at all.
+func TestValidate_ADevelopmentServerRegistersAnyoneWithNothingSet(t *testing.T) {
+	var cfg Config
+	// A prefix nothing sets, so that the defaults are what is read.
+	_, err := conf.Parse("TESTMV_REGISTRATION_DEFAULTS", &cfg)
+	require.NoError(t, err)
+	require.Equal(t, "development", cfg.Environment)
+	require.Empty(t, cfg.RegistrationToken)
+	require.False(t, cfg.RegistrationOpen)
+	require.NoError(t, cfg.Validate())
 }
 
 // TestBuildWithoutARelayAddressFallsBackToTheUnconfiguredRelay pins the

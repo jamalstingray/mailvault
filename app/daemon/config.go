@@ -415,11 +415,18 @@ type Config struct {
 
 	// RegistrationToken gates who may register an account: when set,
 	// POST /v1/register requires it in X-Registration-Token. Empty leaves
-	// registration open to anyone who can reach the API, which build warns
-	// about outside development (registrationWarning). It carries no
+	// registration open to anyone who can reach the API. It carries no
 	// default because there is no safe one: a baked-in token would be the
 	// same "secret" on every deployment that forgot to change it.
+	//
+	// Outside development a role that serves the API does not start with
+	// it empty: see validateRegistration.
 	RegistrationToken string `conf:"env:REGISTRATION_TOKEN,mask"`
+	// RegistrationOpen is how an operator says that an empty
+	// REGISTRATION_TOKEN is meant, outside development: anyone who reaches
+	// the API may register. It restricts nothing and is never needed in
+	// development, where a server is open with nothing set.
+	RegistrationOpen bool `conf:"env:REGISTRATION_OPEN,default:false"`
 
 	// MTASTSMX, when non-empty, makes the api role publish an MTA-STS policy
 	// (RFC 8461) at /.well-known/mta-sts.txt naming these MX hostname
@@ -629,7 +636,7 @@ func (c *Config) Validate() error {
 		checks = append(checks, c.validateSMTP, c.validateVerify, c.validateRelay)
 	}
 	if c.roleServesAPI() {
-		checks = append(checks, c.validateInbox, c.validateDomains)
+		checks = append(checks, c.validateInbox, c.validateDomains, c.validateRegistration)
 	} else {
 		// Without the API there are no inboxes to size or expire, but a
 		// message is still encrypted and measured here before it is sent
@@ -1320,6 +1327,27 @@ func (c *Config) domainRecheckEvery() time.Duration {
 }
 
 // validateDomains checks the settings of the roles that verify domains.
+// validateRegistration makes an operator say who may create an account on
+// a server that is not a development one: with a token, or by opening
+// registration on purpose. Every account can fill its quota of inboxes, so
+// a server that anyone can register on is one that anyone can fill, and a
+// forgotten token must not be how it comes to be that. "Not development"
+// is the line the other requirements here draw: a deployment called
+// staging is as reachable as one called production.
+//
+// Neither message carries the token.
+func (c *Config) validateRegistration() error {
+	if c.RegistrationOpen && c.RegistrationToken != "" {
+		return fmt.Errorf("REGISTRATION_OPEN and REGISTRATION_TOKEN are both set: " +
+			"registration is either open to anyone or needs the token, so set one of them")
+	}
+	if c.Environment != "development" && c.RegistrationToken == "" && !c.RegistrationOpen {
+		return fmt.Errorf("REGISTRATION_TOKEN is required outside development when ROLE serves the API: " +
+			"without it anyone who can reach the API can register. Set it, or set REGISTRATION_OPEN=true if that is what you want")
+	}
+	return nil
+}
+
 func (c *Config) validateDomains() error {
 	// Zero would not mean "never": every verified domain would be due on
 	// every run of the job, a DNS question each.

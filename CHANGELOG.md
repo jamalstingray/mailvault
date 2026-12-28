@@ -53,6 +53,12 @@ December 2026:
   `/v1/endpoints` and `/v1/keys` take `limit` and `cursor`. A request with
   neither is still answered whole, and is refused once the list no longer
   fits in one response. `pkg/mailvault` and the CLI always page.
+- **A server outside development says who may register.** With
+  `REGISTRATION_TOKEN` empty, `ROLE=all` and `ROLE=api` no longer start
+  unless `ENVIRONMENT` is `development`: set the token, or set
+  `REGISTRATION_OPEN=true` to let anyone who reaches the API register, as
+  an empty token alone used to. Setting both is refused. A development
+  server and the `smtp` role are as before.
 - **A message's header has a size limit.** A header over
   `SMTP_MAX_HEADER_BYTES`, 102400 bytes unless set, or of more fields than
   `SMTP_MAX_HEADER_FIELDS`, 1000 unless set, is refused with `552` before
