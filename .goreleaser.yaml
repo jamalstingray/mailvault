@@ -64,6 +64,8 @@ archives:
       # and the next line then added its file a second time.
       - examples/local/*.*
       - examples/local/dns/*
+      - examples/agent-login/*
+      - examples/inbox-go/*
 
   - id: mailvault
     ids: [mailvault]
